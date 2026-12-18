@@ -1,0 +1,100 @@
+name: Bug report
+description: Something o2 does that it should not, or does not do that it should.
+title: "[Bug]: "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for taking the time to report this.
+
+        The most useful reports carry the exact command, its full output, and
+        the file it read if there was one. Many apparent CLI bugs are the server
+        refusing a request; the error line usually carries the server's message,
+        and [Troubleshooting](https://github.com/openobserve/o2-cli/blob/main/docs/guides/troubleshooting.md)
+        lists the common ones.
+
+  - type: checkboxes
+    id: preflight
+    attributes:
+      label: Before filing
+      options:
+        - label: I searched existing issues and this is not a duplicate.
+          required: true
+        - label: I reproduced this on the latest release, or I say below which version I use and why.
+          required: true
+
+  - type: input
+    id: cli_version
+    attributes:
+      label: o2 version
+      description: Output of `o2 --version`.
+      placeholder: "o2 2.0.0 (commit abc1234, built 2026-12-18T00:00:00Z)"
+    validations:
+      required: true
+
+  - type: input
+    id: platform
+    attributes:
+      label: OS and architecture
+      placeholder: "macOS 15 arm64, installed with Homebrew"
+    validations:
+      required: true
+
+  - type: textarea
+    id: status
+    attributes:
+      label: Output of `o2 status -o yaml`
+      description: |
+        It shows the endpoint, organization, server edition and version, and
+        whether the credentials work. It contains no secrets, but redact the
+        endpoint if it is private.
+      render: yaml
+    validations:
+      required: true
+
+  - type: textarea
+    id: command
+    attributes:
+      label: Command
+      description: The exact command, with flags. Redact secrets.
+      render: shell
+      placeholder: o2 create alert -f alert.json --folder team-a
+    validations:
+      required: true
+
+  - type: dropdown
+    id: file_format
+    attributes:
+      label: File format, if the command read a file
+      options:
+        - "No file"
+        - "Raw API JSON (no --crd)"
+        - "Operator CRD YAML (--crd, update, or delete -f)"
+        - "Short form (name and fields at the top level)"
+        - "Prometheus rules file or PrometheusRule"
+    validations:
+      required: true
+
+  - type: textarea
+    id: file
+    attributes:
+      label: File
+      description: The smallest file that reproduces this, with credentials and URLs redacted.
+      render: yaml
+
+  - type: textarea
+    id: expected
+    attributes:
+      label: What you expected to happen
+    validations:
+      required: true
+
+  - type: textarea
+    id: actual
+    attributes:
+      label: What actually happened
+      description: Include the full `Error:` line; the server's message is usually what identifies the cause.
+      render: shell
+    validations:
+      required: true

@@ -3,24 +3,28 @@
 A `Function` is a VRL (Vector Remap Language) function in OpenObserve. Pipelines
 use functions by name in their `function` nodes.
 
-## Before you apply
-
-A `Config` named `openobserve-account` in namespace `o2operator` that is Ready,
-for organization `default`. See [configs](../configs/).
-
 ## Files
 
 | File | Name in OpenObserve | Shows |
 |------|---------------------|-------|
 | `basic-function.yaml` | `basic_transformation` | Adding fields; used by the pipeline examples |
-| `function-with-test.yaml` | `tested_function` | A test run on sample events before the function is stored |
-| `function-with-json-events.yaml` | `json_events_function`, `generated_test_function`, `complex_json_function` | Test events given as YAML objects and as JSON strings |
+| `function-with-test.yaml` | `tested_function` | A function with sample events in `test` |
+| `function-with-json-events.yaml` | `json_events_function` (first of three documents) | Test events given as YAML objects and as JSON strings |
 | `advanced-k8s-function.yaml` | `k8s_log_processor` | Kubernetes log enrichment and cleanup |
-| `function-test-failure-example.yaml` | `test_failure_demo` | A failing test: the webhook rejects this file on purpose |
+| `raw/basic-function.json` | `add_environment_raw` | The raw API JSON format |
+
+The CLI reads only the first document of a multi-document file, and does not run
+the `test` section: use `o2 function test` with an events file for that.
 
 ```bash
-kubectl apply -f examples/functions/basic-function.yaml
-kubectl -n o2operator get functions.openobserve.ai
+o2 create function -f examples/functions/basic-function.yaml --crd
+o2 create function -f examples/functions/raw/basic-function.json
+o2 list function
+o2 get function basic_transformation
+echo '[{"message":"hello"}]' > events.json
+o2 function test basic_transformation --test-file events.json
+o2 update function -f examples/functions/basic-function.yaml
+o2 delete function basic_transformation
 ```
 
 ## Structure
@@ -32,33 +36,28 @@ metadata:
   name: my-function
   namespace: o2operator
 spec:
-  configRef:
+  configRef:                   # read by the operator; the CLI ignores it
     name: openobserve-account
-  name: my_function            # name in OpenObserve; cannot be changed later
-  org: default                 # optional; defaults to the Config's organization
+  name: my_function            # name in OpenObserve
+  org: default                 # optional; --org wins, then this, then the profile
   function: |
-    .processed_by = "k8s-operator"
+    .processed_by = "o2"
     .
-  test:                        # optional
+  test:                        # used by the operator only
     enabled: true
     events:
       - level: info
         message: test message
 ```
 
-`spec.name` is immutable; to rename a function, create a new resource and
-delete the old one.
+`o2 update function` finds the function by `spec.name`.
 
 ## Testing
 
-With `test.enabled: true`, the webhook sends the function and `test.events` to
-OpenObserve's function test API before the resource is stored. If OpenObserve
-reports an error, the resource is rejected with `FUNCTION TEST FAILED` and the
-error. The test checks that the function runs; it does not compare the output
-with expected values. If OpenObserve cannot be reached, the test is skipped.
-
-Each event is a YAML object or a string containing JSON. The result is recorded
-in `status.testResults`.
+`o2 function test <name> --test-file events.json` runs a saved function against
+the events in the file (a JSON array of objects, or one object) and reports an
+error per event. It checks that the function runs; it does not compare the
+output with expected values.
 
 ## VRL Language Features
 
@@ -253,8 +252,8 @@ if exists(.message) {
 
 ## Using a function in a pipeline
 
-Reference the function's `spec.name` from a `function` node; the webhook
-rejects a pipeline that names a function OpenObserve does not have.
+Reference the function's name from a `function` node. Create the function
+first: OpenObserve refuses a pipeline that names a function it does not have.
 
 ```yaml
 nodes:
@@ -271,8 +270,8 @@ See [pipelines](../pipelines/).
 
 ## Deleting
 
-A function cannot be deleted while OpenObserve reports pipelines using it
-(`status.dependencies`). Delete those pipelines first.
+A function cannot be deleted while pipelines use it. `o2 delete function`
+names those pipelines in its error; delete or change them first.
 
 ## Common patterns
 

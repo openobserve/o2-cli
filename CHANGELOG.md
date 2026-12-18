@@ -1,0 +1,87 @@
+# Changelog
+
+All notable changes to this project will be documented in this file.
+
+The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
+and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+
+## [Unreleased]
+
+## [2.0.0] - UNRELEASED
+
+The `o2` CLI is open source under the Apache License 2.0, works with the
+open-source edition of OpenObserve as well as Enterprise and Cloud, and its
+source now lives in this repository.
+
+### Changed
+
+- **Source, releases and issues are here, at `openobserve/o2-cli`.** The Go
+  module is `github.com/openobserve/o2-cli/v2`. Releases up to v1.4.0, which
+  carried binaries only, stay on this repository's releases page. The
+  Kubernetes operator the CLI was developed with moved to
+  [`openobserve/o2-k8s-operator`](https://github.com/openobserve/o2-k8s-operator).
+- **Archives are named `o2_<os>_<arch>.tar.gz`** (`.zip` on Windows) instead of
+  `o2-<os>-<arch>.tar.gz`, with `checksums.txt` and build provenance.
+  `install.sh` verifies the checksum before installing. The Homebrew package is
+  a cask: `brew install --cask openobserve/tap/o2`. See
+  [Upgrading to v2](docs/guides/upgrading.md).
+- Built with Go 1.26.
+
+### Added
+
+- **`o2 status`** shows the endpoint, organization, server edition and version,
+  and whether the credentials work.
+- **The CLI reads `OPENOBSERVE_ENDPOINT`, `OPENOBSERVE_USERNAME`,
+  `OPENOBSERVE_PASSWORD` and `OPENOBSERVE_ORG_ID`**, the same variables as the
+  Terraform provider, plus `O2_PROFILE`, and needs no config file when they
+  are set. Flags win over variables, and variables over the profile. When the
+  endpoint comes from a variable and differs from the profile's, the profile's
+  credentials are not sent to it, and its certificate is verified even if the
+  profile sets `tls_verify: false`; `OPENOBSERVE_TLS_VERIFY=false` turns
+  verification off explicitly.
+- `o2 configure set`, `o2 pipeline pause|resume`, `o2 dashboard get` and
+  `o2 function test` work; they used to report success without doing anything.
+- `scheduled` alerts and pipelines accept `frequencyType: cron` with a cron
+  expression, and destinations accept SNS (`snsTopicArn`, `awsRegion`).
+- Requests refused by OpenObserve's rate limiter (HTTP 429) are retried with
+  backoff, honouring `Retry-After`.
+- A command reference generated from the CLI's help text (`docs/`), guides,
+  raw API JSON examples for every kind next to the CRD examples, and a Claude
+  skill under `skills/openobserve-cli`.
+- `make e2e` runs the CLI against OpenObserve in Docker.
+
+### Fixed
+
+- Errors print once, on stderr, without the usage text; informational messages
+  go to stderr, so `-o json|yaml` output can be piped.
+- Read, update and delete commands never create folders; folders are found by
+  ID, then name.
+- `o2 alert update` and `o2 dashboard update` update in place and keep the ID,
+  moving the resource when the file names another folder; they never delete or
+  re-create a resource in another organization.
+- Folder updates keep the field you did not pass; `org get --summary` and
+  `org create` print real values; pipeline names match case-insensitively.
+- `--crd` files, `o2 update` and `o2 delete <resource> -f` read CRD YAML by its camelCase
+  field names. Fields such as a pipeline's `sourceType` and `queryCondition`, a
+  function's `transType` and a destination's `skipTlsVerify` used to be
+  dropped, so a scheduled pipeline was created as a real-time one.
+- Redirects are not followed, so a 3xx answer cannot forward credentials to
+  another host.
+
+### Security
+
+- `~/.o2/config.yaml` is written with mode 0600 and `~/.o2` with 0700,
+  passwords and tokens are read without echo, and `configure get` masks them.
+- A password or token without a username is an error; such requests used to be
+  sent without credentials.
+
+### Removed
+
+- The edition check. The CLI used to refuse the open-source edition; it works
+  with it now, and a feature the server does not support is reported as
+  needing Enterprise.
+- The `--force` flag of `o2 function delete`, which the server ignored. A refused delete now
+  lists the pipelines that use the function.
+
+[Unreleased]: https://github.com/openobserve/o2-cli/compare/v2.0.0...HEAD
+[2.0.0]: https://github.com/openobserve/o2-cli/releases/tag/v2.0.0

@@ -1,0 +1,22 @@
+{
+  "name": "error-count-raw",
+  "stream_type": "logs",
+  "stream_name": "default",
+  "is_real_time": false,
+  "query_condition": {
+    "type": "sql",
+    "sql": "SELECT COUNT(*) AS errors FROM \"default\" WHERE level = 'error'",
+    "conditions": null
+  },
+  "trigger_condition": {
+    "period": 15,
+    "operator": ">=",
+    "threshold": 1,
+    "frequency": 5,
+    "frequency_type": "minutes",
+    "silence": 30
+  },
+  "destinations": ["webhook-raw"],
+  "description": "Errors in the default logs stream",
+  "enabled": true
+}

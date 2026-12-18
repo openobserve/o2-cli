@@ -18,9 +18,7 @@ func newFolderCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "folder",
 		Short: "Manage OpenObserve folders",
-		Long: `Manage OpenObserve folders for alerts, dashboards, and reports.
-
-Folders help organize resources and control access for service accounts.`,
+		Long:  longFolder,
 	}
 
 	cmd.AddCommand(newFolderListCmd())
@@ -56,6 +54,7 @@ func newFolderGetCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "get <folder-name-or-id>",
 		Short: "Get folder details",
+		Long:  longGetFolder,
 		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			return runFolderGet(args[0], folderType, byID)
@@ -95,6 +94,7 @@ func newFolderUpdateCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "update <folder-id>",
 		Short: "Update folder details",
+		Long:  longUpdateFolder,
 		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			var newDescription *string

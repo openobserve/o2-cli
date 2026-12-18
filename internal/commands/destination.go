@@ -12,6 +12,7 @@ import (
 	"github.com/openobserve/o2-k8s-operator/v2/pkg/openobserve"
 	"github.com/spf13/cobra"
 	"gopkg.in/yaml.v3"
+	k8syaml "sigs.k8s.io/yaml"
 )
 
 func newDestinationCmd() *cobra.Command {
@@ -19,10 +20,8 @@ func newDestinationCmd() *cobra.Command {
 		Use:     "destination",
 		Aliases: []string{"dest"},
 		Short:   "Manage OpenObserve destinations",
-		Long: `Create, update, delete, and query OpenObserve destinations.
-
-Examples:
-  o2 destination list                      # List all destinations
+		Long:    `Create, update, delete, and query OpenObserve destinations.`,
+		Example: `  o2 destination list                      # List all destinations
   o2 dest create -f destination.yaml       # Create from file
   o2 dest get my-destination               # Get specific destination
   o2 dest delete my-destination            # Delete destination`,
@@ -516,7 +515,8 @@ func parseDestinationFile(file string) (*o2types.OpenObserveDestination, error) 
 
 	// Try full Kubernetes resource format
 	var destination o2types.OpenObserveDestination
-	if err := yaml.Unmarshal(data, &destination); err != nil {
+	// The API types carry JSON tags only, so yaml.v3 would drop camelCase fields such as skipTlsVerify.
+	if err := k8syaml.Unmarshal(data, &destination); err != nil {
 		return nil, fmt.Errorf("failed to parse YAML (tried both simple and K8s formats): %w", err)
 	}
 

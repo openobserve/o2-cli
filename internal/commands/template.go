@@ -11,16 +11,15 @@ import (
 	o2types "github.com/openobserve/o2-k8s-operator/v2/api/v1"
 	"github.com/spf13/cobra"
 	"gopkg.in/yaml.v3"
+	k8syaml "sigs.k8s.io/yaml"
 )
 
 func newTemplateCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "template",
 		Short: "Manage OpenObserve alert templates",
-		Long: `Create, update, delete, and query OpenObserve alert templates.
-
-Examples:
-  o2 template list                      # List all templates
+		Long:  `Create, update, delete, and query OpenObserve alert templates.`,
+		Example: `  o2 template list                      # List all templates
   o2 template create -f template.yaml   # Create from file
   o2 template get my-template           # Get specific template
   o2 template delete my-template        # Delete template`,
@@ -402,7 +401,8 @@ func parseTemplateFile(file string) (*o2types.OpenObserveAlertTemplate, error) {
 
 	// Try full Kubernetes resource format
 	var template o2types.OpenObserveAlertTemplate
-	if err := yaml.Unmarshal(data, &template); err != nil {
+	// The API types carry JSON tags only, so yaml.v3 would drop camelCase fields such as isDefault.
+	if err := k8syaml.Unmarshal(data, &template); err != nil {
 		return nil, fmt.Errorf("failed to parse YAML (tried both simple and K8s formats): %w", err)
 	}
 

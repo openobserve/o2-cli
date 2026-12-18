@@ -1,19 +1,19 @@
 # Destination examples
 
-A `Destination` is either an alert destination, where alert notifications are
-sent, or a pipeline destination, where a pipeline sends data. The operator
-records which one in `status.destinationCategory`.
+A destination is either an alert destination, where alert notifications are
+sent, or a pipeline destination, where a pipeline sends data.
 
-## Before you apply
+## Before you create one
 
-- A `Config` named `openobserve-account` in namespace `o2operator` that is
-  Ready, for organization `default`. See [configs](../configs/).
 - The alert destinations use OpenObserve's built-in templates `prebuilt_slack`
   and `prebuilt_email`. To use your own, apply a template from
   [alerttemplates](../alerttemplates/) and set `template` to its `spec.name`.
 - `email-alert-destination.yaml` needs SMTP configured in OpenObserve, and its
   recipients must be users of the organization.
-- Edit URLs, headers and keys before applying a pipeline destination.
+- Edit URLs, headers and keys first. OpenObserve resolves the host of every
+  URL when the destination is saved and refuses one it cannot resolve
+  (`Destination URL blocked by SSRF guard`), so the `*.example.com` hosts in
+  these files must be replaced.
 
 ## Files
 
@@ -29,12 +29,20 @@ records which one in `status.destinationCategory`.
 | `pipeline-dynatrace-destination.yaml` | pipeline | `http` | `dynatrace` |
 | `pipeline-newrelic-destination.yaml` | pipeline | `http` | `newrelic` |
 
+`raw/http-alert-destination.json` is an alert destination as raw API JSON,
+named `webhook-raw`, that uses the template from
+`../alerttemplates/raw/http-alert-template.json`.
+
 ```bash
-kubectl apply -f examples/destinations/http-alert-destination.yaml
-kubectl -n o2operator get destinations.openobserve.ai
+o2 create destination -f examples/destinations/http-alert-destination.yaml --crd
+o2 create destination -f examples/destinations/raw/http-alert-destination.json
+o2 list destination --type http
+o2 get destination webhook-alert-dest -o yaml
+o2 update destination -f examples/destinations/http-alert-destination.yaml
+o2 delete destination webhook-alert-dest
 ```
 
-The alert examples all notify `webhook-alert-dest` from
+The CRD alert examples all notify `webhook-alert-dest` from
 `http-alert-destination.yaml`.
 
 ## Alert destinations
@@ -48,7 +56,7 @@ The alert examples all notify `webhook-alert-dest` from
 ## Pipeline destinations
 
 - `type` is `http`, `destinationTypeName` is set, and there is no `template`.
-- The webhook checks the output format, headers and metadata each service needs:
+- Each service needs its own output format, headers and metadata:
 
 | `destinationTypeName` | `outputFormat` | Required |
 |-----------------------|----------------|----------|
@@ -62,11 +70,10 @@ The alert examples all notify `webhook-alert-dest` from
 
 ## Notes
 
-- `spec.name` is the destination's name in OpenObserve and cannot be changed.
-  To rename, create a new resource and delete the old one.
-- A destination cannot be deleted while an `Alert` uses it. Delete the alerts first.
-- Common rejections: `Alert template '...' does not exist in organization '...'`
-  (create the template first) and `Email destinations require SMTP to be
-  configured in OpenObserve`.
+- `spec.name` is the destination's name in OpenObserve, and
+  `o2 update destination` finds the destination by it.
+- A destination cannot be deleted while an alert uses it. Delete the alerts first.
+- Common rejections: a template that does not exist in the organization (create
+  the template first) and `Email destination must have SMTP configured`.
 
 See also [pipelines](../pipelines/) and [alerts](../alerts/).

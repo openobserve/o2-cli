@@ -1,0 +1,11 @@
+{
+  "name": "webhook-raw",
+  "type": "http",
+  "url": "https://example.com/alerts",
+  "method": "post",
+  "skip_tls_verify": false,
+  "headers": {
+    "Content-Type": "application/json"
+  },
+  "template": "http-alert-raw"
+}

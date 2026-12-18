@@ -12,18 +12,15 @@ import (
 	o2types "github.com/openobserve/o2-k8s-operator/v2/api/v1"
 	"github.com/openobserve/o2-k8s-operator/v2/pkg/openobserve"
 	"github.com/spf13/cobra"
-	"gopkg.in/yaml.v3"
-	"k8s.io/apimachinery/pkg/runtime"
+	k8syaml "sigs.k8s.io/yaml"
 )
 
 func newPipelineCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "pipeline",
 		Short: "Manage OpenObserve pipelines",
-		Long: `Create, update, delete, and manage OpenObserve data pipelines.
-
-Examples:
-  o2 pipeline list                    # List all pipelines
+		Long:  longPipeline,
+		Example: `  o2 pipeline list                    # List all pipelines
   o2 pipeline create -f pipeline.yaml # Create from file
   o2 pipeline pause my-pipeline       # Pause pipeline
   o2 pipeline resume my-pipeline      # Resume pipeline
@@ -526,59 +523,18 @@ func runPipelineDelete(pipelineName string) error {
 	return nil
 }
 
-// parsePipelineFile parses a pipeline YAML file
-// Supports both simple CLI format and full Kubernetes resource format
+// parsePipelineFile reads a Pipeline CRD manifest
 func parsePipelineFile(file string) (*o2types.OpenObservePipeline, error) {
 	data, err := os.ReadFile(file)
 	if err != nil {
 		return nil, fmt.Errorf("failed to read file: %w", err)
 	}
 
-	// For now, only support full Kubernetes format for pipelines
-	// Pipelines are complex and simple format would be difficult to define
 	var pipeline o2types.OpenObservePipeline
-	if err := yaml.Unmarshal(data, &pipeline); err != nil {
+	// The API types carry JSON tags only, so yaml.v3 would drop sourceType, queryCondition and the node configs.
+	if err := k8syaml.Unmarshal(data, &pipeline); err != nil {
 		return nil, fmt.Errorf("failed to parse pipeline YAML: %w", err)
 	}
-
-	// Fix RawExtension fields - YAML unmarshal doesn't populate Raw field correctly
-	// We need to re-marshal the config fields to ensure Raw is populated
-
-	// First, unmarshal to a generic structure to get the config data
-	var genericPipeline map[string]interface{}
-	if err := yaml.Unmarshal(data, &genericPipeline); err == nil {
-		if spec, ok := genericPipeline["spec"].(map[string]interface{}); ok {
-			// Ensure source fields are correctly set
-			if source, ok := spec["source"].(map[string]interface{}); ok {
-				if streamName, ok := source["streamName"].(string); ok {
-					// Ensure it's set in the parsed pipeline
-					pipeline.Spec.Source.StreamName = streamName
-				}
-			}
-
-			if nodes, ok := spec["nodes"].([]interface{}); ok {
-				for i, n := range nodes {
-					if nodeMap, ok := n.(map[string]interface{}); ok {
-						// Process config field
-						if config, hasConfig := nodeMap["config"]; hasConfig && i < len(pipeline.Spec.Nodes) {
-							configBytes, err := json.Marshal(config)
-							if err == nil {
-								pipeline.Spec.Nodes[i].Config = &runtime.RawExtension{Raw: configBytes}
-							}
-						}
-						// Process data field
-						if data, hasData := nodeMap["data"]; hasData && i < len(pipeline.Spec.Nodes) {
-							dataBytes, err := json.Marshal(data)
-							if err == nil {
-								pipeline.Spec.Nodes[i].Data = &runtime.RawExtension{Raw: dataBytes}
-							}
-						}
-					}
-				}
-			}
-		}
-	}
-
 	return &pipeline, nil
 }
 

@@ -1,0 +1,120 @@
+# Commands by task
+
+Every command below parses against the CLI's command tree (a unit test checks
+it). `--help` on any command shows every flag.
+
+## Check the connection
+
+```bash
+o2 status
+o2 status --profile prod -o json
+o2 list organizations
+```
+
+## Dashboards
+
+```bash
+o2 list dashboard --folder production          # IDs, titles, folder
+o2 get dashboard 7417863561566760960
+o2 create dashboard -f dashboard.json --folder production      # raw API JSON
+o2 create dashboard -f dashboard.yaml --crd                    # operator CRD YAML
+o2 update dashboard 7417863561566760960 -f dashboard.yaml      # CRD YAML; keeps the ID
+o2 delete dashboard 7417863561566760960
+o2 delete dashboard -f dashboard.yaml          # every dashboard with that title in that folder
+```
+
+`list dashboard` without `--folder` lists the `default` folder.
+
+## Alerts
+
+```bash
+o2 list alert                                  # whole organization
+o2 list alert --folder team-a --enabled-only
+o2 get alert high-error-rate --folder team-a
+o2 create alert -f alert.json --folder team-a  # creates team-a if missing
+o2 create alert -f alert.yaml --crd
+o2 update alert -f alert.yaml                  # name from spec.name; moves if folderName changed
+o2 update alert high-error-rate -f alert.yaml
+o2 alert disable high-error-rate
+o2 alert enable 3NdsTxWt4WZfdK4wBKxdIVXJqjt    # by ID
+o2 delete alert high-error-rate --folder team-a
+```
+
+## Templates and destinations
+
+```bash
+o2 create template -f template.json
+o2 list template
+o2 get template slack-template -o yaml
+o2 update template -f template.yaml
+o2 create destination -f destination.json
+o2 list destination --type http
+o2 delete destination slack                    # fails while an alert uses it
+o2 delete template slack-template              # fails while a destination uses it
+```
+
+## Pipelines and functions
+
+```bash
+o2 create function -f function.json
+o2 function test add_environment --test-file events.json
+o2 create pipeline -f pipeline.json
+o2 list pipeline
+o2 pipeline pause route-errors
+o2 pipeline resume ROUTE-ERRORS                # names match in any case
+o2 update pipeline -f pipeline.yaml
+o2 delete pipeline route-errors
+o2 delete function add_environment             # the error names pipelines still using it
+```
+
+`events.json` is a JSON array of event objects, or one object.
+
+## Folders
+
+```bash
+o2 list folder --type dashboards
+o2 folder create Platform --type alerts --description "Platform team"
+o2 get folder Platform --type alerts
+o2 folder update 7123abc --type alerts --name "Platform SRE"   # takes the ID; omitted flags keep their value
+o2 folder delete 7123abc --type alerts                         # must be empty, and not the default folder
+```
+
+## Organizations
+
+```bash
+o2 list organizations
+o2 organization create team-a                  # prints the new identifier
+o2 organization get team-a --summary
+o2 list alert --org team-a
+```
+
+## Prometheus rules
+
+```bash
+o2 alert export-prometheus --prometheus-url http://prometheus:9090 -f rules.yaml
+o2 alert import-prometheus -f rules.yaml --destination slack --dry-run
+o2 alert import-prometheus -f rules.yaml --destination slack --folder imported
+o2 alert generate-k8s -f rules.yaml --destination slack --config-ref openobserve-account
+o2 promrule render -f prometheusrule.yaml --binding binding.yaml
+```
+
+`import-prometheus` reads plain rules files (`groups:`), not `PrometheusRule`
+objects; `promrule render` reads both.
+
+## Profiles
+
+```bash
+o2 configure                                   # interactive
+o2 configure --profile prod
+o2 configure set endpoint https://o2.example.com --profile prod
+o2 configure set token "$TOKEN" --profile prod # clears the stored password
+o2 configure get endpoint --profile prod
+o2 configure list
+```
+
+## Shell completion
+
+```bash
+o2 completion zsh > "${fpath[1]}/_o2"
+o2 completion bash > /etc/bash_completion.d/o2
+```

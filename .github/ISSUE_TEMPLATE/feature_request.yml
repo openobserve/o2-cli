@@ -1,0 +1,72 @@
+name: Feature request
+description: A command, flag, or resource o2 does not cover yet.
+title: "[Feature]: "
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for suggesting this. The most useful requests describe what you
+        are trying to get done, not only the flag you expect to exist.
+
+  - type: checkboxes
+    id: preflight
+    attributes:
+      label: Before filing
+      options:
+        - label: I searched existing issues and this is not a duplicate.
+          required: true
+        - label: I checked the [command reference](https://github.com/openobserve/o2-cli/blob/main/docs/index.md) and this is not already supported.
+          required: true
+
+  - type: dropdown
+    id: kind
+    attributes:
+      label: What kind of change is this
+      options:
+        - A new resource type
+        - A new command for an existing resource
+        - A new flag
+        - A change to output (table, JSON, YAML)
+        - A change to how files are read
+        - Something else
+    validations:
+      required: true
+
+  - type: textarea
+    id: problem
+    attributes:
+      label: What are you trying to do
+    validations:
+      required: true
+
+  - type: textarea
+    id: proposal
+    attributes:
+      label: What you would like the command to look like
+      render: shell
+      placeholder: o2 alert list --tag team-a -o json
+
+  - type: input
+    id: api
+    attributes:
+      label: Relevant API endpoint
+      description: Optional. If you know which OpenObserve endpoint backs this, naming it saves a search.
+      placeholder: "GET /api/v2/{org_id}/alerts"
+
+  - type: dropdown
+    id: edition
+    attributes:
+      label: Is this Enterprise only
+      options:
+        - "No, or not sure"
+        - "Yes, it needs Enterprise"
+    validations:
+      required: true
+
+  - type: checkboxes
+    id: contribute
+    attributes:
+      label: Contribution
+      options:
+        - label: I would be willing to open a pull request for this.

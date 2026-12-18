@@ -10,10 +10,8 @@ func newCreateCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "create",
 		Short: "Create OpenObserve resources",
-		Long: `Create various OpenObserve resources from YAML files.
-
-Examples:
-  o2 create template -f template.yaml
+		Long:  longCreate,
+		Example: `  o2 create template -f template.yaml
   o2 create destination -f destination.yaml
   o2 create pipeline -f pipeline.yaml`,
 	}
@@ -144,6 +142,7 @@ func newCreateDashboardCmd() *cobra.Command {
 		Use:     "dashboard",
 		Aliases: []string{"dashboards", "dash"},
 		Short:   "Create a dashboard",
+		Long:    longCreateDashboard,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if file == "" {
 				return fmt.Errorf("--file is required")
@@ -172,6 +171,7 @@ func newCreateAlertCmd() *cobra.Command {
 		Use:     "alert",
 		Aliases: []string{"alerts"},
 		Short:   "Create an alert",
+		Long:    longCreateAlert,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if file == "" {
 				return fmt.Errorf("--file is required")

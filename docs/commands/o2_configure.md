@@ -1,0 +1,53 @@
+---
+page_title: "o2 configure"
+description: |-
+  Configure O2 CLI settings and credentials
+---
+
+## o2 configure
+
+Configure O2 CLI settings and credentials
+
+### Synopsis
+
+Configure OpenObserve connection settings and credentials.
+
+This command sets up a profile with endpoint, organization, and credentials,
+and saves it to ~/.o2/config.yaml (or --config) readable by the owner only.
+
+```
+o2 configure [flags]
+```
+
+### Examples
+
+```
+  o2 configure                                          # Interactive setup for default profile
+  o2 configure --profile dev                            # Setup dev profile
+  o2 configure set endpoint https://o2.example.com --profile dev
+  o2 configure get endpoint                             # Show one value (secrets are masked)
+  o2 configure list                                     # List all profiles
+```
+
+### Options
+
+```
+  -h, --help   help for configure
+```
+
+### Options inherited from parent commands
+
+```
+      --config string    config file (default is $HOME/.o2/config.yaml)
+      --org string       organization identifier or name (env: OPENOBSERVE_ORG_ID)
+  -o, --output string    output format (table|json|yaml|wide) (default "table")
+      --profile string   use a specific profile (env: O2_PROFILE) (default "default")
+```
+
+### SEE ALSO
+
+* [o2](o2.md)	 - OpenObserve CLI - Manage OpenObserve resources from the command line
+* [o2 configure get](o2_configure_get.md)	 - Get a configuration value (password and token are masked)
+* [o2 configure list](o2_configure_list.md)	 - List all configured profiles
+* [o2 configure set](o2_configure_set.md)	 - Set a configuration value
+

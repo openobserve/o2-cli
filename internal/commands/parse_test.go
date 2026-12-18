@@ -1,0 +1,92 @@
+package commands
+
+import (
+	"strings"
+	"testing"
+)
+
+// TestCRDFilesKeepCamelCaseFields guards against decoding CRDs with yaml.v3, which ignores the API types' JSON tags
+func TestCRDFilesKeepCamelCaseFields(t *testing.T) {
+	pipeline, err := parsePipelineFile(writeFile(t, "pipeline.yaml", `apiVersion: openobserve.ai/v1alpha1
+kind: Pipeline
+metadata:
+  name: p
+spec:
+  configRef:
+    name: c
+  name: scheduled-errors
+  source:
+    sourceType: scheduled
+    streamType: logs
+    queryCondition:
+      type: sql
+      sql: SELECT * FROM "default"
+    triggerCondition:
+      period: 10
+      frequency: 10
+      frequencyType: minutes
+  nodes:
+    - id: out
+      type: stream
+      config:
+        stream_name: error_logs
+  edges: []
+`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	src := pipeline.Spec.Source
+	if src.SourceType != "scheduled" || src.StreamType != "logs" || src.QueryCondition == nil || src.QueryCondition.SQL == "" {
+		t.Fatalf("pipeline source lost fields: %+v", src)
+	}
+	if len(pipeline.Spec.Nodes) != 1 || pipeline.Spec.Nodes[0].Config == nil ||
+		!strings.Contains(string(pipeline.Spec.Nodes[0].Config.Raw), "error_logs") {
+		t.Fatalf("pipeline node config lost: %+v", pipeline.Spec.Nodes)
+	}
+
+	fn, err := parseFunctionFile(writeFile(t, "function.yaml", `apiVersion: openobserve.ai/v1alpha1
+kind: Function
+spec:
+  name: f
+  function: ". = ."
+  transType: 1
+  numArgs: 2
+`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if fn.Spec.TransType != 1 || fn.Spec.NumArgs != 2 {
+		t.Fatalf("function lost transType or numArgs: %+v", fn.Spec)
+	}
+
+	dest, err := parseDestinationFile(writeFile(t, "destination.yaml", `apiVersion: openobserve.ai/v1alpha1
+kind: Destination
+spec:
+  name: d
+  type: http
+  url: https://example.com
+  skipTlsVerify: true
+  destinationTypeName: custom
+`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !dest.Spec.SkipTLSVerify || dest.Spec.DestinationTypeName != "custom" {
+		t.Fatalf("destination lost skipTlsVerify or destinationTypeName: %+v", dest.Spec)
+	}
+
+	tmpl, err := parseTemplateFile(writeFile(t, "template.yaml", `apiVersion: openobserve.ai/v1alpha1
+kind: AlertTemplate
+spec:
+  name: t
+  type: http
+  body: "{}"
+  isDefault: true
+`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !tmpl.Spec.IsDefault {
+		t.Fatalf("template lost isDefault: %+v", tmpl.Spec)
+	}
+}

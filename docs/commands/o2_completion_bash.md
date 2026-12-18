@@ -1,0 +1,58 @@
+---
+page_title: "o2 completion bash"
+description: |-
+  Generate the autocompletion script for bash
+---
+
+## o2 completion bash
+
+Generate the autocompletion script for bash
+
+### Synopsis
+
+Generate the autocompletion script for the bash shell.
+
+This script depends on the 'bash-completion' package.
+If it is not installed already, you can install it via your OS's package manager.
+
+To load completions in your current shell session:
+
+	source <(o2 completion bash)
+
+To load completions for every new session, execute once:
+
+#### Linux:
+
+	o2 completion bash > /etc/bash_completion.d/o2
+
+#### macOS:
+
+	o2 completion bash > $(brew --prefix)/etc/bash_completion.d/o2
+
+You will need to start a new shell for this setup to take effect.
+
+
+```
+o2 completion bash
+```
+
+### Options
+
+```
+  -h, --help              help for bash
+      --no-descriptions   disable completion descriptions
+```
+
+### Options inherited from parent commands
+
+```
+      --config string    config file (default is $HOME/.o2/config.yaml)
+      --org string       organization identifier or name (env: OPENOBSERVE_ORG_ID)
+  -o, --output string    output format (table|json|yaml|wide) (default "table")
+      --profile string   use a specific profile (env: O2_PROFILE) (default "default")
+```
+
+### SEE ALSO
+
+* [o2 completion](o2_completion.md)	 - Generate the autocompletion script for the specified shell
+

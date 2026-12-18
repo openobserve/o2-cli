@@ -1,0 +1,60 @@
+---
+page_title: "o2 completion zsh"
+description: |-
+  Generate the autocompletion script for zsh
+---
+
+## o2 completion zsh
+
+Generate the autocompletion script for zsh
+
+### Synopsis
+
+Generate the autocompletion script for the zsh shell.
+
+If shell completion is not already enabled in your environment you will need
+to enable it.  You can execute the following once:
+
+	echo "autoload -U compinit; compinit" >> ~/.zshrc
+
+To load completions in your current shell session:
+
+	source <(o2 completion zsh)
+
+To load completions for every new session, execute once:
+
+#### Linux:
+
+	o2 completion zsh > "${fpath[1]}/_o2"
+
+#### macOS:
+
+	o2 completion zsh > $(brew --prefix)/share/zsh/site-functions/_o2
+
+You will need to start a new shell for this setup to take effect.
+
+
+```
+o2 completion zsh [flags]
+```
+
+### Options
+
+```
+  -h, --help              help for zsh
+      --no-descriptions   disable completion descriptions
+```
+
+### Options inherited from parent commands
+
+```
+      --config string    config file (default is $HOME/.o2/config.yaml)
+      --org string       organization identifier or name (env: OPENOBSERVE_ORG_ID)
+  -o, --output string    output format (table|json|yaml|wide) (default "table")
+      --profile string   use a specific profile (env: O2_PROFILE) (default "default")
+```
+
+### SEE ALSO
+
+* [o2 completion](o2_completion.md)	 - Generate the autocompletion script for the specified shell
+

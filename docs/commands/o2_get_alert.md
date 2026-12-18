@@ -1,0 +1,42 @@
+---
+page_title: "o2 get alert"
+description: |-
+  Get an alert
+---
+
+## o2 get alert
+
+Get an alert
+
+### Synopsis
+
+The alert is given by name or ID. Without --folder, the organization-wide alert
+list and every alert folder the account can see are searched, because the
+organization-wide list leaves out alerts a service account reaches only through
+a folder grant. A name found in several folders is an error that lists them;
+pass --folder or the ID.
+
+```
+o2 get alert <alert-name> [flags]
+```
+
+### Options
+
+```
+      --folder string   folder to search for the alert (service accounts may need this)
+  -h, --help            help for alert
+```
+
+### Options inherited from parent commands
+
+```
+      --config string    config file (default is $HOME/.o2/config.yaml)
+      --org string       organization identifier or name (env: OPENOBSERVE_ORG_ID)
+  -o, --output string    output format (table|json|yaml|wide) (default "table")
+      --profile string   use a specific profile (env: O2_PROFILE) (default "default")
+```
+
+### SEE ALSO
+
+* [o2 get](o2_get.md)	 - Get OpenObserve resources
+

@@ -45,10 +45,8 @@ open source, Enterprise, and Cloud.
 Connection settings come from, highest priority first: command-line flags,
 the OPENOBSERVE_ENDPOINT, OPENOBSERVE_USERNAME, OPENOBSERVE_PASSWORD and
 OPENOBSERVE_ORG_ID environment variables, then the profile selected with
---profile or O2_PROFILE in ~/.o2/config.yaml.
-
-Examples:
-  o2 configure                       # Setup credentials
+--profile or O2_PROFILE in ~/.o2/config.yaml.`,
+	Example: `  o2 configure                       # Setup credentials
   o2 status                          # Check the connection and server edition
   o2 dashboard list                  # List dashboards in the default folder
   o2 dashboard create -f dash.json   # Create dashboard from file
@@ -56,6 +54,11 @@ Examples:
 	Version:       version,
 	SilenceUsage:  true,
 	SilenceErrors: true,
+}
+
+// Root returns the command tree, for generating documentation
+func Root() *cobra.Command {
+	return rootCmd
 }
 
 // Execute runs the CLI and prints a failure as one line on stderr

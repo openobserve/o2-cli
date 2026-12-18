@@ -1,0 +1,50 @@
+---
+page_title: "o2 dashboard"
+description: |-
+  Manage OpenObserve dashboards
+---
+
+## o2 dashboard
+
+Manage OpenObserve dashboards
+
+### Synopsis
+
+Create, update, delete, and query OpenObserve dashboards.
+
+Dashboards are addressed by their numeric ID, which create prints and list
+shows.
+
+### Examples
+
+```
+  o2 dashboard list                       # List all dashboards
+  o2 dashboard create -f dashboard.yaml   # Create from file
+  o2 dashboard get 123456789              # Get specific dashboard
+  o2 dashboard delete 123456789           # Delete dashboard
+```
+
+### Options
+
+```
+  -h, --help   help for dashboard
+```
+
+### Options inherited from parent commands
+
+```
+      --config string    config file (default is $HOME/.o2/config.yaml)
+      --org string       organization identifier or name (env: OPENOBSERVE_ORG_ID)
+  -o, --output string    output format (table|json|yaml|wide) (default "table")
+      --profile string   use a specific profile (env: O2_PROFILE) (default "default")
+```
+
+### SEE ALSO
+
+* [o2](o2.md)	 - OpenObserve CLI - Manage OpenObserve resources from the command line
+* [o2 dashboard create](o2_dashboard_create.md)	 - Create a new dashboard
+* [o2 dashboard delete](o2_dashboard_delete.md)	 - Delete a dashboard
+* [o2 dashboard get](o2_dashboard_get.md)	 - Get a dashboard by ID
+* [o2 dashboard list](o2_dashboard_list.md)	 - List dashboards
+* [o2 dashboard update](o2_dashboard_update.md)	 - Update a dashboard
+

@@ -32,8 +32,11 @@ func newPromRuleRenderCmd() *cobra.Command {
 operator's PrometheusRuleBinding controller does, and print one JSON payload per
 alerting rule, followed by every translation warning. Nothing is sent to OpenObserve.
 
-Examples:
-  o2 promrule render -f rules.yaml --binding binding.yaml
+The JSON has one entry per alerting rule (rule, group, alert, key, folder,
+payload, warnings), plus failures, group-level warnings and
+recording_rules_skipped. The stream shows as "<resolved at apply>" because it
+depends on the streams in the target organization.`,
+		Example: `  o2 promrule render -f rules.yaml --binding binding.yaml
   o2 promrule render -f rules.yaml`,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			return runPromRuleRender(file, bindingFile)

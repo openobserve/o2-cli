@@ -10,10 +10,8 @@ func newUpdateCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "update",
 		Short: "Update OpenObserve resources",
-		Long: `Update resources from YAML files.
-
-Examples:
-  o2 update template -f template.yaml
+		Long:  longUpdate,
+		Example: `  o2 update template -f template.yaml
   o2 update destination -f destination.yaml
   o2 update pipeline -f pipeline.yaml`,
 	}
@@ -149,6 +147,7 @@ func newUpdateAlertCmd() *cobra.Command {
 		Use:     "alert [alert-name]",
 		Aliases: []string{"alerts"},
 		Short:   "Update an alert",
+		Long:    longUpdateAlert,
 		Args:    cobra.MaximumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if file == "" {
@@ -177,6 +176,7 @@ func newUpdateDashboardCmd() *cobra.Command {
 		Use:     "dashboard <dashboard-id>",
 		Aliases: []string{"dashboards", "dash"},
 		Short:   "Update a dashboard",
+		Long:    longUpdateDashboard,
 		Args:    cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if file == "" {

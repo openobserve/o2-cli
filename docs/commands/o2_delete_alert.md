@@ -1,0 +1,43 @@
+---
+page_title: "o2 delete alert"
+description: |-
+  Delete an alert
+---
+
+## o2 delete alert
+
+Delete an alert
+
+### Synopsis
+
+The alert is given by name or ID. Without --folder, the organization-wide alert
+list and every alert folder the account can see are searched, because the
+organization-wide list leaves out alerts a service account reaches only through
+a folder grant. A name found in several folders is an error that lists them;
+pass --folder or the ID.
+
+```
+o2 delete alert [alert-name] [flags]
+```
+
+### Options
+
+```
+  -f, --file string     extract alert name from file
+      --folder string   folder to search for the alert
+  -h, --help            help for alert
+```
+
+### Options inherited from parent commands
+
+```
+      --config string    config file (default is $HOME/.o2/config.yaml)
+      --org string       organization identifier or name (env: OPENOBSERVE_ORG_ID)
+  -o, --output string    output format (table|json|yaml|wide) (default "table")
+      --profile string   use a specific profile (env: O2_PROFILE) (default "default")
+```
+
+### SEE ALSO
+
+* [o2 delete](o2_delete.md)	 - Delete OpenObserve resources
+

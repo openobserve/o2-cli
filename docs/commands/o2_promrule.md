@@ -1,0 +1,30 @@
+---
+page_title: "o2 promrule"
+description: |-
+  Work with Prometheus alerting rules and PrometheusRuleBindings
+---
+
+## o2 promrule
+
+Work with Prometheus alerting rules and PrometheusRuleBindings
+
+### Options
+
+```
+  -h, --help   help for promrule
+```
+
+### Options inherited from parent commands
+
+```
+      --config string    config file (default is $HOME/.o2/config.yaml)
+      --org string       organization identifier or name (env: OPENOBSERVE_ORG_ID)
+  -o, --output string    output format (table|json|yaml|wide) (default "table")
+      --profile string   use a specific profile (env: O2_PROFILE) (default "default")
+```
+
+### SEE ALSO
+
+* [o2](o2.md)	 - OpenObserve CLI - Manage OpenObserve resources from the command line
+* [o2 promrule render](o2_promrule_render.md)	 - Print the OpenObserve alert payloads a PrometheusRuleBinding would apply
+

@@ -1,10 +1,10 @@
 #!/bin/sh
 # Installs the o2 CLI from a GitHub release after checking its SHA-256 checksum.
-# Usage: curl -fsSL https://raw.githubusercontent.com/openobserve/o2-k8s-operator/main/install.sh | sh
+# Usage: curl -fsSL https://raw.githubusercontent.com/openobserve/o2-cli/main/install.sh | sh
 # Environment: VERSION (default: latest release tag), INSTALL_DIR (default: /usr/local/bin)
 set -eu
 
-REPO="openobserve/o2-k8s-operator"
+REPO="openobserve/o2-cli"
 VERSION="${VERSION:-latest}"
 INSTALL_DIR="${INSTALL_DIR:-/usr/local/bin}"
 
@@ -23,6 +23,12 @@ if [ "$VERSION" = "latest" ]; then
   VERSION=$(curl -fsSL "https://api.github.com/repos/${REPO}/releases/latest" | sed -n 's/.*"tag_name": *"\([^"]*\)".*/\1/p' | head -n1)
   [ -n "$VERSION" ] || { echo "Could not determine the latest release" >&2; exit 1; }
 fi
+
+case "$VERSION" in
+  v1.*|1.*)
+    echo "${VERSION} predates checksummed archives; download o2-${os}-${arch}.tar.gz from https://github.com/${REPO}/releases/tag/${VERSION}" >&2
+    exit 1 ;;
+esac
 
 archive="o2_${os}_${arch}.tar.gz"
 base="https://github.com/${REPO}/releases/download/${VERSION}"

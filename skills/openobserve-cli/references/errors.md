@@ -1,0 +1,62 @@
+# Errors
+
+Every failure is one stderr line, `❌ Error: <message>`, and exit code 1. The
+message usually ends with the server's own response. Match on the fragments
+below.
+
+## Before any request
+
+| Message fragment | Cause | Fix |
+|---|---|---|
+| `no OpenObserve endpoint configured for profile` | No endpoint in the environment or profile | Set `OPENOBSERVE_ENDPOINT` or `o2 configure` |
+| `a password or token is configured without a username` | Username missing | Set `OPENOBSERVE_USERNAME` |
+| `points to a different endpoint than profile` | Env endpoint differs, profile credentials dropped | Set `OPENOBSERVE_USERNAME` and `OPENOBSERVE_PASSWORD` too |
+| `must be true or false` | Bad `OPENOBSERVE_TLS_VERIFY` | `true` or `false` |
+| `--file is required`, `required flag(s) "file" not set` | No `-f` | Add `-f FILE` |
+| `either <kind> name or --file must be provided` | `delete` with neither | Give a name or `-f` |
+| `failed to parse YAML` | Not valid YAML for `--crd`, `update` or `delete -f` | Fix the file |
+
+## Connection and auth
+
+| Message fragment | Cause | Fix |
+|---|---|---|
+| `connection refused`, `no such host`, `server unreachable` | Wrong endpoint or server down | Check scheme, host and port |
+| `x509: certificate signed by unknown authority` | Self-signed certificate | Trust the CA, or `o2 configure set tls_verify false --profile P` |
+| `authentication failed: the server rejected the credentials (status 401)` (`o2 status`) or `(status 401): Unauthorized Access` | Wrong username, password or token | Re-enter; check for a stale `OPENOBSERVE_PASSWORD` |
+| `status 403` | The account lacks permission | Use another `--org` or `--folder`, or a role that grants it |
+| `requires OpenObserve Enterprise` | Open-source server refused an Enterprise-only feature | Do not retry |
+| `organization 'x' not found. Available: [...]` | Unknown organization | Use an identifier from the list |
+| `organization name 'x' is ambiguous` | Two organizations share the display name | Use the identifier |
+
+## Lookups
+
+| Message fragment | Cause | Fix |
+|---|---|---|
+| `Alert 'x' not found (if it is in a folder you can only reach through a folder grant, pass --folder)` | No such alert visible | `o2 list alert`; pass `--folder` for folder-granted alerts |
+| `alert name 'x' exists in folders [...]; pass --folder or the alert ID` | Same name in several folders | `--folder` or the ID |
+| `Alert 'x' not found in organization 'y' (use 'o2 alert create' to create it there)` | `update alert` target missing | Create it, or fix `--org` |
+| `Dashboard 'x' not found` | Wrong ID | `o2 list dashboard --folder F` |
+| `folder 'x' not found (create it with 'o2 folder create x --type T')` | Folder missing; only `create alert|dashboard` and `import-prometheus` create folders | Create it |
+| `function not found`, `Pipeline 'x' not found` | Wrong name | `o2 list function`, `o2 list pipeline` |
+
+## Server refusals on create, update, delete
+
+| Message fragment | Cause | Fix |
+|---|---|---|
+| `Failed to parse the request body as JSON` | YAML sent as raw JSON | Add `--crd`, or convert to JSON |
+| `Stream <name> not found` | Alert on a stream with no data | Ingest data first, or change the stream |
+| `Group by column <c> not found on stream` | Unknown column in an alert | Use a column the stream has |
+| `Destination URL blocked by SSRF guard` | Destination host does not resolve or is disallowed | Use a reachable URL |
+| `Email destination must have SMTP configured` | No SMTP on the server | Configure SMTP, or use an HTTP destination |
+| `A realtime pipeline with same source stream already exists` | One real-time pipeline per stream | Use another source stream |
+| `Function 'x' is used by pipelines a, b; remove it from them before deleting` | Function in use | Change or delete those pipelines |
+| `Folder contains alerts, please move/delete alerts from folder` | Non-empty folder | Move or delete its contents |
+| `error[E...]` VRL compiler output | The function does not compile | Fix the VRL; `error[E103]` needs `!` or `, err =` on fallible calls |
+| `(status 429)` | Rate limited | The client retries with backoff; reduce parallelism |
+
+## Exit codes that surprise
+
+- `o2 delete template NAME` exits 0 even when the template does not exist.
+- `o2 delete dashboard ID` exits 0 with `Dashboard 'x' not found (may already be deleted)`.
+- `o2 status` exits 1 whenever the credentials are refused, after printing the
+  connection details.

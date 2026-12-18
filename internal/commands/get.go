@@ -8,10 +8,8 @@ func newGetCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "get",
 		Short: "Get OpenObserve resources",
-		Long: `Get details of a specific resource.
-
-Examples:
-  o2 get template StandardAlert
+		Long:  `Get details of a specific resource.`,
+		Example: `  o2 get template StandardAlert
   o2 get destination slack-webhook
   o2 get pipeline my-pipeline`,
 	}
@@ -96,6 +94,7 @@ func newGetOrganizationCmd() *cobra.Command {
 		Use:     "organization <org-name>",
 		Aliases: []string{"organizations", "org", "orgs"},
 		Short:   "Get organization details or summary",
+		Long:    longOrganizationGet,
 		Args:    cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			orgName := args[0]
@@ -117,6 +116,7 @@ func newGetAlertCmd() *cobra.Command {
 		Use:     "alert <alert-name>",
 		Aliases: []string{"alerts"},
 		Short:   "Get an alert",
+		Long:    longAlertLookup,
 		Args:    cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			return runAlertGet(args[0], folder)
@@ -134,6 +134,7 @@ func newGetFolderCmd() *cobra.Command {
 		Use:     "folder <folder-name-or-id>",
 		Aliases: []string{"folders"},
 		Short:   "Get folder details",
+		Long:    longGetFolder,
 		Args:    cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			return runFolderGet(args[0], folderType, byID)

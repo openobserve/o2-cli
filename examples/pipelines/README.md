@@ -4,17 +4,15 @@ A `Pipeline` reads from a source and sends the data through condition and
 function nodes to one or more outputs. The source is either a stream, processed
 in real time as data arrives, or a scheduled SQL or PromQL query.
 
-## Before you apply
+## Before you create one
 
-- A `Config` named `openobserve-account` in namespace `o2operator` that is
-  Ready, for organization `default`. See [configs](../configs/).
 - The function `basic_transformation`, used by the `*2` and `*3` examples:
-  `kubectl apply -f examples/functions/basic-function.yaml`.
+  `o2 create function -f examples/functions/basic-function.yaml --crd`.
 - For the real-time examples, the source log streams `testlogs`, `testlogs2`
   and `testlogs3`. OpenObserve allows one real-time pipeline per source stream.
 - `promql-query-pipeline3.yaml` also sends to the pipeline destination
   `openobserve-pipeline-dest`:
-  `kubectl apply -f examples/destinations/pipeline-openobserve-destination.yaml`.
+  `o2 create destination -f examples/destinations/pipeline-openobserve-destination.yaml --crd`.
 
 ## Files
 
@@ -29,12 +27,23 @@ in real time as data arrives, or a scheduled SQL or PromQL query.
 | `promql-query-pipeline1.yaml` | scheduled PromQL | one stream output |
 | `promql-query-pipeline2.yaml` | scheduled PromQL | condition, function, stream output |
 | `promql-query-pipeline3.yaml` | scheduled PromQL | two branches, one to a remote destination |
+| `raw/real-time-pipeline.json` | stream `app_logs` | condition, stream output (raw API JSON) |
 
 ```bash
-kubectl apply -f examples/functions/basic-function.yaml
-kubectl apply -f examples/pipelines/real-time-pipeline2.yaml
-kubectl -n o2operator get pipelines.openobserve.ai
+o2 create function -f examples/functions/basic-function.yaml --crd
+o2 create pipeline -f examples/pipelines/real-time-pipeline2.yaml --crd
+o2 create pipeline -f examples/pipelines/raw/real-time-pipeline.json
+o2 list pipeline
+o2 pipeline pause real-time-pipeline2
+o2 pipeline resume real-time-pipeline2
+o2 update pipeline -f examples/pipelines/real-time-pipeline2.yaml
+o2 delete pipeline real-time-pipeline2
 ```
+
+Pipeline names are matched without regard to case.
+
+In raw API JSON the source is also the first node, and every node, including
+the source, is connected by an explicit edge; see `raw/real-time-pipeline.json`.
 
 ## Structure
 
@@ -45,12 +54,12 @@ metadata:
   name: my-pipeline
   namespace: o2operator
 spec:
-  configRef:
+  configRef:                   # read by the operator; the CLI ignores it
     name: openobserve-account
-  name: my-pipeline            # name in OpenObserve; cannot be changed later
+  name: my-pipeline            # name in OpenObserve
   description: Route errors
   enabled: true
-  org: default                 # optional; defaults to the Config's organization
+  org: default                 # optional; --org wins, then this, then the profile
   source: {}                   # see below
   nodes: []                    # see below
   edges:
@@ -58,8 +67,7 @@ spec:
       target: node2
 ```
 
-`spec.name` is immutable; to rename a pipeline, create a new resource and delete
-the old one.
+`o2 update pipeline` finds the pipeline by `spec.name`.
 
 ## Source
 
@@ -109,8 +117,7 @@ source:
     frequencyType: minutes
 ```
 
-`frequencyType: hours` and `days` are deprecated: they are converted to minutes
-and the webhook warns.
+`frequencyType: hours` and `days` are deprecated: they are converted to minutes.
 
 ## Nodes
 
@@ -155,30 +162,15 @@ nodes:
 ## Edges
 
 `edges` connect node IDs (`source` to `target`). Do not add the source as a
-node: the operator creates the source node from `spec.source` and connects it to
-every node that has no incoming edge. A pipeline with a single output node
+node: the CLI, like the operator, creates the source node from `spec.source` and
+connects it to every node that has no incoming edge. A pipeline with a single output node
 therefore needs no edges (`edges: []`).
 
-## What the webhook checks
+## Common errors
 
-- Functions named in `function` nodes exist in OpenObserve.
-- Destinations named in `remote_stream` nodes exist in OpenObserve.
-- No other real-time pipeline, in OpenObserve or in the cluster, reads the same
-  source stream.
-
-If OpenObserve cannot be reached, only the cluster-side duplicate-stream check
-runs.
-
-## Troubleshooting
-
-```bash
-kubectl -n o2operator describe pipelines.openobserve.ai <name>
-kubectl -n o2operator get pipelines.openobserve.ai <name> -o jsonpath='{.status.lastError}'
-```
-
-- A function or destination does not exist: apply it first, then the pipeline.
-- `Stream '...' is already in use by pipeline '...'`: use another source stream
-  or delete the other pipeline.
+- A function or destination does not exist: create it first, then the pipeline.
+- `A realtime pipeline with same source stream already exists`: use another
+  source stream or delete the other pipeline.
 - Delete pipelines before the functions they use; a function in use cannot be
   deleted.
 

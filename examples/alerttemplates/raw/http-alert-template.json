@@ -1,0 +1,6 @@
+{
+  "name": "http-alert-raw",
+  "type": "http",
+  "title": "",
+  "body": "{\n  \"alert\": \"{alert_name}\",\n  \"stream\": \"{stream_name}\",\n  \"organization\": \"{org_name}\",\n  \"triggered_at\": \"{triggered_at}\"\n}\n"
+}

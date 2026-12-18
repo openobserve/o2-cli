@@ -8,10 +8,8 @@ func newListCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "list",
 		Short: "List OpenObserve resources",
-		Long: `List various OpenObserve resources like dashboards, alerts, pipelines, etc.
-
-Examples:
-  o2 list organizations         # List all organizations
+		Long:  `List various OpenObserve resources like dashboards, alerts, pipelines, etc.`,
+		Example: `  o2 list organizations         # List all organizations
   o2 list dashboard             # List dashboards
   o2 list alert                 # List alerts
   o2 list pipeline              # List pipelines
@@ -72,6 +70,7 @@ func newListAlertsCmd() *cobra.Command {
 		Use:     "alert",
 		Aliases: []string{"alerts"},
 		Short:   "List alerts",
+		Long:    longListAlert,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			return runAlertList(folder, enabledOnly)
 		},

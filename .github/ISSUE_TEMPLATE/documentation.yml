@@ -1,0 +1,47 @@
+name: Documentation
+description: Something in the docs or help text is wrong, missing, or misleading.
+title: "[Docs]: "
+labels: ["documentation"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        `docs/commands/` and `docs/index.md` are generated from the commands'
+        help text and `templates/index.md.tmpl`, so a fix usually belongs in
+        `internal/commands/` or the template rather than in `docs/`.
+
+  - type: dropdown
+    id: location
+    attributes:
+      label: Where
+      options:
+        - "`o2 ... --help`, or a page under docs/commands"
+        - A guide under docs/guides
+        - README
+        - An example under examples/
+        - The Claude skill under skills/
+        - Somewhere else
+    validations:
+      required: true
+
+  - type: input
+    id: page
+    attributes:
+      label: Command, link or path
+      placeholder: "o2 alert update --help, or docs/guides/working-with-files.md"
+    validations:
+      required: true
+
+  - type: textarea
+    id: detail
+    attributes:
+      label: What it says, and what it should say
+    validations:
+      required: true
+
+  - type: textarea
+    id: evidence
+    attributes:
+      label: What actually happened
+      description: For documented behaviour that does not hold, the command and its output.
+      render: shell

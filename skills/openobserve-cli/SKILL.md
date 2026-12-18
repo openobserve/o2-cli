@@ -1,0 +1,133 @@
+---
+name: openobserve-cli
+description: Drive the o2 command-line interface for OpenObserve to create, list, inspect, update, move, enable, disable, pause, test and delete dashboards, alerts, alert templates, destinations, pipelines, VRL functions, folders and organizations; configure profiles and OPENOBSERVE_* environment variables; choose between raw API JSON and operator CRD YAML files; import Prometheus alerting rules; and decode o2 and OpenObserve API errors. Use whenever a task mentions the o2 CLI, an `o2 ...` command, ~/.o2/config.yaml, or scripting OpenObserve from a shell or CI job.
+---
+
+# OpenObserve CLI (`o2`)
+
+Every rule here comes from the CLI's code and tests, and the commands were run
+against a live OpenObserve server. Where a rule says the server refuses
+something, it is because it did.
+
+## Before running anything
+
+1. **Where is the server and who is calling?** Run `o2 status` first. It prints
+   the resolved profile, endpoint, organization, username, the server's build
+   type (`opensource`, `enterprise`, `cloud`) and version, and whether the
+   credentials work, and exits 1 when they do not. Add `-o json` to parse it.
+2. **Which file format?** `o2 create` sends raw API JSON unchanged by default;
+   `--crd` reads operator CRD YAML. `o2 update` and `o2 delete <resource> -f` read CRD YAML
+   only. Mixing them up is the most common cause of HTTP 400. See
+   [files-and-formats](references/files-and-formats.md).
+
+## Connection
+
+```bash
+export OPENOBSERVE_ENDPOINT=https://openobserve.example.com
+export OPENOBSERVE_USERNAME=ci-bot@example.com
+export OPENOBSERVE_PASSWORD="$TOKEN"     # a password, or a service account token
+export OPENOBSERVE_ORG_ID=default
+o2 status
+```
+
+Precedence, highest first: `--org`; `OPENOBSERVE_*`; the profile chosen by
+`--profile`, else `O2_PROFILE`, else `default`, in `~/.o2/config.yaml` (or
+`--config`). A profile's credentials are never sent to another endpoint: if
+`OPENOBSERVE_ENDPOINT` differs from the profile's, set `OPENOBSERVE_USERNAME`
+and `OPENOBSERVE_PASSWORD` too. Details in
+[authentication](references/authentication.md).
+
+Never print, log or commit a password or token. `o2 configure get password`
+prints `********` by design; do not try to work around it.
+
+## Command shape
+
+Every resource command has two equivalent forms: `o2 <verb> <resource>` and
+`o2 <resource> <verb>` (`o2 list alert` = `o2 alert list`). Verbs are `list`,
+`get`, `create`, `update`, `delete`. Resources and aliases: `organization`
+(`org`, `orgs`; `organizations` for list), `dashboard` (`dash`), `alert`,
+`template`, `destination` (`dest`), `pipeline` (`pipe`), `function` (`func`),
+`folder`. Extra verbs exist only in the resource-first form:
+
+| Command | Does |
+|---|---|
+| `o2 alert enable NAME` / `disable NAME` | Turn an alert on or off |
+| `o2 alert import-prometheus -f rules.yaml --destination D` | Prometheus rules to PromQL alerts (`--dry-run` first) |
+| `o2 alert export-prometheus --prometheus-url URL -f rules.yaml` | Save a live Prometheus's alerting rules |
+| `o2 alert generate-k8s -f rules.yaml --destination D --config-ref C` | Write operator `Alert` manifests |
+| `o2 pipeline pause NAME` / `resume NAME` | Disable or enable a pipeline |
+| `o2 function test NAME --test-file events.json` | Run a saved function on sample events |
+| `o2 organization get ORG --summary` | Stream, function, dashboard, alert and pipeline counts |
+| `o2 promrule render -f rules.yaml [--binding b.yaml]` | Offline preview of PrometheusRuleBinding output |
+
+Task-by-task recipes: [commands-by-task](references/commands-by-task.md).
+
+## Output and exit codes
+
+- Results go to stdout. Progress, warnings and success lines (prefixed `✅`,
+  `⚠️`, `ℹ️`) go to stderr, so `-o json` or `-o yaml` on stdout can be piped to
+  `jq` or `yq`.
+- A failure prints one line, `❌ Error: <message>`, on stderr and exits 1. No
+  usage text follows.
+- `-o json` from `get` and `list` is the CLI's summary (name, ID, folder,
+  enabled...), **not** an object `create` accepts. Never round-trip it into
+  `o2 create`.
+- An empty list prints **nothing** on stdout, even with `-o json`, plus a
+  `⚠️  Warning: No ... found` line on stderr, and exits 0. In scripts, treat
+  empty stdout as `[]`: `out=$(o2 list alert -o json); echo "${out:-[]}" | jq ...`.
+- `-o wide` adds columns to tables.
+
+## Identifiers
+
+- **Alerts**: name or ID. Names are unique per folder, not per organization. A
+  name in several folders fails with `alert name 'x' exists in folders [...];
+  pass --folder or the alert ID`. Get IDs from `o2 list alert -o json`.
+- **Dashboards**: numeric ID only. `create` prints it; `list --folder F` shows it.
+- **Pipelines**: name (any case; the server stores lower case) or ID.
+- **Templates, destinations, functions**: exact name.
+- **Folders**: `--folder` takes an ID, then a name, within one folder type.
+  `folder update` and `folder delete` need the ID. Pass `--type dashboards` for
+  anything but alert folders.
+- **Organizations**: identifier or display name; a display name shared by two
+  organizations is an error, so prefer identifiers.
+
+## Rules that save a round trip
+
+- Create in dependency order: template, then destination, then alert; function
+  and pipeline destination, then pipeline. Delete in reverse: a template,
+  destination or function in use cannot be deleted.
+- Only `create alert --folder`, `create dashboard --folder` and
+  `alert import-prometheus --folder` create a missing folder. Every other
+  command fails with `... folder 'x' not found (create it with 'o2 folder create
+  x --type ...')`.
+- `update alert` and `update dashboard` update in place and keep the ID. A
+  different `folderName` in the file moves the resource; the target folder must
+  exist. They never touch another organization.
+- An alert on a stream with no data fails: `Stream <name> not found`. Ingest
+  first.
+- A destination URL must resolve from the server (`Destination URL blocked by
+  SSRF guard`). `*.example.com` placeholders fail.
+- Email destinations need SMTP on the server.
+- OpenObserve allows one real-time pipeline per source stream.
+- `o2 delete template` and `o2 delete dashboard` exit 0 for a name or ID that
+  does not exist (the dashboard one prints a warning); the other deletes exit 1.
+  Check with `get` first when it matters.
+- `<command> requires OpenObserve Enterprise` means the server is open source
+  and refused an Enterprise-only feature. Do not retry.
+
+Error strings, with causes and fixes: [errors](references/errors.md).
+
+## Working in a script or CI job
+
+```bash
+set -euo pipefail
+o2 status -o json | jq -e '.authenticated' >/dev/null
+o2 create template -f templates/slack.json
+o2 create destination -f destinations/slack.json
+o2 create alert -f alerts/errors.json --folder platform
+id=$(o2 list alert --folder platform -o json | jq -r '.[] | select(.name=="errors") | .alert_id')
+o2 alert disable "$id"
+```
+
+Use a service account with the narrowest role that works; its token goes in
+`OPENOBSERVE_PASSWORD`.

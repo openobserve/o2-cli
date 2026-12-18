@@ -1,0 +1,37 @@
+{
+  "name": "route-errors-raw",
+  "description": "Copy error records from app_logs to app_errors",
+  "enabled": true,
+  "source": {
+    "source_type": "realtime",
+    "stream_name": "app_logs",
+    "stream_type": "logs"
+  },
+  "nodes": [
+    {
+      "id": "source-app-logs",
+      "io_type": "input",
+      "data": { "node_type": "stream", "org_id": "default", "stream_name": "app_logs", "stream_type": "logs" },
+      "meta": { "name": "Source: app_logs" },
+      "position": { "x": 300, "y": 0 }
+    },
+    {
+      "id": "only-errors",
+      "io_type": "default",
+      "data": { "node_type": "condition", "conditions": [{ "column": "level", "operator": "=", "value": "error", "ignore_case": false }] },
+      "meta": { "name": "level = error" },
+      "position": { "x": 300, "y": 100 }
+    },
+    {
+      "id": "output-app-errors",
+      "io_type": "output",
+      "data": { "node_type": "stream", "org_id": "default", "stream_name": "app_errors", "stream_type": "logs" },
+      "meta": { "name": "Destination: app_errors" },
+      "position": { "x": 300, "y": 200 }
+    }
+  ],
+  "edges": [
+    { "id": "e1", "source": "source-app-logs", "target": "only-errors" },
+    { "id": "e2", "source": "only-errors", "target": "output-app-errors" }
+  ]
+}

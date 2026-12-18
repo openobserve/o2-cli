@@ -1,0 +1,21 @@
+# A plain Prometheus rules file, as read by o2 alert import-prometheus and o2 alert generate-k8s.
+groups:
+  - name: node
+    rules:
+      - alert: HighCPUUsage
+        expr: avg by (instance) (rate(node_cpu_seconds_total{mode!="idle"}[5m])) > 0.9
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: CPU above 90% on {{ $labels.instance }}
+      - alert: InstanceDown
+        expr: up == 0
+        for: 5m
+        labels:
+          severity: critical
+        annotations:
+          summary: "{{ $labels.instance }} is down"
+      # Recording rules are skipped on import.
+      - record: instance:node_cpu:rate5m
+        expr: rate(node_cpu_seconds_total[5m])

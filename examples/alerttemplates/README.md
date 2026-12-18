@@ -1,13 +1,8 @@
 # Alert template examples
 
-An `AlertTemplate` defines the body (and, for email, the subject) of an alert
-notification. Destinations reference a template by its `spec.name`; OpenObserve
-fills in the placeholders when it sends a notification.
-
-## Before you apply
-
-A `Config` named `openobserve-account` in namespace `o2operator` that is Ready,
-for organization `default`. See [configs](../configs/).
+An alert template defines the body (and, for email, the subject) of an alert
+notification. Destinations reference a template by name; OpenObserve fills in
+the placeholders when it sends a notification.
 
 ## Files
 
@@ -19,9 +14,16 @@ for organization `default`. See [configs](../configs/).
 | `email-html-alert-template.yaml` | `email` | `email-html-notification` | HTML email |
 | `email-text-alert-template.yaml` | `email` | `email-notification` | Plain-text email |
 
+`raw/http-alert-template.json` is the same kind of template as raw API JSON,
+named `http-alert-raw`.
+
 ```bash
-kubectl apply -f examples/alerttemplates/
-kubectl -n o2operator get alerttemplates.openobserve.ai
+o2 create template -f examples/alerttemplates/http-alert-template.yaml --crd
+o2 create template -f examples/alerttemplates/raw/http-alert-template.json
+o2 list template
+o2 get template http-critical-alert -o json
+o2 update template -f examples/alerttemplates/http-alert-template.yaml
+o2 delete template http-critical-alert
 ```
 
 ## Structure
@@ -33,9 +35,9 @@ metadata:
   name: my-webhook-template
   namespace: o2operator
 spec:
-  configRef:
+  configRef:                   # read by the operator; the CLI ignores it
     name: openobserve-account
-  name: my-webhook-template    # name in OpenObserve; cannot be changed later
+  name: my-webhook-template    # name in OpenObserve
   type: http                   # http or email
   title: "Alert: {alert_name}" # email subject
   isDefault: false
@@ -48,12 +50,12 @@ spec:
     }
 ```
 
-`spec.name` is immutable; to rename a template, create a new resource and delete
-the old one.
+`spec.name` is the template's name in OpenObserve, and `o2 update template`
+finds the template by it. `metadata` and `configRef` are ignored by the CLI.
 
 ## Placeholders
 
-Placeholders are `{name}` and are replaced by OpenObserve, not by the operator.
+Placeholders are `{name}` and are replaced by OpenObserve when it sends a notification.
 Commonly used ones include:
 
 | Placeholder | Value |
@@ -78,7 +80,7 @@ context attribute with that key.
 
 ## Notes
 
-- A template cannot be deleted while a `Destination` uses it. Delete the
+- A template cannot be deleted while a destination uses it. Delete the
   destination first.
 - For `http` templates the body is sent as the request payload, so it is usually
   JSON. Placeholders are substituted as text; quote them where a JSON string is

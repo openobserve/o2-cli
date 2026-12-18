@@ -1,0 +1,257 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+# Actions are pinned to commits and tools to exact versions, so a newly
+# published version never runs here before it has been reviewed.
+
+defaults:
+  run:
+    working-directory: o2-cli
+
+jobs:
+  build:
+    name: Build & Vet
+    runs-on: ubuntu-latest
+    steps:
+      # This repository goes in a subdirectory so that, while go.mod replaces the
+      # operator module with ../o2-k8s-operator, the operator can be checked out
+      # next to it inside the workspace.
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          path: o2-cli
+      - name: Detect a local operator replace
+        id: replace
+        working-directory: o2-cli
+        run: |
+          if grep -qE '^[[:space:]]*(replace[[:space:]]+)?github\.com/openobserve/o2-k8s-operator/v2[[:space:]]+=>[[:space:]]+\.\./o2-k8s-operator' go.mod; then
+            echo "local=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "local=false" >> "$GITHUB_OUTPUT"
+          fi
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        if: steps.replace.outputs.local == 'true'
+        with:
+          repository: openobserve/o2-k8s-operator
+          ref: main
+          path: o2-k8s-operator
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
+        with:
+          go-version-file: o2-cli/go.mod
+          cache-dependency-path: o2-cli/go.sum
+          cache: true
+      - name: go mod tidy
+        run: go mod tidy -diff
+      - name: gofmt
+        run: test -z "$(gofmt -s -l . | tee /dev/stderr)"
+      - name: go vet
+        run: go vet ./...
+      - name: go build
+        run: make build
+
+  test:
+    name: Unit Tests
+    runs-on: ubuntu-latest
+    steps:
+      # This repository goes in a subdirectory so that, while go.mod replaces the
+      # operator module with ../o2-k8s-operator, the operator can be checked out
+      # next to it inside the workspace.
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          path: o2-cli
+      - name: Detect a local operator replace
+        id: replace
+        working-directory: o2-cli
+        run: |
+          if grep -qE '^[[:space:]]*(replace[[:space:]]+)?github\.com/openobserve/o2-k8s-operator/v2[[:space:]]+=>[[:space:]]+\.\./o2-k8s-operator' go.mod; then
+            echo "local=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "local=false" >> "$GITHUB_OUTPUT"
+          fi
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        if: steps.replace.outputs.local == 'true'
+        with:
+          repository: openobserve/o2-k8s-operator
+          ref: main
+          path: o2-k8s-operator
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
+        with:
+          go-version-file: o2-cli/go.mod
+          cache-dependency-path: o2-cli/go.sum
+          cache: true
+      - name: Run tests
+        run: go test ./... -race -timeout 300s
+
+  lint:
+    name: Lint
+    runs-on: ubuntu-latest
+    steps:
+      # This repository goes in a subdirectory so that, while go.mod replaces the
+      # operator module with ../o2-k8s-operator, the operator can be checked out
+      # next to it inside the workspace.
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          path: o2-cli
+      - name: Detect a local operator replace
+        id: replace
+        working-directory: o2-cli
+        run: |
+          if grep -qE '^[[:space:]]*(replace[[:space:]]+)?github\.com/openobserve/o2-k8s-operator/v2[[:space:]]+=>[[:space:]]+\.\./o2-k8s-operator' go.mod; then
+            echo "local=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "local=false" >> "$GITHUB_OUTPUT"
+          fi
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        if: steps.replace.outputs.local == 'true'
+        with:
+          repository: openobserve/o2-k8s-operator
+          ref: main
+          path: o2-k8s-operator
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
+        with:
+          go-version-file: o2-cli/go.mod
+          cache-dependency-path: o2-cli/go.sum
+          cache: true
+      - name: Install golangci-lint
+        run: go install github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.16.0
+      - name: Run golangci-lint
+        run: golangci-lint run --timeout 5m
+
+  docs:
+    name: Docs Check
+    runs-on: ubuntu-latest
+    steps:
+      # This repository goes in a subdirectory so that, while go.mod replaces the
+      # operator module with ../o2-k8s-operator, the operator can be checked out
+      # next to it inside the workspace.
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          path: o2-cli
+      - name: Detect a local operator replace
+        id: replace
+        working-directory: o2-cli
+        run: |
+          if grep -qE '^[[:space:]]*(replace[[:space:]]+)?github\.com/openobserve/o2-k8s-operator/v2[[:space:]]+=>[[:space:]]+\.\./o2-k8s-operator' go.mod; then
+            echo "local=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "local=false" >> "$GITHUB_OUTPUT"
+          fi
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        if: steps.replace.outputs.local == 'true'
+        with:
+          repository: openobserve/o2-k8s-operator
+          ref: main
+          path: o2-k8s-operator
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
+        with:
+          go-version-file: o2-cli/go.mod
+          cache-dependency-path: o2-cli/go.sum
+          cache: true
+      - name: Generate docs
+        run: make docs
+      - name: Check for uncommitted docs changes
+        run: |
+          if [[ -n "$(git status --porcelain docs/)" ]]; then
+            echo "::error::Generated docs differ from committed docs. Run 'make docs' and commit the changes."
+            git status --porcelain docs/
+            git diff docs/
+            exit 1
+          fi
+
+  release-check:
+    name: Release config
+    runs-on: ubuntu-latest
+    steps:
+      # This repository goes in a subdirectory so that, while go.mod replaces the
+      # operator module with ../o2-k8s-operator, the operator can be checked out
+      # next to it inside the workspace.
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          path: o2-cli
+          fetch-depth: 0
+      - name: Detect a local operator replace
+        id: replace
+        working-directory: o2-cli
+        run: |
+          if grep -qE '^[[:space:]]*(replace[[:space:]]+)?github\.com/openobserve/o2-k8s-operator/v2[[:space:]]+=>[[:space:]]+\.\./o2-k8s-operator' go.mod; then
+            echo "local=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "local=false" >> "$GITHUB_OUTPUT"
+          fi
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        if: steps.replace.outputs.local == 'true'
+        with:
+          repository: openobserve/o2-k8s-operator
+          ref: main
+          path: o2-k8s-operator
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
+        with:
+          go-version-file: o2-cli/go.mod
+          cache-dependency-path: o2-cli/go.sum
+          cache: true
+      - uses: goreleaser/goreleaser-action@e435ccd777264be153ace6237001ef4d979d3a7a # v6.4.0
+        with:
+          distribution: goreleaser
+          version: "v2.20.6"
+          workdir: o2-cli
+          args: release --snapshot --clean --skip=publish
+
+  e2e:
+    name: End-to-end (OpenObserve in Docker)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      # This repository goes in a subdirectory so that, while go.mod replaces the
+      # operator module with ../o2-k8s-operator, the operator can be checked out
+      # next to it inside the workspace.
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          path: o2-cli
+      - name: Detect a local operator replace
+        id: replace
+        working-directory: o2-cli
+        run: |
+          if grep -qE '^[[:space:]]*(replace[[:space:]]+)?github\.com/openobserve/o2-k8s-operator/v2[[:space:]]+=>[[:space:]]+\.\./o2-k8s-operator' go.mod; then
+            echo "local=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "local=false" >> "$GITHUB_OUTPUT"
+          fi
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        if: steps.replace.outputs.local == 'true'
+        with:
+          repository: openobserve/o2-k8s-operator
+          ref: main
+          path: o2-k8s-operator
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
+        with:
+          go-version-file: o2-cli/go.mod
+          cache-dependency-path: o2-cli/go.sum
+          cache: true
+      - name: Run the end-to-end suite
+        run: make e2e
+
+  ci-pass:
+    name: CI Pass
+    needs: [build, test, lint, docs, release-check, e2e]
+    runs-on: ubuntu-latest
+    if: always()
+    defaults:
+      run:
+        working-directory: .
+    steps:
+      - name: Check all jobs passed
+        run: |
+          results='${{ toJSON(needs) }}'
+          failed=$(echo "$results" | jq -r 'to_entries[] | select(.value.result != "success") | .key' | paste -sd ', ' -)
+          if [[ -n "$failed" ]]; then
+            echo "Failed jobs: $failed"
+            exit 1
+          fi
+          echo "All jobs passed."

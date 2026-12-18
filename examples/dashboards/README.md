@@ -1,19 +1,18 @@
 # Dashboard examples
 
-A `Dashboard` holds an OpenObserve dashboard definition in `spec.dashboard` and
-places it in a folder. The examples use dashboard schema version 8.
+A dashboard CRD holds an OpenObserve dashboard definition in `spec.dashboard`
+and places it in the folder `spec.folderName`. The examples use dashboard schema
+version 8. `raw/dashboard.json` is a dashboard as raw API JSON: the object under
+`spec.dashboard`, with `title` and `description` inside it.
 
-## Before you apply
+## Before you create one
 
-- A `Config` named `openobserve-account` in namespace `o2operator` that is
-  Ready, for organization `default`. The webhook rejects a dashboard while its
-  `Config` is not Ready. See [configs](../configs/).
-- The streams the panels and variables query. A `query_values` variable whose
-  stream or field does not exist cannot load its values in OpenObserve.
+The streams the panels and variables query. A `query_values` variable whose
+stream or field does not exist cannot load its values in OpenObserve.
 
 ## Files
 
-All examples go in the `default` folder.
+All CRD examples go in the `default` folder.
 
 | File | Title | Contents |
 |------|-------|----------|
@@ -22,10 +21,18 @@ All examples go in the `default` folder.
 | `dashboard3.yaml` | `Dashboard3` | 3 tabs, an area and a bar chart each |
 | `dashboard4.yaml` | `Dashboard4` | 4 tabs covering every panel type |
 | `dashboardWithVariables.yaml` | `DashboardWithVariables` | `query_values`, `constant`, `textbox` and `custom` variables |
+| `raw/dashboard.json` | `Error rate (raw API example)` | one tab, one area chart on the `default` stream |
+
+Dashboards are addressed by their numeric ID, which `create` prints and
+`list` shows:
 
 ```bash
-kubectl apply -f examples/dashboards/dashboard2.yaml
-kubectl -n o2operator get dashboards.openobserve.ai
+o2 create dashboard -f examples/dashboards/dashboard2.yaml --crd --folder team-a
+o2 create dashboard -f examples/dashboards/raw/dashboard.json
+o2 list dashboard --folder team-a
+o2 get dashboard 7417863561566760960
+o2 update dashboard 7417863561566760960 -f examples/dashboards/dashboard2.yaml
+o2 delete dashboard 7417863561566760960
 ```
 
 ## Structure
@@ -37,11 +44,11 @@ metadata:
   name: my-dashboard
   namespace: o2operator
 spec:
-  configRef:
+  configRef:                   # read by the operator; the CLI ignores it
     name: openobserve-account
   title: "My Dashboard"        # unique within the organization and folder
   description: "Description"   # optional
-  org: "default"               # optional; defaults to the Config's organization
+  org: "default"               # optional; --org wins, then this, then the profile
   folderName: "default"        # optional; created if missing
   dashboard:
     version: 8
@@ -68,7 +75,7 @@ spec:
     defaultDatetimeDuration: {}
 ```
 
-## What the webhook checks
+## What OpenObserve expects
 
 - `title` and `dashboard` are set, and there is at least one tab.
 - Each tab has `tabId` and `name`.
@@ -77,7 +84,8 @@ spec:
 - Each variable has `type` and `name`; a `query_values` variable needs
   `query_data` with `stream`, `field` and `stream_type`.
 
-Queries are not run at admission; check them in the OpenObserve UI first.
+Queries are not run when the dashboard is saved; check them in the OpenObserve
+UI first.
 
 ## Panel and variable types
 
@@ -91,21 +99,15 @@ and `custom` (fixed options).
 
 ## Behaviour
 
-- On create, a dashboard with the same title in the target folder is adopted
-  rather than duplicated.
-- Updates keep the dashboard's ID. Changing `folderName` moves it to the new folder.
-- Deleting the resource deletes every dashboard with that title in its folder,
-  which also removes duplicates created by hand.
+- `--folder` on `create dashboard` takes a folder name or ID, and creates a
+  missing folder by name. Without it, a CRD file's `folderName` is used, and a
+  raw file goes to the folder in its `folder_id`, or `default`.
+- `o2 update dashboard <id>` updates the dashboard in place and keeps its ID.
+  When the file's `folderName` names another folder, the dashboard is moved
+  there; that folder must already exist.
+- `o2 delete dashboard -f <file>` deletes every dashboard with the file's title
+  in the file's folder, which also removes duplicates created by hand.
 - Quote YAML keys such as `"x"`, `"y"` and `"z"`; unquoted `y` can be read as a
   boolean by some YAML parsers.
-
-## Troubleshooting
-
-```bash
-kubectl -n o2operator describe dashboards.openobserve.ai <name>
-kubectl -n o2operator logs deployment/openobserve-operator | grep <name>
-```
-
 - A variable that fails in OpenObserve usually names a stream or field that does
   not exist; try a `constant` or `textbox` variable to isolate it.
-- For stuck deletions, see [Troubleshooting](../../docs/operator/TROUBLESHOOTING.md#a-deletion-is-stuck).

@@ -21,7 +21,7 @@ spec:
   type: "http"                     # Destination type (Required: http for webhook destinations)
   # destinationTypeName is null/empty, so this is an alert destination
 
-  url: "https://webhook.example.com/alerts"  # Webhook endpoint URL (Required for http type)
+  url: "https://example.com/alerts"  # Webhook endpoint URL (Required for http type); the server must resolve the host
   method: "post"                              # HTTP method (Optional: post, put, get; defaults to post)
 
   headers:                                  # HTTP headers to include in the request (Optional)

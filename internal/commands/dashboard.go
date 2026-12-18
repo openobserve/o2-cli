@@ -18,10 +18,8 @@ func newDashboardCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "dashboard",
 		Short: "Manage OpenObserve dashboards",
-		Long: `Create, update, delete, and query OpenObserve dashboards.
-
-Examples:
-  o2 dashboard list                       # List all dashboards
+		Long:  longDashboard,
+		Example: `  o2 dashboard list                       # List all dashboards
   o2 dashboard create -f dashboard.yaml   # Create from file
   o2 dashboard get 123456789              # Get specific dashboard
   o2 dashboard delete 123456789           # Delete dashboard`,
@@ -61,6 +59,7 @@ func newDashboardCreateCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "create",
 		Short: "Create a new dashboard",
+		Long:  longCreateDashboard,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if file == "" {
 				return fmt.Errorf("--file is required")
@@ -329,6 +328,7 @@ func newDashboardUpdateCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "update <dashboard-id>",
 		Short: "Update a dashboard",
+		Long:  longUpdateDashboard,
 		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			dashboardID := args[0]

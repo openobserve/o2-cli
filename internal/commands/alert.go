@@ -84,10 +84,8 @@ func newAlertCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "alert",
 		Short: "Manage OpenObserve alerts",
-		Long: `Create, update, delete, and query OpenObserve alerts.
-
-Examples:
-  o2 alert list                      # List all alerts
+		Long:  `Create, update, delete, and query OpenObserve alerts.`,
+		Example: `  o2 alert list                      # List all alerts
   o2 alert create -f alert.yaml      # Create from file
   o2 alert get my-alert              # Get specific alert
   o2 alert enable my-alert           # Enable alert
@@ -116,6 +114,7 @@ func newAlertListCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "list",
 		Short: "List alerts",
+		Long:  longListAlert,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			return runAlertList(folder, enabledOnly)
 		},
@@ -259,6 +258,7 @@ func newAlertCreateCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "create",
 		Short: "Create a new alert",
+		Long:  longCreateAlert,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if file == "" {
 				return fmt.Errorf("--file is required")
@@ -392,6 +392,7 @@ func newAlertGetCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "get <alert-name>",
 		Short: "Get an alert by name",
+		Long:  longAlertLookup,
 		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			alertName := args[0]
@@ -455,6 +456,7 @@ func newAlertUpdateCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "update [alert-name-or-id]",
 		Short: "Update an alert by name or ID (optional if name is in file)",
+		Long:  longUpdateAlert,
 		Args:  cobra.MaximumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if file == "" {
@@ -483,6 +485,7 @@ func newAlertDeleteCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "delete [alert-name]",
 		Short: "Delete an alert (by name or from file)",
+		Long:  longAlertLookup,
 		Args:  cobra.MaximumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			var alertName string
@@ -523,6 +526,7 @@ func newAlertEnableCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "enable <alert-name>",
 		Short: "Enable an alert",
+		Long:  longAlertLookup,
 		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			alertName := args[0]
@@ -541,6 +545,7 @@ func newAlertDisableCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "disable <alert-name>",
 		Short: "Disable an alert",
+		Long:  longAlertLookup,
 		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			alertName := args[0]
@@ -710,8 +715,10 @@ Rules are converted to OpenObserve PromQL alerts using the rule name, expression
 duration (for), labels, and annotations. At least one of --file or --prometheus-url
 must be provided. Both may be combined to merge rules from multiple sources.
 
-Examples:
-  o2 alert import-prometheus -f rules.yaml --destination my-slack
+Recording rules are skipped, and alert names are changed to match
+^[a-zA-Z0-9_-]+$. The translation is the one the operator's PrometheusRuleBinding
+uses; see 'o2 promrule render'. Use --dry-run to check a rules file first.`,
+		Example: `  o2 alert import-prometheus -f rules.yaml --destination my-slack
   o2 alert import-prometheus --prometheus-url http://prometheus:9090 --destination my-slack
   o2 alert import-prometheus -f rules.yaml --destination my-slack --folder imported --dry-run`,
 		RunE: func(cmd *cobra.Command, args []string) error {
@@ -852,8 +859,8 @@ func newAlertExportPrometheusCmd() *cobra.Command {
 standard Prometheus rules YAML file that can be reviewed, edited, and then
 imported with 'o2 alert import-prometheus -f <file>'.
 
-Examples:
-  o2 alert export-prometheus --prometheus-url http://prometheus:9090 -o rules.yaml
+Reads <url>/api/v1/rules?type=alert, without authentication.`,
+		Example: `  o2 alert export-prometheus --prometheus-url http://prometheus:9090 -f rules.yaml
   o2 alert export-prometheus --prometheus-url http://prometheus:9090`,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if prometheusURL == "" {
@@ -1003,8 +1010,11 @@ func newAlertGenerateK8sCmd() *cobra.Command {
 manifests that can be applied with kubectl. Reads rules from a local file,
 a live Prometheus instance, or both.
 
-Examples:
-  o2 alert generate-k8s -f rules.yaml --destination my-slack --config-ref openobserve-account
+Recording rules are skipped. The stream is the first metric name in the
+expression, or --stream; a rule with neither is skipped with a warning.
+Resource names are lower-cased, with other characters replaced by '-' and cut
+to 63 characters. The output is multi-document YAML.`,
+		Example: `  o2 alert generate-k8s -f rules.yaml --destination my-slack --config-ref openobserve-account
   o2 alert generate-k8s --prometheus-url http://prometheus:9090 --destination my-slack --config-ref openobserve-account
   o2 alert generate-k8s -f rules.yaml --destination my-slack --config-ref openobserve-account | kubectl apply -f -`,
 		RunE: func(cmd *cobra.Command, args []string) error {

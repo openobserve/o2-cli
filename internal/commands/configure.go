@@ -33,10 +33,8 @@ func newConfigureCmd() *cobra.Command {
 		Long: `Configure OpenObserve connection settings and credentials.
 
 This command sets up a profile with endpoint, organization, and credentials,
-and saves it to ~/.o2/config.yaml (or --config) readable by the owner only.
-
-Examples:
-  o2 configure                                          # Interactive setup for default profile
+and saves it to ~/.o2/config.yaml (or --config) readable by the owner only.`,
+		Example: `  o2 configure                                          # Interactive setup for default profile
   o2 configure --profile dev                            # Setup dev profile
   o2 configure set endpoint https://o2.example.com --profile dev
   o2 configure get endpoint                             # Show one value (secrets are masked)

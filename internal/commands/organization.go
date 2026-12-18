@@ -15,10 +15,8 @@ func newOrganizationCmd() *cobra.Command {
 		Use:     "organization",
 		Aliases: []string{"organizations", "org", "orgs"},
 		Short:   "Manage OpenObserve organizations",
-		Long: `Manage organizations - list, create, and get summary.
-
-Examples:
-  o2 organization list
+		Long:    `Manage organizations - list, create, and get summary.`,
+		Example: `  o2 organization list
   o2 organization create myorg --identifier myorg
   o2 organization get myorg --summary`,
 	}
@@ -67,6 +65,7 @@ func newOrganizationGetCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "get <org-name>",
 		Short: "Get organization details or summary",
+		Long:  longOrganizationGet,
 		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			orgName := args[0]

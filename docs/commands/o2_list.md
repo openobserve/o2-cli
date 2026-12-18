@@ -1,0 +1,54 @@
+---
+page_title: "o2 list"
+description: |-
+  List OpenObserve resources
+---
+
+## o2 list
+
+List OpenObserve resources
+
+### Synopsis
+
+List various OpenObserve resources like dashboards, alerts, pipelines, etc.
+
+### Examples
+
+```
+  o2 list organizations         # List all organizations
+  o2 list dashboard             # List dashboards
+  o2 list alert                 # List alerts
+  o2 list pipeline              # List pipelines
+  o2 list function              # List functions
+  o2 list destination           # List destinations
+  o2 list template              # List alert templates
+  o2 list folder                # List folders
+```
+
+### Options
+
+```
+  -h, --help   help for list
+```
+
+### Options inherited from parent commands
+
+```
+      --config string    config file (default is $HOME/.o2/config.yaml)
+      --org string       organization identifier or name (env: OPENOBSERVE_ORG_ID)
+  -o, --output string    output format (table|json|yaml|wide) (default "table")
+      --profile string   use a specific profile (env: O2_PROFILE) (default "default")
+```
+
+### SEE ALSO
+
+* [o2](o2.md)	 - OpenObserve CLI - Manage OpenObserve resources from the command line
+* [o2 list alert](o2_list_alert.md)	 - List alerts
+* [o2 list dashboard](o2_list_dashboard.md)	 - List dashboards
+* [o2 list destination](o2_list_destination.md)	 - List destinations
+* [o2 list folder](o2_list_folder.md)	 - List folders
+* [o2 list function](o2_list_function.md)	 - List functions
+* [o2 list organizations](o2_list_organizations.md)	 - List all organizations
+* [o2 list pipeline](o2_list_pipeline.md)	 - List pipelines
+* [o2 list template](o2_list_template.md)	 - List alert templates
+

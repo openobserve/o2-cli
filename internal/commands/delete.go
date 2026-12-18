@@ -10,10 +10,8 @@ func newDeleteCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "delete",
 		Short: "Delete OpenObserve resources",
-		Long: `Delete resources by name or from file.
-
-Examples:
-  o2 delete template MyTemplate
+		Long:  longDelete,
+		Example: `  o2 delete template MyTemplate
   o2 delete template -f template.yaml
   o2 delete destination slack-webhook
   o2 delete pipeline my-pipeline`,
@@ -38,6 +36,7 @@ func newDeleteFunctionCmd() *cobra.Command {
 		Use:     "function [function-name]",
 		Aliases: []string{"functions", "func"},
 		Short:   "Delete a function",
+		Long:    longDeleteFunction,
 		Args:    cobra.MaximumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			var functionName string
@@ -163,6 +162,7 @@ func newDeleteDashboardCmd() *cobra.Command {
 		Use:     "dashboard [dashboard-id]",
 		Aliases: []string{"dashboards", "dash"},
 		Short:   "Delete a dashboard (by ID or title from file)",
+		Long:    longDeleteDashboard,
 		Args:    cobra.MaximumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if len(args) > 0 {
@@ -196,6 +196,7 @@ func newDeleteAlertCmd() *cobra.Command {
 		Use:     "alert [alert-name]",
 		Aliases: []string{"alerts"},
 		Short:   "Delete an alert",
+		Long:    longAlertLookup,
 		Args:    cobra.MaximumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			var alertName string

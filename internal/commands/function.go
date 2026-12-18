@@ -13,20 +13,19 @@ import (
 	"github.com/openobserve/o2-k8s-operator/v2/pkg/openobserve"
 	"github.com/spf13/cobra"
 	"gopkg.in/yaml.v3"
+	k8syaml "sigs.k8s.io/yaml"
 )
 
 func newFunctionCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "function",
 		Short: "Manage OpenObserve functions",
-		Long: `Create, update, delete, and test OpenObserve VRL functions.
-
-Examples:
-  o2 function list                    # List all functions
-  o2 function create -f function.yaml # Create from file
-  o2 function get my-function         # Get specific function
-  o2 function test my-function        # Test function
-  o2 function delete my-function      # Delete function`,
+		Long:  `Create, update, delete, and test OpenObserve VRL functions.`,
+		Example: `  o2 function list                                        # List all functions
+  o2 function create -f function.yaml                     # Create from file
+  o2 function get my-function                             # Get specific function
+  o2 function test my-function --test-file events.json    # Run it against sample events
+  o2 function delete my-function                          # Delete function`,
 	}
 
 	cmd.AddCommand(newFunctionListCmd())
@@ -324,6 +323,7 @@ func newFunctionDeleteCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "delete [function-name]",
 		Short: "Delete a function (by name or from file)",
+		Long:  longDeleteFunction,
 		Args:  cobra.MaximumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			var functionName string
@@ -401,7 +401,8 @@ func parseFunctionFile(file string) (*o2types.OpenObserveFunction, error) {
 
 	// Try full Kubernetes resource format
 	var function o2types.OpenObserveFunction
-	if err := yaml.Unmarshal(data, &function); err != nil {
+	// The API types carry JSON tags only, so yaml.v3 would drop camelCase fields such as transType.
+	if err := k8syaml.Unmarshal(data, &function); err != nil {
 		return nil, fmt.Errorf("failed to parse YAML (tried both simple and K8s formats): %w", err)
 	}
 
@@ -416,11 +417,9 @@ func newFunctionTestCmd() *cobra.Command {
 		Short: "Run a saved function against sample events",
 		Long: `Run a saved function against sample events and report per-event errors.
 
-The events file holds a JSON array of event objects, or a single object.
-
-Example:
-  o2 function test my-function --test-file events.json`,
-		Args: cobra.ExactArgs(1),
+The events file holds a JSON array of event objects, or a single object.`,
+		Example: `  o2 function test my-function --test-file events.json`,
+		Args:    cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			return runFunctionTest(args[0], eventsFile)
 		},
