@@ -45,6 +45,11 @@ docs:
 e2e:
 	test/e2e/run.sh
 
+# Runs the CLI against a shared Enterprise or Cloud org (O2_E2E_ENDPOINT, _ORG, _USERNAME, _PASSWORD); creates only prefixed, disabled objects and removes them.
+.PHONY: e2e-remote
+e2e-remote:
+	test/e2e/remote.sh
+
 .PHONY: tidy
 tidy:
 	go mod tidy

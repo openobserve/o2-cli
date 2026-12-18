@@ -1,6 +1,7 @@
 package commands
 
 import (
+	"encoding/json"
 	"strings"
 	"testing"
 )
@@ -88,5 +89,25 @@ spec:
 	}
 	if !tmpl.Spec.IsDefault {
 		t.Fatalf("template lost isDefault: %+v", tmpl.Spec)
+	}
+}
+
+// TestImportPrometheusDisabled checks that --disabled reaches the payload, so an imported alert cannot notify before review
+func TestImportPrometheusDisabled(t *testing.T) {
+	rule := importableRule{Name: "HighLatency", GroupName: "g", Expr: "latency_seconds > 1"}
+	for _, enabled := range []bool{true, false} {
+		payload, err := buildPrometheusAlertJSON("latency_seconds", "metrics", []string{"d"}, rule, enabled)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var body struct {
+			Enabled bool `json:"enabled"`
+		}
+		if err := json.Unmarshal(payload, &body); err != nil {
+			t.Fatal(err)
+		}
+		if body.Enabled != enabled {
+			t.Fatalf("enabled = %v in payload, want %v: %s", body.Enabled, enabled, payload)
+		}
 	}
 }

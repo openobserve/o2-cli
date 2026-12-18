@@ -1,0 +1,13 @@
+apiVersion: openobserve.ai/v1alpha1
+kind: Destination
+metadata:
+  name: o2e2e-destination
+spec:
+  configRef:
+    name: unused
+  name: "__P___dst_crd"
+  type: http
+  url: "https://example.com/__P__/__V__"
+  method: post
+  skipTlsVerify: false
+  template: "__P___tpl_crd"

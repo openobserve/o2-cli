@@ -1,0 +1,6 @@
+{
+  "name": "__P___tpl_raw",
+  "type": "http",
+  "title": "",
+  "body": "{\"alert\": \"{alert_name}\", \"run\": \"__P__\"}"
+}

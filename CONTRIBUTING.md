@@ -18,7 +18,7 @@ problems go through a private
 | `docs/guides` | Hand-written guides |
 | `examples/` | Files for `o2 create`, in raw API JSON and operator CRD YAML |
 | `skills/openobserve-cli` | A Claude skill for driving `o2` |
-| `test/e2e` | The CLI against OpenObserve in Docker |
+| `test/e2e` | The CLI against OpenObserve in Docker (`run.sh`), or against a shared org (`remote.sh`, fixtures in `remote/`) |
 
 The OpenObserve HTTP client and the CRD types come from
 [o2-k8s-operator](https://github.com/openobserve/o2-k8s-operator)
@@ -38,6 +38,7 @@ A fix in the client belongs in that repository.
 make fmt lint test
 make docs        # if you changed a command, a flag, or help text
 make e2e         # if you changed what a command sends; needs Docker
+make e2e-remote  # optional: a shared Enterprise or Cloud org, see test/e2e/remote.sh
 ```
 
 CI runs the same checks, plus `go mod tidy -diff`, a check that `make docs`

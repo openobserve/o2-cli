@@ -36,6 +36,7 @@ o2 alert import-prometheus [flags]
 
 ```
       --destination stringArray   destination name for notifications (required, repeatable)
+      --disabled                  create the alerts disabled, to review them before they notify anyone
       --dry-run                   print what would be created without making any changes
   -f, --file string               Prometheus rules YAML file
       --folder string             folder to place imported alerts in (default "default")

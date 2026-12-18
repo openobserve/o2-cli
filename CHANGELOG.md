@@ -48,7 +48,12 @@ source now lives in this repository.
 - A command reference generated from the CLI's help text (`docs/`), guides,
   raw API JSON examples for every kind next to the CRD examples, and a Claude
   skill under `skills/openobserve-cli`.
-- `make e2e` runs the CLI against OpenObserve in Docker.
+- `make e2e` runs the CLI against OpenObserve in Docker, and `make e2e-remote`
+  against a shared Enterprise or Cloud organization: every object it creates
+  carries a per-run prefix and is created disabled, and the run fails if
+  anything else in the organization changed.
+- `o2 alert import-prometheus --disabled` creates the imported alerts disabled,
+  so they can be reviewed before they notify anyone.
 
 ### Fixed
 

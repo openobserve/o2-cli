@@ -1,0 +1,11 @@
+{
+  "name": "__P___pipe_raw",
+  "description": "o2 e2e: copies __P___logs to __P___out, created disabled",
+  "enabled": false,
+  "source": {"source_type": "realtime", "stream_name": "__P___logs", "stream_type": "logs"},
+  "nodes": [
+    {"id": "src", "io_type": "input", "data": {"node_type": "stream", "org_id": "__ORG__", "stream_name": "__P___logs", "stream_type": "logs"}, "meta": {"name": "source"}, "position": {"x": 0, "y": 0}},
+    {"id": "out", "io_type": "output", "data": {"node_type": "stream", "org_id": "__ORG__", "stream_name": "__P___out", "stream_type": "logs"}, "meta": {"name": "output"}, "position": {"x": 0, "y": 100}}
+  ],
+  "edges": [{"id": "e1", "source": "src", "target": "out"}]
+}

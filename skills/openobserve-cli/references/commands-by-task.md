@@ -93,7 +93,7 @@ o2 list alert --org team-a
 ```bash
 o2 alert export-prometheus --prometheus-url http://prometheus:9090 -f rules.yaml
 o2 alert import-prometheus -f rules.yaml --destination slack --dry-run
-o2 alert import-prometheus -f rules.yaml --destination slack --folder imported
+o2 alert import-prometheus -f rules.yaml --destination slack --folder imported --disabled
 o2 alert generate-k8s -f rules.yaml --destination slack --config-ref openobserve-account
 o2 promrule render -f prometheusrule.yaml --binding binding.yaml
 ```

@@ -705,6 +705,7 @@ func newAlertImportPrometheusCmd() *cobra.Command {
 	var stream string
 	var streamType string
 	var dryRun bool
+	var disabled bool
 
 	cmd := &cobra.Command{
 		Use:   "import-prometheus",
@@ -725,7 +726,7 @@ uses; see 'o2 promrule render'. Use --dry-run to check a rules file first.`,
 			if file == "" && prometheusURL == "" {
 				return fmt.Errorf("at least one of --file or --prometheus-url is required")
 			}
-			return runAlertImportPrometheus(file, prometheusURL, destinations, folder, stream, streamType, dryRun)
+			return runAlertImportPrometheus(file, prometheusURL, destinations, folder, stream, streamType, dryRun, disabled)
 		},
 	}
 
@@ -736,12 +737,13 @@ uses; see 'o2 promrule render'. Use --dry-run to check a rules file first.`,
 	cmd.Flags().StringVar(&stream, "stream", "", "stream name to monitor (optional for PromQL alerts)")
 	cmd.Flags().StringVar(&streamType, "stream-type", "metrics", "stream type: metrics, logs, or traces")
 	cmd.Flags().BoolVar(&dryRun, "dry-run", false, "print what would be created without making any changes")
+	cmd.Flags().BoolVar(&disabled, "disabled", false, "create the alerts disabled, to review them before they notify anyone")
 	_ = cmd.MarkFlagRequired("destination")
 
 	return cmd
 }
 
-func runAlertImportPrometheus(file, prometheusURL string, destinations []string, folder, stream, streamType string, dryRun bool) error {
+func runAlertImportPrometheus(file, prometheusURL string, destinations []string, folder, stream, streamType string, dryRun, disabled bool) error {
 	var rules []importableRule
 
 	if file != "" {
@@ -824,7 +826,7 @@ func runAlertImportPrometheus(file, prometheusURL string, destinations []string,
 			continue
 		}
 
-		payload, err := buildPrometheusAlertJSON(ruleStream, streamType, destinations, r)
+		payload, err := buildPrometheusAlertJSON(ruleStream, streamType, destinations, r, !disabled)
 		if err != nil {
 			output.PrintError(fmt.Sprintf("Failed to build payload for '%s': %v", name, err))
 			failed++
@@ -1280,7 +1282,7 @@ func loadPrometheusRulesFromAPI(baseURL string) ([]importableRule, error) {
 }
 
 // buildPrometheusAlertJSON translates one rule through pkg/promrule, the same path the operator uses.
-func buildPrometheusAlertJSON(stream, streamType string, destinations []string, r importableRule) ([]byte, error) {
+func buildPrometheusAlertJSON(stream, streamType string, destinations []string, r importableRule, enabled bool) ([]byte, error) {
 	res := promrule.Translate(promrule.Source{Name: r.GroupName}, []promrule.RuleGroup{{
 		Name: r.GroupName,
 		Rules: []promrule.Rule{{
@@ -1290,7 +1292,7 @@ func buildPrometheusAlertJSON(stream, streamType string, destinations []string, 
 			Labels:      r.Labels,
 			Annotations: r.Annotations,
 		}},
-	}}, promrule.Options{Destinations: destinations, Enabled: true, PerSeries: true})
+	}}, promrule.Options{Destinations: destinations, Enabled: enabled, PerSeries: true})
 	for _, w := range res.Warnings {
 		output.PrintWarning(w.String())
 	}

@@ -15,15 +15,16 @@ Prometheus servers; `promrule render` also reads `PrometheusRule` objects.
 
 ```bash
 o2 alert import-prometheus -f examples/prometheusrules/prometheus-rules.yaml --destination webhook-raw --dry-run
-o2 alert import-prometheus -f examples/prometheusrules/prometheus-rules.yaml --destination webhook-raw --folder imported
+o2 alert import-prometheus -f examples/prometheusrules/prometheus-rules.yaml --destination webhook-raw --folder imported --disabled
 o2 alert import-prometheus --prometheus-url http://prometheus:9090 --destination webhook-raw
 ```
 
 Each alerting rule becomes a PromQL alert on the metrics stream named in its
 expression. Recording rules are skipped, and alert names are changed to match
 OpenObserve's `^[a-zA-Z0-9_-]+$`. `--dry-run` lists what would be created
-without sending anything. `--file` and `--prometheus-url` can be combined; the
-rules from both are merged.
+without sending anything; `--disabled` creates the alerts disabled, so they can
+be reviewed before they notify anyone. `--file` and `--prometheus-url` can be
+combined; the rules from both are merged.
 
 ## Save the rules of a running Prometheus
 

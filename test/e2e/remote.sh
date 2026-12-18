@@ -1,0 +1,437 @@
+#!/usr/bin/env bash
+# Runs the o2 CLI against a shared OpenObserve Enterprise or Cloud organization without touching anything it did not create.
+# Environment: O2_E2E_ENDPOINT, O2_E2E_ORG, O2_E2E_USERNAME, O2_E2E_PASSWORD (required);
+#   O2_E2E_ALLOW_OSS=1 also accepts an open-source server (to try the harness locally).
+# Safety, enforced below: every object is named with a per-run prefix and created disabled, a preflight
+# aborts on a prefix collision, teardown always runs and deletes only prefixed objects, and the
+# non-prefixed objects must be identical before and after the run.
+set -euo pipefail
+set +x
+
+for v in O2_E2E_ENDPOINT O2_E2E_ORG O2_E2E_USERNAME O2_E2E_PASSWORD; do
+  [[ -n "${!v:-}" ]] || { echo "remote.sh: $v is required" >&2; exit 2; }
+done
+for tool in curl jq go perl; do
+  command -v "$tool" >/dev/null || { echo "remote.sh: $tool is required" >&2; exit 2; }
+done
+
+# Everything printed passes through this filter, so a credential or private host never reaches a log.
+if [[ -z "${O2_E2E_INNER:-}" ]]; then
+  export O2_E2E_HOST="${O2_E2E_ENDPOINT#*://}"
+  O2_E2E_HOST="${O2_E2E_HOST%%/*}"
+  set +e
+  O2_E2E_INNER=1 "$0" "$@" 2>&1 | perl -pe '
+    BEGIN {
+      $| = 1;
+      @s = grep { length } @ENV{qw(O2_E2E_PASSWORD O2_E2E_USERNAME O2_E2E_ENDPOINT O2_E2E_HOST)};
+      push @s, $ENV{O2_E2E_ORG} if length($ENV{O2_E2E_ORG}) >= 12;
+      @s = sort { length($b) <=> length($a) } @s;
+    }
+    for my $x (@s) { s/\Q$x\E/<redacted>/g }'
+  exit "${PIPESTATUS[0]}"
+fi
+
+here="$(cd "$(dirname "$0")" && pwd)"
+root="$(cd "${here}/../.." && pwd)"
+fixtures="${here}/remote"
+org="$O2_E2E_ORG"
+base="${O2_E2E_ENDPOINT%/}"
+work="$(mktemp -d)"
+
+P="o2e2e_$(date -u +%Y%m%d%H%M%S)_$(printf '%04x' $((RANDOM % 65536)))"
+[[ "$P" =~ ^o2e2e_[0-9]{14}_[a-z0-9]{4}$ ]] || { echo "bad prefix '$P'" >&2; exit 2; }
+echo "run prefix: ${P}"
+
+passed=0 failed=0
+ok() { echo "ok      $1"; passed=$((passed + 1)); }
+bad() { echo "FAIL    $1"; failed=$((failed + 1)); }
+
+# --- HTTP helpers: credentials go to curl on stdin, never on the command line.
+curl_cfg() {
+  local u="${O2_E2E_USERNAME//\\/\\\\}" p="${O2_E2E_PASSWORD//\\/\\\\}"
+  u="${u//\"/\\\"}"; p="${p//\"/\\\"}"
+  printf 'user = "%s:%s"\n' "$u" "$p"
+}
+# api METHOD PATH [BODYFILE]: prints the body; returns 1 on HTTP >= 400 (status in $api_status). Retries 429 every 2s.
+api_status=0
+api() {
+  local method="$1" path="$2" body="${3:-}" out="${work}/api.out" tries=0
+  local args=(-sS -X "$method" -o "$out" -w '%{http_code}' -K - "${base}${path}")
+  [[ -n "$body" ]] && args+=(-H 'Content-Type: application/json' --data-binary "@${body}")
+  while :; do
+    api_status="$(curl_cfg | curl "${args[@]}")" || api_status=000
+    if [[ "$api_status" == 429 && $tries -lt 5 ]]; then
+      tries=$((tries + 1)); echo "        (HTTP 429 on ${method} ${path%%\?*}, retrying in 2s)" >&2; sleep 2; continue
+    fi
+    break
+  done
+  cat "$out"
+  [[ "$api_status" -lt 400 ]]
+}
+
+# --- Prefix guard: the only way the harness deletes anything on the server.
+guard() {
+  [[ -n "$1" && "$1" == "${P}"* ]] || { echo "SAFETY: refusing to delete '$1', which does not start with ${P}" >&2; return 1; }
+}
+del() {
+  local name="$1" path="$2"
+  guard "$name" || return 1
+  if api DELETE "$path" >/dev/null; then echo "        swept ${name}"; else echo "        could not delete ${name} (HTTP ${api_status})"; fi
+}
+
+# --- Snapshot: one "type<TAB>name" line per object, sorted, for every type the run touches.
+list_names() {
+  local type="$1" path="$2" filter="$3"
+  local body
+  if body="$(api GET "$path")"; then
+    jq -r "$filter" <<<"$body" | sed "s/^/${type}\t/"
+  else
+    printf '%s\t<HTTP %s>\n' "$type" "$api_status"
+  fi
+}
+snapshot() {
+  {
+    list_names alert "/api/v2/${org}/alerts" '.list[]?.name'
+    list_names folder_alerts "/api/v2/${org}/folders/alerts" '.list[]?.name'
+    list_names folder_dashboards "/api/v2/${org}/folders/dashboards" '.list[]?.name'
+    local fid
+    for fid in $(api GET "/api/v2/${org}/folders/dashboards" | jq -r '.list[]?.folderId'); do
+      list_names dashboard "/api/${org}/dashboards?folder=${fid}" '.dashboards[]?.title'
+    done
+    list_names function "/api/${org}/functions" '.list[]?.name'
+    list_names template "/api/${org}/alerts/templates" 'if type == "array" then .[].name else .list[]?.name end'
+    list_names destination "/api/${org}/alerts/destinations" 'if type == "array" then .[].name else .list[]?.name end'
+    list_names destination_pipeline "/api/${org}/alerts/destinations?module=pipeline" 'if type == "array" then .[].name else .list[]?.name end'
+    list_names pipeline "/api/${org}/pipelines" '.list[]?.name'
+    local t
+    for t in logs metrics traces; do
+      list_names "stream_${t}" "/api/${org}/streams?type=${t}&fetchSchema=false" '.list[]?.name'
+    done
+  } | LC_ALL=C sort
+}
+ours() { awk -F'\t' -v p="$P" 'index($2, p) == 1'; }
+# Objects of other o2e2e runs (concurrent jobs on the same org) are reported but left out of the equality check.
+others() { awk -F'\t' 'index($2, "o2e2e_") != 1'; }
+concurrent() { awk -F'\t' -v p="$P" 'index($2, "o2e2e_") == 1 && index($2, p) != 1'; }
+counts() { cut -f1 "$1" | uniq -c | awk '{printf "%s=%s ", $2, $1}'; echo; }
+
+# --- Teardown: CLI deletes first, then a server-side sweep of prefixed objects only, then the snapshot assertion.
+teardown() {
+  local rc=$?
+  set +e
+  echo "--- teardown"
+  if [[ -x "${o2:-}" ]]; then
+    for p in "${P}_pipe_raw" "${P}_pipe_crd"; do "$o2" delete pipeline "$p" >/dev/null 2>&1; done
+    for a in "${P}_alert_raw" "${P}_alert_crd" "${P}_prom"; do "$o2" delete alert "$a" >/dev/null 2>&1; done
+    for f in "${P}_fn_raw" "${P}_fn_crd"; do "$o2" delete function "$f" >/dev/null 2>&1; done
+    for d in "${P}_dst_raw" "${P}_dst_crd"; do "$o2" delete destination "$d" >/dev/null 2>&1; done
+    for t in "${P}_tpl_raw" "${P}_tpl_crd"; do "$o2" delete template "$t" >/dev/null 2>&1; done
+  fi
+  sweep
+  local after="${work}/after.tsv" leftovers
+  for _ in 1 2 3 4 5; do
+    snapshot >"$after"
+    leftovers="$(ours <"$after")"
+    [[ -z "$leftovers" ]] && break
+    sleep 5
+  done
+  if [[ -n "$leftovers" ]]; then
+    echo "FAIL    objects of this run are still on the server:"; sed 's/^/          /' <<<"$leftovers"; failed=$((failed + 1))
+  else
+    ok "teardown left no ${P}* object"
+  fi
+  if [[ -s "${work}/before.tsv" ]]; then
+    others <"$after" >"${work}/after.other.tsv"
+    if [[ -n "$(concurrent <"$after")" ]]; then
+      echo "        objects of other o2e2e runs on the server (not touched, not compared):"
+      concurrent <"$after" | sed 's/^/          /'
+    fi
+    echo "        after:  $(counts "${work}/after.other.tsv")"
+    if diff -u "${work}/before.tsv" "${work}/after.other.tsv" >"${work}/snapshot.diff"; then
+      ok "snapshot of objects outside the run is identical before and after (names and counts per type)"
+    else
+      echo "FAIL    SNAPSHOT MISMATCH: objects outside this run changed during it (another user, or a bug):"
+      grep '^[-+][^-+]' "${work}/snapshot.diff" | head -40 | sed 's/^/          /'
+      failed=$((failed + 1))
+    fi
+  fi
+  rm -rf "$work"
+  echo
+  if [[ $failed -eq 0 && $rc -eq 0 ]]; then
+    echo "PASSED: ${passed} checks"; exit 0
+  fi
+  echo "FAILED: ${failed} of $((passed + failed)) checks (exit ${rc})"; exit 1
+}
+
+sweep() {
+  local body id name folder t
+  body="$(api GET "/api/${org}/pipelines")" && while IFS=$'\t' read -r id name; do
+    [[ "$name" == "${P}"* ]] && del "$name" "/api/${org}/pipelines/${id}"
+  done < <(jq -r '.list[]? | [.pipeline_id, .name] | @tsv' <<<"$body")
+  body="$(api GET "/api/v2/${org}/alerts")" && while IFS=$'\t' read -r id name folder; do
+    [[ "$name" == "${P}"* ]] && del "$name" "/api/v2/${org}/alerts/${id}?folder=${folder}"
+  done < <(jq -r '.list[]? | [.alert_id, .name, .folder_id] | @tsv' <<<"$body")
+  body="$(api GET "/api/v2/${org}/folders/dashboards")" && for folder in $(jq -r '.list[]?.folderId' <<<"$body"); do
+    local dash
+    dash="$(api GET "/api/${org}/dashboards?folder=${folder}")" || continue
+    while IFS=$'\t' read -r id name; do
+      [[ "$name" == "${P}"* ]] && del "$name" "/api/${org}/dashboards/${id}?folder=${folder}"
+    done < <(jq -r '.dashboards[]? | [.dashboard_id, .title] | @tsv' <<<"$dash")
+  done
+  body="$(api GET "/api/${org}/functions")" && for name in $(jq -r '.list[]?.name' <<<"$body"); do
+    [[ "$name" == "${P}"* ]] && del "$name" "/api/${org}/functions/${name}"
+  done
+  body="$(api GET "/api/${org}/alerts/destinations")" && for name in $(jq -r 'if type == "array" then .[].name else .list[]?.name end' <<<"$body"); do
+    [[ "$name" == "${P}"* ]] && del "$name" "/api/${org}/alerts/destinations/${name}"
+  done
+  body="$(api GET "/api/${org}/alerts/templates")" && for name in $(jq -r 'if type == "array" then .[].name else .list[]?.name end' <<<"$body"); do
+    [[ "$name" == "${P}"* ]] && del "$name" "/api/${org}/alerts/templates/${name}"
+  done
+  for t in alerts dashboards; do
+    body="$(api GET "/api/v2/${org}/folders/${t}")" && while IFS=$'\t' read -r id name; do
+      [[ "$name" == "${P}"* ]] && del "$name" "/api/v2/${org}/folders/${t}/${id}"
+    done < <(jq -r '.list[]? | [.folderId, .name] | @tsv' <<<"$body")
+  done
+  for t in logs metrics; do
+    body="$(api GET "/api/${org}/streams?type=${t}&fetchSchema=false")" && for name in $(jq -r '.list[]?.name' <<<"$body"); do
+      [[ "$name" == "${P}"* ]] && del "$name" "/api/${org}/streams/${name}?type=${t}"
+    done
+  done
+  return 0
+}
+
+trap teardown EXIT
+
+# --- CLI under test: connection only from the environment, no ~/.o2.
+o2="${work}/o2"
+(cd "$root" && go build -o "$o2" ./cmd/o2)
+export HOME="${work}/home"
+mkdir -p "$HOME"
+export OPENOBSERVE_ENDPOINT="$O2_E2E_ENDPOINT" OPENOBSERVE_USERNAME="$O2_E2E_USERNAME"
+export OPENOBSERVE_PASSWORD="$O2_E2E_PASSWORD" OPENOBSERVE_ORG_ID="$org"
+unset O2_PROFILE OPENOBSERVE_TLS_VERIFY
+
+render() {
+  local src="$1" dst="$2" v="${3:-v1}" folder="${4:-${P}_alerts_a}"
+  sed -e "s/__P__/${P}/g" -e "s/__V__/${v}/g" -e "s/__FOLDER__/${folder}/g" -e "s/__ORG__/${org}/g" "${fixtures}/${src}" >"${work}/${dst}"
+  local names
+  if [[ "$dst" == *.json ]]; then
+    names="$(jq -r '(.name // .title), (.. | objects | .stream_name? // empty), (.destinations[]? // empty)' "${work}/${dst}")"
+  else
+    names="$(sed -n -E 's/^  (name|title): *"?([^"]*)"?.*/\2/p; s/^ +(stream_name|streamName|function): *"([^"]*)"/\2/p; s/^    - "(.*)"$/\1/p; s/^ +- (alert|record): *(.*)$/\2/p' "${work}/${dst}" | grep -v '^o2e2e-' || true)"
+  fi
+  if [[ -z "$names" ]] || grep -qv "^${P}" <<<"$names"; then
+    echo "SAFETY: rendered ${src} names something outside the run: $(grep -v "^${P}" <<<"$names" | head -3 | tr '\n' ' ')" >&2; exit 1
+  fi
+}
+
+check() {
+  local what="$1"; shift
+  if "$@" >"${work}/out" 2>"${work}/err"; then ok "$what"; else bad "${what}: $(tail -n 3 "${work}/err")"; fi
+}
+cleanjson() {
+  local what="$1"; shift
+  if "$@" -o json >"${work}/out" 2>"${work}/err" && { [[ ! -s "${work}/out" ]] || jq -e . "${work}/out" >/dev/null; }; then
+    ok "${what}: stdout is JSON ($( [[ -s "${work}/out" ]] && jq 'length' "${work}/out" || echo 0) items)"
+  else
+    bad "${what}: $(head -c 200 "${work}/out") $(tail -n 2 "${work}/err")"
+  fi
+}
+fails() {
+  local what="$1" pattern="$2"; shift 2
+  local rc=0
+  "$@" >"${work}/out" 2>"${work}/err" || rc=$?
+  if [[ $rc -eq 1 && ! -s "${work}/out" && $(wc -l <"${work}/err") -eq 1 ]] && grep -qE -- "$pattern" "${work}/err"; then
+    ok "${what} ($(sed 's/Available:.*/Available: [list omitted]/' "${work}/err" | cut -c1-160))"
+  else
+    bad "${what}: rc=${rc} $(head -c 200 "${work}/out") $(head -n 2 "${work}/err")"
+  fi
+}
+# server WHAT JQ PATH: the API answer for PATH must satisfy the jq filter
+server() {
+  local what="$1" filter="$2" path="$3" body
+  if body="$(api GET "$path")" && jq -e --arg p "$P" "$filter" >/dev/null <<<"$body"; then ok "$what"; else bad "${what} (HTTP ${api_status})"; fi
+}
+alert_json() { api GET "/api/v2/${org}/alerts" | jq --arg n "$1" '[.list[]? | select(.name == $n)] | first // empty'; }
+pipeline_json() { api GET "/api/${org}/pipelines" | jq --arg n "$1" '[.list[]? | select(.name == $n)] | first // empty'; }
+
+echo "--- preflight"
+snapshot >"${work}/before.all.tsv"
+if [[ -n "$(ours <"${work}/before.all.tsv")" ]]; then
+  echo "SAFETY: objects named ${P}* already exist; aborting before creating anything" >&2; exit 1
+fi
+if grep -q '<HTTP' "${work}/before.all.tsv"; then
+  echo "        listing refused for: $(grep '<HTTP' "${work}/before.all.tsv" | tr '\t\n' ' ')"
+fi
+others <"${work}/before.all.tsv" >"${work}/before.tsv"
+echo "        before: $(counts "${work}/before.tsv")"
+ok "no ${P}* object exists before the run"
+
+echo "--- connection"
+if "$o2" status -o json >"${work}/status.json" 2>"${work}/err"; then
+  edition="$(jq -r .build_type "${work}/status.json")"
+  if [[ "$edition" == enterprise || "$edition" == cloud || ( "$edition" == opensource && "${O2_E2E_ALLOW_OSS:-}" == 1 ) ]]; then
+    ok "status: authenticated, build_type=${edition}, version=$(jq -r .version "${work}/status.json")"
+  else
+    bad "status: unexpected build_type '${edition}'"; exit 1
+  fi
+else
+  bad "status: $(cat "${work}/err")"; exit 1
+fi
+for kind in organizations alert dashboard template destination function pipeline folder; do
+  cleanjson "list ${kind} -o json" "$o2" list "$kind"
+done
+
+echo "--- seed streams of the run"
+now="$(($(date +%s) * 1000000))"
+printf '[{"level":"error","message":"o2 e2e","run":"%s"},{"level":"info","message":"o2 e2e","run":"%s"}]' "$P" "$P" >"${work}/logs.json"
+printf '[{"__name__":"%s_metric","__type__":"gauge","value":1,"_timestamp":%s,"run":"%s"}]' "$P" "$now" "$P" >"${work}/metric.json"
+check "ingest into ${P}_logs" api POST "/api/${org}/${P}_logs/_json" "${work}/logs.json"
+check "ingest into ${P}_logs2" api POST "/api/${org}/${P}_logs2/_json" "${work}/logs.json"
+check "ingest into ${P}_metric" api POST "/api/${org}/ingest/metrics/_json" "${work}/metric.json"
+
+echo "--- templates"
+render template.json tpl.json; render template.yaml tpl1.yaml v1; render template.yaml tpl2.yaml v2
+check "template create (raw)" "$o2" create template -f "${work}/tpl.json"
+check "template create (CRD)" "$o2" template create -f "${work}/tpl1.yaml" --crd
+check "template get" "$o2" get template "${P}_tpl_crd" -o json
+check "template update (CRD)" "$o2" update template -f "${work}/tpl2.yaml"
+server "template update reached the server" '(if type == "array" then . else .list end) | map(select(.name == ($p + "_tpl_crd")))[0].body | contains("v2")' "/api/${org}/alerts/templates"
+
+echo "--- destinations"
+render destination.json dst.json; render destination.yaml dst1.yaml v1; render destination.yaml dst2.yaml v2
+check "destination create (raw)" "$o2" create destination -f "${work}/dst.json"
+check "destination create (CRD)" "$o2" destination create -f "${work}/dst1.yaml" --crd
+check "destination get" "$o2" destination get "${P}_dst_crd" -o json
+check "destination update (CRD)" "$o2" update destination -f "${work}/dst2.yaml"
+server "destination update reached the server, URL is example.com" '(if type == "array" then . else .list end) | map(select(.name == ($p + "_dst_crd")))[0].url | startswith("https://example.com/") and endswith("/v2")' "/api/${org}/alerts/destinations"
+
+echo "--- functions"
+render function.json fn.json; render function.yaml fn1.yaml v1; render function.yaml fn2.yaml v2
+check "function create (raw)" "$o2" create function -f "${work}/fn.json"
+check "function create (CRD)" "$o2" function create -f "${work}/fn1.yaml" --crd
+echo '[{"message":"o2 e2e"}]' >"${work}/events.json"
+if [[ "$edition" == cloud ]]; then
+  fails "function test is blocked on Cloud" "blocked|403" "$o2" function test "${P}_fn_crd" --test-file "${work}/events.json"
+else
+  check "function test" "$o2" function test "${P}_fn_crd" --test-file "${work}/events.json"
+fi
+check "function update (CRD)" "$o2" update function -f "${work}/fn2.yaml"
+server "function update reached the server" '.list | map(select(.name == ($p + "_fn_crd")))[0].function | contains("v2")' "/api/${org}/functions"
+render function.yaml fnx.yaml v1
+sed -i.bak -e "s/${P}_fn_crd/${P}_fn_missing/" "${work}/fnx.yaml"
+fails "update of a function that does not exist fails" "." "$o2" update function -f "${work}/fnx.yaml"
+server "the failed update created nothing" '.list | map(select(.name == ($p + "_fn_missing"))) | length == 0' "/api/${org}/functions"
+
+echo "--- alerts (created disabled; the threshold cannot be reached by the run's two rows)"
+render alert.json alert.json; render alert.yaml alert1.yaml v1 "${P}_alerts_a"; render alert.yaml alert2.yaml v2 "${P}_alerts_b"
+check "alert create (raw) into a new folder" "$o2" create alert -f "${work}/alert.json" --folder "${P}_alerts_a"
+check "alert create (CRD)" "$o2" alert create -f "${work}/alert1.yaml" --crd
+a_raw="$(alert_json "${P}_alert_raw" || true)"; a_crd="$(alert_json "${P}_alert_crd" || true)"
+if [[ -n "$a_raw" && -n "$a_crd" ]] && jq -e '.enabled == false' <<<"$a_raw" >/dev/null && jq -e '.enabled == false' <<<"$a_crd" >/dev/null; then
+  ok "both alerts exist on the server and are disabled"
+else
+  bad "alerts missing or enabled: raw=$(jq -c '{enabled,folder_name}' <<<"${a_raw:-null}") crd=$(jq -c '{enabled,folder_name}' <<<"${a_crd:-null}")"
+fi
+crd_id="$(jq -r '.alert_id // empty' <<<"${a_crd:-null}")"
+check "alert get" "$o2" alert get "${P}_alert_crd" -o json
+check "alert folder create (move target)" "$o2" folder create "${P}_alerts_b" --type alerts
+check "alert update (CRD): new description and folder" "$o2" update alert -f "${work}/alert2.yaml"
+a_crd2="$(alert_json "${P}_alert_crd" || true)"
+if jq -e --arg id "$crd_id" --arg f "${P}_alerts_b" '.alert_id == $id and .folder_name == $f and .enabled == false and (.description | contains("v2"))' <<<"${a_crd2:-null}" >/dev/null; then
+  ok "alert moved to ${P}_alerts_b, kept ID ${crd_id}, took the new description, stayed disabled"
+else
+  bad "alert after update: $(jq -c '{alert_id,folder_name,enabled,description}' <<<"${a_crd2:-null}")"
+fi
+check "alert enable (P alert only; cannot fire)" "$o2" alert enable "$crd_id"
+server "alert is enabled" ".list | map(select(.alert_id == \"${crd_id}\"))[0].enabled == true" "/api/v2/${org}/alerts"
+check "alert disable" "$o2" alert disable "$crd_id"
+server "alert is disabled again" ".list | map(select(.alert_id == \"${crd_id}\"))[0].enabled == false" "/api/v2/${org}/alerts"
+
+echo "--- pipelines (created disabled; sources are the run's streams)"
+render pipeline.json pipe.json; render pipeline.yaml pipe1.yaml v1; render pipeline.yaml pipe2.yaml v2
+check "pipeline create (raw)" "$o2" create pipeline -f "${work}/pipe.json"
+check "pipeline create (CRD, function node)" "$o2" pipeline create -f "${work}/pipe1.yaml" --crd
+p_raw="$(pipeline_json "${P}_pipe_raw" || true)"; p_crd="$(pipeline_json "${P}_pipe_crd" || true)"
+if jq -e '.enabled == false' <<<"${p_raw:-null}" >/dev/null && jq -e '.enabled == false' <<<"${p_crd:-null}" >/dev/null; then
+  ok "both pipelines exist and are disabled"
+else
+  bad "pipelines missing or enabled: raw=$(jq -c '{enabled}' <<<"${p_raw:-null}") crd=$(jq -c '{enabled}' <<<"${p_crd:-null}")"
+fi
+pipe_id="$(jq -r '.pipeline_id // empty' <<<"${p_crd:-null}")"
+check "pipeline resume (P pipeline, P streams only)" "$o2" pipeline resume "${P}_pipe_crd"
+server "pipeline is running" ".list | map(select(.name == \"${P}_pipe_crd\"))[0].enabled == true" "/api/${org}/pipelines"
+check "pipeline pause (upper case)" "$o2" pipeline pause "$(tr '[:lower:]' '[:upper:]' <<<"${P}_pipe_crd")"
+server "pipeline is disabled again" ".list | map(select(.name == \"${P}_pipe_crd\"))[0].enabled == false" "/api/${org}/pipelines"
+check "pipeline update (CRD)" "$o2" update pipeline -f "${work}/pipe2.yaml"
+server "pipeline update kept its ID and stayed disabled" ".list | map(select(.name == \"${P}_pipe_crd\"))[0] | .pipeline_id == \"${pipe_id}\" and .enabled == false and (.description | contains(\"v2\"))" "/api/${org}/pipelines"
+fails "deleting a function a pipeline uses names the pipeline" "${P}_pipe_crd" "$o2" delete function "${P}_fn_crd"
+
+echo "--- dashboards"
+render dashboard.json dash.json; render dashboard.yaml dash1.yaml v1 "${P}_dash_a"; render dashboard.yaml dash2.yaml v2 "${P}_dash_b"
+check "dashboard create (CRD) into a new folder" "$o2" create dashboard -f "${work}/dash1.yaml" --crd --folder "${P}_dash_a"
+check "dashboard create (raw) into the same folder" "$o2" dashboard create -f "${work}/dash.json" --folder "${P}_dash_a"
+d_json="$("$o2" list dashboard --folder "${P}_dash_a" -o json 2>/dev/null || true)"
+dash_id="$(jq -r --arg t "${P}_dash_crd" '.[]? | select(.title == $t) | .dashboard_id' <<<"${d_json:-[]}")"
+raw_id="$(jq -r --arg t "${P}_dash_raw" '.[]? | select(.title == $t) | .dashboard_id' <<<"${d_json:-[]}")"
+if [[ -n "$dash_id" && -n "$raw_id" ]]; then
+  ok "both dashboards listed in ${P}_dash_a"
+  check "dashboard get" "$o2" dashboard get "$dash_id" -o json
+  check "dashboard folder create (move target)" "$o2" folder create "${P}_dash_b" --type dashboards
+  check "dashboard update (CRD) with folder move" "$o2" update dashboard "$dash_id" -f "${work}/dash2.yaml"
+  moved="$("$o2" list dashboard --folder "${P}_dash_b" -o json 2>/dev/null || true)"
+  if jq -e --arg id "$dash_id" '[.[]?.dashboard_id] | index($id)' <<<"${moved:-[]}" >/dev/null; then
+    ok "dashboard moved to ${P}_dash_b and kept ID ${dash_id}"
+  else
+    bad "dashboard ${dash_id} is not in ${P}_dash_b"
+  fi
+  check "dashboard delete" "$o2" delete dashboard "$dash_id"
+  check "dashboard delete (raw)" "$o2" dashboard delete "$raw_id"
+  # Enterprise and Cloud answer 403 for a dashboard that no longer exists; open source answers 404.
+  fails "dashboard get after delete" "not found|status 403" "$o2" dashboard get "$dash_id"
+else
+  bad "dashboards not listed in ${P}_dash_a"
+fi
+
+echo "--- folders"
+check "folder create" "$o2" create folder "${P}_folder" --type dashboards --description "o2 e2e"
+fid="$("$o2" folder list --type dashboards -o json 2>/dev/null | jq -r --arg n "${P}_folder" '.[]? | select(.name == $n) | .folder_id' || true)"
+guard "${P}_folder" && [[ -n "$fid" ]] && ok "folder listed with ID ${fid}" || bad "folder ${P}_folder not listed"
+check "folder update (rename within the prefix)" "$o2" folder update "$fid" --type dashboards --name "${P}_folder_renamed"
+server "folder renamed, description kept" ".list | map(select(.folderId == \"${fid}\"))[0] | .name == (\$p + \"_folder_renamed\") and .description == \"o2 e2e\"" "/api/v2/${org}/folders/dashboards"
+check "folder delete" "$o2" delete folder "$fid" --type dashboards
+
+echo "--- Prometheus rules"
+render rules.yaml rules.yaml
+check "import-prometheus --dry-run" "$o2" alert import-prometheus -f "${work}/rules.yaml" --destination "${P}_dst_raw" --dry-run
+check "import-prometheus --disabled into ${P}_prom_folder" "$o2" alert import-prometheus -f "${work}/rules.yaml" --destination "${P}_dst_raw" --folder "${P}_prom_folder" --stream "${P}_metric" --disabled
+a_prom="$(alert_json "${P}_prom" || true)"
+if jq -e --arg f "${P}_prom_folder" '.enabled == false and .folder_name == $f' <<<"${a_prom:-null}" >/dev/null; then
+  ok "imported alert ${P}_prom is disabled, in ${P}_prom_folder"
+else
+  bad "imported alert: $(jq -c '{enabled,folder_name}' <<<"${a_prom:-null}")"
+fi
+check "promrule render (offline)" "$o2" promrule render -f "${work}/rules.yaml"
+
+echo "--- errors"
+fails "missing function: one line, exit 1" "not found" "$o2" function get "${P}_nope"
+fails "missing alert" "not found" "$o2" alert get "${P}_nope"
+fails "get never creates a folder" "not found" "$o2" alert get "${P}_nope" --folder "${P}_nofolder"
+server "no folder ${P}_nofolder was created" '.list | map(select(.name == ($p + "_nofolder"))) | length == 0' "/api/v2/${org}/folders/alerts"
+fails "raw create of a YAML file is refused" "." "$o2" create template -f "${work}/tpl1.yaml"
+fails "unknown organization" "." "$o2" list template --org "${P}_noorg"
+# A made-up user, so no real account collects a failed login.
+fails "unknown credentials" "401|403|authentication|Unauthorized" env OPENOBSERVE_USERNAME="${P}@example.com" OPENOBSERVE_PASSWORD="${P}-wrong" "$o2" list template
+
+echo "--- CLI deletes"
+check "delete pipeline (raw)" "$o2" delete pipeline "${P}_pipe_raw"
+check "delete pipeline (by file)" "$o2" delete pipeline -f "${work}/pipe2.yaml"
+check "delete alert (raw)" "$o2" delete alert "${P}_alert_raw"
+check "delete alert (by ID)" "$o2" alert delete "$crd_id"
+check "delete alert (imported)" "$o2" delete alert "${P}_prom"
+check "delete function (raw)" "$o2" delete function "${P}_fn_raw"
+check "delete function (CRD)" "$o2" function delete "${P}_fn_crd"
+check "delete destination (raw)" "$o2" delete destination "${P}_dst_raw"
+check "delete destination (by file)" "$o2" delete destination -f "${work}/dst2.yaml"
+check "delete template (raw)" "$o2" delete template "${P}_tpl_raw"
+check "delete template (CRD)" "$o2" template delete "${P}_tpl_crd"

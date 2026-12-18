@@ -144,6 +144,13 @@ release workflow refuses to release while that `replace` is there.
 `make e2e` starts `public.ecr.aws/zinclabs/openobserve:latest` on a free port, creates every kind of resource from
 [examples/](examples/) through the CLI, exercises it, and removes the container. It needs Docker, `curl` and `jq`.
 
+`make e2e-remote` runs the same lifecycle against an existing Enterprise or Cloud organization, given
+`O2_E2E_ENDPOINT`, `O2_E2E_ORG`, `O2_E2E_USERNAME` and `O2_E2E_PASSWORD`. It is safe on a shared organization:
+every object it creates is named `o2e2e_<UTC time>_<random>...`, alerts and pipelines are created disabled and read
+only the run's own streams, destinations point at example.com, it aborts if the prefix is already taken, and its
+teardown deletes only prefixed objects and fails the run if anything else in the organization changed. Credentials
+are passed to `curl` on stdin and scrubbed from the output. See [test/e2e/remote.sh](test/e2e/remote.sh).
+
 `docs/commands/` and `docs/index.md` are generated: change the command's help text in `internal/commands/` or
 `templates/index.md.tmpl`, then run `make docs`. CI fails when they differ from the committed files. A test checks
 every `o2 ...` line in the documentation against the command tree.
