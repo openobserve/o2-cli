@@ -1,0 +1,126 @@
+package commands
+
+import (
+	"fmt"
+	"os"
+
+	"github.com/go-logr/logr"
+	"github.com/openobserve/o2-cli/v2/internal/config"
+	"github.com/openobserve/o2-cli/v2/internal/output"
+	"github.com/spf13/cobra"
+	"github.com/spf13/viper"
+	ctrllog "sigs.k8s.io/controller-runtime/pkg/log"
+)
+
+var (
+	cfgFile      string
+	profile      string
+	outputFormat string
+	orgOverride  string // Override organization from profile
+
+	// Version information (set by main package)
+	version   = "dev"
+	gitCommit = "unknown"
+	buildDate = "unknown"
+)
+
+// SetVersion sets version information from main
+func SetVersion(v, commit, date string) {
+	version = v
+	gitCommit = commit
+	buildDate = date
+	rootCmd.Version = v
+	rootCmd.SetVersionTemplate(fmt.Sprintf("o2 {{.Version}} (commit %s, built %s)\n", gitCommit, buildDate))
+}
+
+var rootCmd = &cobra.Command{
+	Use:   "o2",
+	Short: "OpenObserve CLI - Manage OpenObserve resources from the command line",
+	Long: `O2 is a command-line interface for managing OpenObserve resources.
+
+It creates, updates, deletes, and queries OpenObserve resources such as
+dashboards, alerts, pipelines, and functions. It works with OpenObserve
+open source, Enterprise, and Cloud.
+
+Connection settings come from, highest priority first: command-line flags,
+the OPENOBSERVE_ENDPOINT, OPENOBSERVE_USERNAME, OPENOBSERVE_PASSWORD and
+OPENOBSERVE_ORG_ID environment variables, then the profile selected with
+--profile or O2_PROFILE in ~/.o2/config.yaml.
+
+Examples:
+  o2 configure                       # Setup credentials
+  o2 status                          # Check the connection and server edition
+  o2 dashboard list                  # List dashboards in the default folder
+  o2 dashboard create -f dash.json   # Create dashboard from file
+  o2 alert list --enabled-only       # List enabled alerts`,
+	Version:       version,
+	SilenceUsage:  true,
+	SilenceErrors: true,
+}
+
+// Execute runs the CLI and prints a failure as one line on stderr
+func Execute() error {
+	cmd, err := rootCmd.ExecuteC()
+	if err != nil {
+		path := rootCmd.CommandPath()
+		if cmd != nil {
+			path = cmd.CommandPath()
+		}
+		output.PrintError(errorMessage(path, err))
+	}
+	return err
+}
+
+func init() {
+	// Client code logs through controller-runtime; without a logger it warns on stderr after 30s.
+	ctrllog.SetLogger(logr.Discard())
+	cobra.OnInitialize(initConfig)
+
+	// Global flags
+	rootCmd.PersistentFlags().StringVar(&cfgFile, "config", "", "config file (default is $HOME/.o2/config.yaml)")
+	rootCmd.PersistentFlags().StringVar(&profile, "profile", "default", "use a specific profile (env: O2_PROFILE)")
+	rootCmd.PersistentFlags().StringVar(&orgOverride, "org", "", "organization identifier or name (env: OPENOBSERVE_ORG_ID)")
+	rootCmd.PersistentFlags().StringVarP(&outputFormat, "output", "o", "table", "output format (table|json|yaml|wide)")
+
+	// Add subcommands
+	rootCmd.AddCommand(newConfigureCmd())
+	rootCmd.AddCommand(newStatusCmd())
+
+	// kubectl-style verb commands
+	rootCmd.AddCommand(newListCmd())   // o2 list <resource>
+	rootCmd.AddCommand(newGetCmd())    // o2 get <resource> <name>
+	rootCmd.AddCommand(newCreateCmd()) // o2 create <resource> -f file
+	rootCmd.AddCommand(newUpdateCmd()) // o2 update <resource> -f file
+	rootCmd.AddCommand(newDeleteCmd()) // o2 delete <resource> <name>
+
+	// Keep existing structure for backwards compatibility
+	rootCmd.AddCommand(newOrganizationCmd())
+	rootCmd.AddCommand(newDashboardCmd())
+	rootCmd.AddCommand(newAlertCmd())
+	rootCmd.AddCommand(newPipelineCmd())
+	rootCmd.AddCommand(newFunctionCmd())
+	rootCmd.AddCommand(newDestinationCmd())
+	rootCmd.AddCommand(newTemplateCmd())
+	rootCmd.AddCommand(newFolderCmd())
+	rootCmd.AddCommand(newPromRuleCmd())
+}
+
+func initConfig() {
+	path, err := configFilePath()
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "Error: %v\n", err)
+		os.Exit(1)
+	}
+	viper.SetConfigFile(path)
+	viper.SetConfigType("yaml")
+	// A missing file is fine: the connection can come from environment variables alone.
+	_ = viper.ReadInConfig()
+}
+
+// configFilePath returns --config when given, else the default ~/.o2/config.yaml
+func configFilePath() (string, error) {
+	if cfgFile != "" {
+		return cfgFile, nil
+	}
+	return config.DefaultConfigFile()
+}

@@ -1,0 +1,166 @@
+package config
+
+import (
+	"fmt"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+
+	"github.com/spf13/viper"
+)
+
+// Environment variables read by the CLI; the OPENOBSERVE_* names match the Terraform provider.
+const (
+	EnvEndpoint = "OPENOBSERVE_ENDPOINT"
+	EnvUsername = "OPENOBSERVE_USERNAME"
+	EnvPassword = "OPENOBSERVE_PASSWORD"
+	EnvOrgID    = "OPENOBSERVE_ORG_ID"
+	// EnvTLSVerify set to false skips certificate verification; nothing else can for an endpoint from the environment.
+	EnvTLSVerify = "OPENOBSERVE_TLS_VERIFY"
+	EnvProfile   = "O2_PROFILE"
+
+	// DefaultProfile is used when neither --profile nor O2_PROFILE names one
+	DefaultProfile = "default"
+
+	// FilePerm and DirPerm keep stored credentials readable by the owner only
+	FilePerm os.FileMode = 0o600
+	DirPerm  os.FileMode = 0o700
+)
+
+// Profile represents a CLI configuration profile
+type Profile struct {
+	Name         string `mapstructure:"-"`
+	Endpoint     string `mapstructure:"endpoint"`
+	Organization string `mapstructure:"organization"`
+	Username     string `mapstructure:"username"`
+	Password     string `mapstructure:"password"`
+	Token        string `mapstructure:"token"`
+	TLSVerify    bool   `mapstructure:"tls_verify"`
+}
+
+// Overrides holds values given on the command line, which win over env and profile
+type Overrides struct {
+	Organization string
+}
+
+// ProfileName returns the --profile value when given, else O2_PROFILE, else "default"
+func ProfileName(flagValue string, flagChanged bool) string {
+	if flagChanged && flagValue != "" {
+		return flagValue
+	}
+	if env := strings.TrimSpace(os.Getenv(EnvProfile)); env != "" {
+		return env
+	}
+	if flagValue != "" {
+		return flagValue
+	}
+	return DefaultProfile
+}
+
+// Resolve builds the effective connection settings: flags override env, env overrides the profile
+func Resolve(profileName string, flags Overrides) (*Profile, error) {
+	profileKey := fmt.Sprintf("profiles.%s", profileName)
+
+	profile := Profile{Name: profileName}
+	if viper.IsSet(profileKey) {
+		if err := viper.UnmarshalKey(profileKey, &profile); err != nil {
+			return nil, fmt.Errorf("failed to load profile '%s': %w", profileName, err)
+		}
+		profile.Name = profileName
+	}
+	if !viper.IsSet(profileKey + ".tls_verify") {
+		profile.TLSVerify = true
+	}
+
+	credsDropped := false
+	if v := os.Getenv(EnvEndpoint); v != "" {
+		// Stored credentials belong to the stored endpoint; sending them to another host would leak them.
+		if !sameEndpoint(v, profile.Endpoint) {
+			credsDropped = profile.Username != "" || profile.Password != "" || profile.Token != ""
+			profile.Username, profile.Password, profile.Token = "", "", ""
+			// A profile's tls_verify: false was chosen for its own host, not for this one.
+			profile.TLSVerify = true
+		}
+		profile.Endpoint = v
+	}
+	if v := os.Getenv(EnvUsername); v != "" {
+		profile.Username = v
+	}
+	// Both secrets are sent as the Basic-auth password, so the env value replaces whichever one the profile stored.
+	if v := os.Getenv(EnvPassword); v != "" {
+		profile.Password = v
+		profile.Token = ""
+	}
+	if v := strings.TrimSpace(os.Getenv(EnvTLSVerify)); v != "" {
+		verify, err := strconv.ParseBool(v)
+		if err != nil {
+			return nil, fmt.Errorf("%s must be true or false, got %q", EnvTLSVerify, v)
+		}
+		profile.TLSVerify = verify
+	}
+	if v := os.Getenv(EnvOrgID); v != "" {
+		profile.Organization = v
+	}
+	if flags.Organization != "" {
+		profile.Organization = flags.Organization
+	}
+
+	if profile.Endpoint == "" {
+		return nil, fmt.Errorf("no OpenObserve endpoint configured for profile '%s': set %s or run 'o2 configure --profile %s'",
+			profileName, EnvEndpoint, profileName)
+	}
+	if credsDropped && (profile.Username == "" || (profile.Password == "" && profile.Token == "")) {
+		return nil, fmt.Errorf("%s points to a different endpoint than profile '%s', so the profile's credentials are not used: set %s and %s",
+			EnvEndpoint, profileName, EnvUsername, EnvPassword)
+	}
+	if profile.Username == "" && (profile.Password != "" || profile.Token != "") {
+		return nil, fmt.Errorf("a password or token is configured without a username: set %s or run 'o2 configure --profile %s'",
+			EnvUsername, profileName)
+	}
+	if profile.Organization == "" {
+		profile.Organization = "default"
+	}
+
+	return &profile, nil
+}
+
+// sameEndpoint compares endpoints ignoring trailing slashes and letter case
+func sameEndpoint(a, b string) bool {
+	return strings.EqualFold(strings.TrimRight(a, "/"), strings.TrimRight(b, "/"))
+}
+
+// ListProfiles returns all configured profile names
+func ListProfiles() []string {
+	profiles := viper.GetStringMap("profiles")
+	names := make([]string, 0, len(profiles))
+	for name := range profiles {
+		names = append(names, name)
+	}
+	return names
+}
+
+// DefaultConfigFile returns $HOME/.o2/config.yaml
+func DefaultConfigFile() (string, error) {
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return "", fmt.Errorf("failed to find home directory: %w", err)
+	}
+	return filepath.Join(home, ".o2", "config.yaml"), nil
+}
+
+// Write saves viper's settings to path as 0600, creating a missing parent directory as 0700
+func Write(path string) error {
+	if err := os.MkdirAll(filepath.Dir(path), DirPerm); err != nil {
+		return fmt.Errorf("failed to create %s: %w", filepath.Dir(path), err)
+	}
+	viper.SetConfigPermissions(FilePerm)
+	if err := viper.WriteConfigAs(path); err != nil {
+		return fmt.Errorf("failed to save configuration: %w", err)
+	}
+	// WriteConfigAs keeps the mode of a file that already existed.
+	if err := os.Chmod(path, FilePerm); err != nil {
+		return fmt.Errorf("failed to restrict permissions on %s: %w", path, err)
+	}
+	return nil
+}

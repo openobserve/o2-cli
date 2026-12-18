@@ -1,0 +1,87 @@
+version: 2
+
+project_name: o2
+
+before:
+  hooks:
+    - go mod tidy -diff
+
+builds:
+  - id: o2
+    main: ./cmd/cli
+    binary: o2
+    env:
+      - CGO_ENABLED=0
+    mod_timestamp: "{{ .CommitTimestamp }}"
+    flags:
+      - -trimpath
+    ldflags:
+      - -s -w -X main.version={{ .Version }} -X main.gitCommit={{ .Commit }} -X main.buildDate={{ .CommitDate }}
+    goos: [linux, darwin, windows]
+    goarch: [amd64, arm64]
+
+archives:
+  - id: o2
+    ids: [o2]
+    formats: [tar.gz]
+    format_overrides:
+      - goos: windows
+        formats: [zip]
+    # install.sh downloads o2_<os>_<arch>.tar.gz; keep the two in step.
+    name_template: "o2_{{ .Os }}_{{ .Arch }}"
+    files:
+      - LICENSE
+      - NOTICE
+      - src: docs/cli/README.md
+        dst: README.md
+
+checksum:
+  name_template: checksums.txt
+  algorithm: sha256
+  extra_files:
+    - glob: release-assets/*.yaml
+
+release:
+  draft: false
+  prerelease: auto
+  name_template: "{{ .Tag }}"
+  # The release workflow writes these with the operator image pinned to the tag.
+  extra_files:
+    - glob: release-assets/*.yaml
+
+homebrew_casks:
+  - name: o2
+    ids: [o2]
+    binaries: [o2]
+    repository:
+      owner: openobserve
+      name: homebrew-tap
+      token: '{{ envOrDefault "HOMEBREW_TAP_TOKEN" "" }}'
+    skip_upload: '{{ if envOrDefault "HOMEBREW_TAP_TOKEN" "" }}false{{ else }}true{{ end }}'
+    commit_author:
+      name: openobserve-bot
+      email: bot@openobserve.ai
+    directory: Casks
+    homepage: https://github.com/openobserve/o2-k8s-operator
+    description: Command-line interface for OpenObserve
+    license: Apache-2.0
+    # The binaries are not notarized, so clear the quarantine flag macOS sets on download.
+    custom_block: |
+      postflight do
+        if OS.mac?
+          system_command "/usr/bin/xattr", args: ["-dr", "com.apple.quarantine", "#{staged_path}/o2"]
+        end
+      end
+
+# Release notes come from CHANGELOG.md through scripts/release-notes.sh; this is
+# only a fallback for a local run without --release-notes.
+changelog:
+  use: github
+  sort: asc
+  filters:
+    exclude:
+      - "^docs:"
+      - "^chore:"
+      - "^ci:"
+      - "Merge pull request"
+      - "Merge branch"

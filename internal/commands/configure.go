@@ -1,0 +1,258 @@
+package commands
+
+import (
+	"bufio"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"sort"
+	"strconv"
+	"strings"
+
+	"github.com/openobserve/o2-cli/v2/internal/config"
+	"github.com/spf13/cobra"
+	"github.com/spf13/viper"
+	"golang.org/x/term"
+)
+
+// configKeys are the profile settings that `configure get` and `configure set` accept
+var configKeys = []string{"endpoint", "organization", "username", "password", "token", "tls_verify"}
+
+// secretKeys are never echoed back by `configure get`
+var secretKeys = map[string]bool{"password": true, "token": true}
+
+// stdinReader is shared by every prompt so input buffered by one prompt is not lost to the next
+var stdinReader = bufio.NewReader(os.Stdin)
+
+func newConfigureCmd() *cobra.Command {
+	cmd := &cobra.Command{
+		Use:   "configure",
+		Short: "Configure O2 CLI settings and credentials",
+		Long: `Configure OpenObserve connection settings and credentials.
+
+This command sets up a profile with endpoint, organization, and credentials,
+and saves it to ~/.o2/config.yaml (or --config) readable by the owner only.
+
+Examples:
+  o2 configure                                          # Interactive setup for default profile
+  o2 configure --profile dev                            # Setup dev profile
+  o2 configure set endpoint https://o2.example.com --profile dev
+  o2 configure get endpoint                             # Show one value (secrets are masked)
+  o2 configure list                                     # List all profiles`,
+		RunE: runConfigure,
+	}
+
+	cmd.AddCommand(&cobra.Command{
+		Use:   "list",
+		Short: "List all configured profiles",
+		Run:   listProfiles,
+	})
+
+	cmd.AddCommand(&cobra.Command{
+		Use:   "get <key>",
+		Short: "Get a configuration value (password and token are masked)",
+		Long:  "Get a value from the selected profile. Keys: " + strings.Join(configKeys, ", "),
+		Args:  cobra.ExactArgs(1),
+		RunE:  getConfigValue,
+	})
+
+	cmd.AddCommand(&cobra.Command{
+		Use:   "set <key> <value>",
+		Short: "Set a configuration value",
+		Long:  "Set a value in the selected profile. Keys: " + strings.Join(configKeys, ", "),
+		Args:  cobra.ExactArgs(2),
+		RunE:  setConfigValue,
+	})
+
+	return cmd
+}
+
+func runConfigure(cmd *cobra.Command, args []string) error {
+	name := activeProfileName()
+	fmt.Printf("Configuring O2 CLI for profile: %s\n", name)
+	fmt.Println()
+
+	endpoint := promptInput("OpenObserve Endpoint URL", "https://api.openobserve.ai")
+	organization := promptInput("Organization", "default")
+	username := promptInput("Username", "")
+
+	fmt.Println("\nAccount type:")
+	fmt.Println("1. User account (uses password)")
+	fmt.Println("2. Service account (uses token)")
+	accountType := promptInput("Select account type (1 or 2)", "1")
+
+	profileKey := fmt.Sprintf("profiles.%s", name)
+	viper.Set(profileKey+".endpoint", endpoint)
+	viper.Set(profileKey+".organization", organization)
+	viper.Set(profileKey+".username", username)
+
+	if accountType == "2" {
+		token, err := promptSecret("Service Account Token")
+		if err != nil {
+			return err
+		}
+		viper.Set(profileKey+".token", token)
+		viper.Set(profileKey+".password", "")
+		fmt.Println("\nConfigured as SERVICE ACCOUNT (using token for authentication)")
+	} else {
+		password, err := promptSecret("Password")
+		if err != nil {
+			return err
+		}
+		viper.Set(profileKey+".password", password)
+		viper.Set(profileKey+".token", "")
+		fmt.Println("\nConfigured as USER ACCOUNT (using password for authentication)")
+	}
+
+	path, err := saveConfig()
+	if err != nil {
+		return err
+	}
+
+	fmt.Printf("\nConfiguration saved to %s\n", path)
+	fmt.Printf("Profile '%s' configured successfully!\n", name)
+	return nil
+}
+
+func listProfiles(cmd *cobra.Command, args []string) {
+	profiles := config.ListProfiles()
+	if len(profiles) == 0 {
+		fmt.Println("No profiles configured. Run 'o2 configure' to setup.")
+		return
+	}
+	sort.Strings(profiles)
+
+	fmt.Println("Configured profiles:")
+	for _, name := range profiles {
+		endpoint := viper.GetString(fmt.Sprintf("profiles.%s.endpoint", name))
+		org := viper.GetString(fmt.Sprintf("profiles.%s.organization", name))
+		username := viper.GetString(fmt.Sprintf("profiles.%s.username", name))
+		hasToken := viper.GetString(fmt.Sprintf("profiles.%s.token", name)) != ""
+		hasPassword := viper.GetString(fmt.Sprintf("profiles.%s.password", name)) != ""
+
+		accountType := "Unknown"
+		if hasToken {
+			accountType = "Service Account"
+		} else if hasPassword {
+			accountType = "User Account"
+		}
+
+		fmt.Printf("  %s:\n", name)
+		fmt.Printf("    Type: %s\n", accountType)
+		fmt.Printf("    Endpoint: %s\n", endpoint)
+		fmt.Printf("    Organization: %s\n", org)
+		fmt.Printf("    Username: %s\n", username)
+	}
+}
+
+func getConfigValue(cmd *cobra.Command, args []string) error {
+	key := args[0]
+	if err := checkConfigKey(key); err != nil {
+		return err
+	}
+	name := activeProfileName()
+	value := viper.GetString(fmt.Sprintf("profiles.%s.%s", name, key))
+	if value == "" {
+		return fmt.Errorf("key '%s' not found in profile '%s'", key, name)
+	}
+	if secretKeys[key] {
+		value = "********"
+	}
+	fmt.Println(value)
+	return nil
+}
+
+func setConfigValue(cmd *cobra.Command, args []string) error {
+	key, raw := args[0], args[1]
+	if err := checkConfigKey(key); err != nil {
+		return err
+	}
+	name := activeProfileName()
+	profileKey := fmt.Sprintf("profiles.%s", name)
+
+	var value interface{} = raw
+	if key == "tls_verify" {
+		b, err := strconv.ParseBool(raw)
+		if err != nil {
+			return fmt.Errorf("tls_verify must be true or false, got '%s'", raw)
+		}
+		value = b
+	}
+	viper.Set(profileKey+"."+key, value)
+	// A profile authenticates with one secret, so setting one clears the other; viper keeps a file value under a nil override, so blank it.
+	switch key {
+	case "password":
+		viper.Set(profileKey+".token", "")
+	case "token":
+		viper.Set(profileKey+".password", "")
+	}
+
+	path, err := saveConfig()
+	if err != nil {
+		return err
+	}
+	fmt.Fprintf(os.Stderr, "Set %s for profile '%s' in %s\n", key, name, path)
+	return nil
+}
+
+func checkConfigKey(key string) error {
+	for _, k := range configKeys {
+		if k == key {
+			return nil
+		}
+	}
+	return fmt.Errorf("unknown key '%s': use one of %s", key, strings.Join(configKeys, ", "))
+}
+
+// saveConfig writes viper's settings to the active config file with owner-only permissions
+func saveConfig() (string, error) {
+	path, err := configFilePath()
+	if err != nil {
+		return "", err
+	}
+	if err := config.Write(path); err != nil {
+		return "", err
+	}
+	if cfgFile == "" {
+		// Only the default ~/.o2 is ours to tighten; a --config path may sit in a shared directory.
+		if err := os.Chmod(filepath.Dir(path), config.DirPerm); err != nil {
+			return "", fmt.Errorf("failed to restrict permissions on %s: %w", filepath.Dir(path), err)
+		}
+	}
+	return path, nil
+}
+
+func promptInput(label, defaultValue string) string {
+	if defaultValue != "" {
+		fmt.Printf("%s [%s]: ", label, defaultValue)
+	} else {
+		fmt.Printf("%s: ", label)
+	}
+	line, _ := stdinReader.ReadString('\n')
+	input := strings.TrimSpace(line)
+	if input == "" {
+		return defaultValue
+	}
+	return input
+}
+
+// promptSecret reads a secret without echoing it when stdin is a terminal
+func promptSecret(label string) (string, error) {
+	fmt.Printf("%s: ", label)
+	fd := int(os.Stdin.Fd())
+	if !term.IsTerminal(fd) {
+		line, err := stdinReader.ReadString('\n')
+		if err != nil && !errors.Is(err, io.EOF) {
+			return "", fmt.Errorf("failed to read %s: %w", strings.ToLower(label), err)
+		}
+		return strings.TrimRight(line, "\r\n"), nil
+	}
+	secret, err := term.ReadPassword(fd)
+	fmt.Println()
+	if err != nil {
+		return "", fmt.Errorf("failed to read %s: %w", strings.ToLower(label), err)
+	}
+	return string(secret), nil
+}
