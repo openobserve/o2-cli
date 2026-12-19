@@ -10,18 +10,23 @@ Update OpenObserve resources
 
 ### Synopsis
 
-Update a resource from a Kubernetes CRD YAML file.
+Update a resource from a file, in place.
 
-The name argument is optional when the file names the resource (spec.name).
-Templates, destinations and functions also accept a short form, with name and
-the other fields at the top level instead of under spec.
+By default the file is raw OpenObserve API JSON, like 'o2 create': it replaces
+the object as it is, so give the whole object, not only the fields to change.
+With --crd the file is the Kubernetes CRD YAML the OpenObserve operator applies.
+
+The name argument is optional when the file names the resource (name in raw
+JSON, spec.name in a CRD). With --crd, templates, destinations and functions
+also accept a short form, with name and the other fields at the top level.
 
 ### Examples
 
 ```
-  o2 update template -f template.yaml
-  o2 update destination -f destination.yaml
-  o2 update pipeline -f pipeline.yaml
+  o2 update template -f template.json
+  o2 update alert high-error-rate -f alert.json
+  o2 update dashboard 7417863561566760960 -f dashboard.json --folder production
+  o2 update pipeline -f pipeline.yaml --crd
 ```
 
 ### Options
@@ -34,6 +39,7 @@ the other fields at the top level instead of under spec.
 
 ```
       --config string    config file (default is $HOME/.o2/config.yaml)
+      --max-rps int      most API requests started per second, 0 for no bound (env: OPENOBSERVE_MAX_REQUESTS_PER_SECOND; default 10)
       --org string       organization identifier or name (env: OPENOBSERVE_ORG_ID)
   -o, --output string    output format (table|json|yaml|wide) (default "table")
       --profile string   use a specific profile (env: O2_PROFILE) (default "default")

@@ -15,7 +15,8 @@ o2 template update [template-name] [flags]
 ### Options
 
 ```
-  -f, --file string   template YAML file (required)
+      --crd           parse file as Kubernetes CRD format instead of raw API format
+  -f, --file string   template file: raw API JSON, or Kubernetes CRD YAML with --crd (required)
   -h, --help          help for update
 ```
 
@@ -23,6 +24,7 @@ o2 template update [template-name] [flags]
 
 ```
       --config string    config file (default is $HOME/.o2/config.yaml)
+      --max-rps int      most API requests started per second, 0 for no bound (env: OPENOBSERVE_MAX_REQUESTS_PER_SECOND; default 10)
       --org string       organization identifier or name (env: OPENOBSERVE_ORG_ID)
   -o, --output string    output format (table|json|yaml|wide) (default "table")
       --profile string   use a specific profile (env: O2_PROFILE) (default "default")

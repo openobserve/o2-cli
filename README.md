@@ -67,6 +67,7 @@ export OPENOBSERVE_USERNAME=admin@example.com
 export OPENOBSERVE_PASSWORD='...'        # a password, or a service account token
 export OPENOBSERVE_ORG_ID=default
 export OPENOBSERVE_TLS_VERIFY=true       # false skips certificate checks
+export OPENOBSERVE_MAX_REQUESTS_PER_SECOND=5   # optional; or --max-rps
 ```
 
 The `OPENOBSERVE_*` names are the ones the OpenObserve Terraform provider reads. Settings come from, highest
@@ -91,7 +92,7 @@ o2 alert disable error-count-raw
 o2 delete alert error-count-raw
 ```
 
-`create` reads raw OpenObserve API JSON by default and operator CRD YAML with `--crd`; see
+`create` and `update` read raw OpenObserve API JSON by default and operator CRD YAML with `--crd`; see
 [Working with files](docs/guides/working-with-files.md) and [examples/](examples/).
 
 ## Commands
@@ -104,7 +105,7 @@ Every resource command has two forms, `o2 <verb> <resource>` and `o2 <resource> 
 | `o2 configure` | Save, list, read and change profiles |
 | `o2 status` | Check the connection, server edition and version, and the credentials |
 | `o2 list`, `o2 get`, `o2 create`, `o2 update`, `o2 delete` | Work with any resource below |
-| `o2 alert` | Alerts, plus `enable`, `disable`, and Prometheus rule `import-prometheus`, `export-prometheus`, `generate-k8s` |
+| `o2 alert` | Alerts, plus `enable`, `disable`, `move`, `validate-composite`, `references`, and Prometheus rule `import-prometheus`, `export-prometheus`, `generate-k8s` |
 | `o2 dashboard` | Dashboards, addressed by ID |
 | `o2 template` | Alert templates |
 | `o2 destination` | Alert and pipeline destinations |
@@ -113,6 +114,7 @@ Every resource command has two forms, `o2 <verb> <resource>` and `o2 <resource> 
 | `o2 folder` | Folders of every type |
 | `o2 organization` | Organizations, and their summary counts |
 | `o2 promrule render` | Preview the alerts a PrometheusRuleBinding would create, offline |
+| `o2 rum-token get` | The signed-in user's RUM token |
 | `o2 completion` | Shell completion scripts |
 
 The [command reference](docs/index.md) has every command and flag, generated from the CLI's help text.

@@ -38,7 +38,7 @@ o2 create destination -f examples/destinations/http-alert-destination.yaml --crd
 o2 create destination -f examples/destinations/raw/http-alert-destination.json
 o2 list destination --type http
 o2 get destination webhook-alert-dest -o yaml
-o2 update destination -f examples/destinations/http-alert-destination.yaml
+o2 update destination -f examples/destinations/http-alert-destination.yaml --crd
 o2 delete destination webhook-alert-dest
 ```
 

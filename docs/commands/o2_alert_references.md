@@ -1,0 +1,50 @@
+---
+page_title: "o2 alert references"
+description: |-
+  List the composite alerts that use an alert as a child
+---
+
+## o2 alert references
+
+List the composite alerts that use an alert as a child
+
+### Synopsis
+
+List the composite alerts whose expression refers to the alert. The server
+refuses to delete an alert that a composite still uses.
+
+Composites the account may not read are only counted, so an empty list with a
+non-zero hidden count is not proof that nothing refers to the alert.
+
+```
+o2 alert references <alert-name-or-id> [flags]
+```
+
+### Examples
+
+```
+  o2 alert references high-error-rate
+  o2 alert references 3NdsTxWt4WZfdK4wBKxdIVXJqjt -o json
+```
+
+### Options
+
+```
+      --folder string   folder to look for the alert in
+  -h, --help            help for references
+```
+
+### Options inherited from parent commands
+
+```
+      --config string    config file (default is $HOME/.o2/config.yaml)
+      --max-rps int      most API requests started per second, 0 for no bound (env: OPENOBSERVE_MAX_REQUESTS_PER_SECOND; default 10)
+      --org string       organization identifier or name (env: OPENOBSERVE_ORG_ID)
+  -o, --output string    output format (table|json|yaml|wide) (default "table")
+      --profile string   use a specific profile (env: O2_PROFILE) (default "default")
+```
+
+### SEE ALSO
+
+* [o2 alert](o2_alert.md)	 - Manage OpenObserve alerts
+

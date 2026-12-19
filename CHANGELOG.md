@@ -52,6 +52,22 @@ source now lives in this repository.
   against a shared Enterprise or Cloud organization: every object it creates
   carries a per-run prefix and is created disabled, and the run fails if
   anything else in the organization changed.
+- **`o2 update` reads raw API JSON by default**, like `o2 create`, and Kubernetes
+  CRD YAML with `--crd`, for alerts, templates, destinations, functions,
+  pipelines and dashboards. A raw update replaces the whole object in place and
+  keeps its ID; a CRD file passed without `--crd` is refused before anything is
+  sent. `o2 update dashboard --folder X` also moves the dashboard.
+- `o2 alert move <alert> --to-folder X` moves an alert and keeps its ID.
+- `o2 alert validate-composite -f expr.json` checks a composite alert
+  expression on the server without saving it, and `o2 alert references <alert>`
+  lists the composite alerts that use an alert.
+- `o2 rum-token get` prints the signed-in user's RUM token.
+- `--max-rps` and `OPENOBSERVE_MAX_REQUESTS_PER_SECOND` bound the requests
+  started per second (0 for no bound), as the Terraform provider's
+  `max_requests_per_second` does.
+- Clearer errors for two Enterprise and Cloud answers: a 403 "Unauthorized
+  Access" for an object that may have been deleted, and Cloud's refusal of
+  function test runs.
 - `o2 alert import-prometheus --disabled` creates the imported alerts disabled,
   so they can be reviewed before they notify anyone.
 

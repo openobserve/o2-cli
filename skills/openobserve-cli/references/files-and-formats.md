@@ -5,7 +5,7 @@
 | Command | Raw API JSON | CRD YAML | Short form |
 |---|---|---|---|
 | `o2 create <kind> -f F` | default | `--crd` | templates, destinations, functions, with `--crd` |
-| `o2 update <kind> [name] -f F` | no | always | templates, destinations, functions |
+| `o2 update <kind> [name] -f F` | default (replaces the whole object) | `--crd` | templates, destinations, functions, with `--crd` |
 | `o2 delete <kind> -f F` | no | always (name only) | templates, destinations, functions |
 
 Folders and organizations take flags, not files.

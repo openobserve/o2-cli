@@ -19,6 +19,9 @@ const (
 	// EnvTLSVerify set to false skips certificate verification; nothing else can for an endpoint from the environment.
 	EnvTLSVerify = "OPENOBSERVE_TLS_VERIFY"
 	EnvProfile   = "O2_PROFILE"
+	// EnvMaxRPS bounds the requests started per second, with the Terraform provider's name and range.
+	EnvMaxRPS = "OPENOBSERVE_MAX_REQUESTS_PER_SECOND"
+	MaxRPSCap = 10000
 
 	// DefaultProfile is used when neither --profile nor O2_PROFILE names one
 	DefaultProfile = "default"
@@ -163,4 +166,21 @@ func Write(path string) error {
 		return fmt.Errorf("failed to restrict permissions on %s: %w", path, err)
 	}
 	return nil
+}
+
+// MaxRPS returns the request rate to enforce: the flag when changed, else the environment; ok is false when neither is set
+func MaxRPS(flagValue int, flagChanged bool) (rps int, ok bool, err error) {
+	if flagChanged {
+		rps, ok = flagValue, true
+	} else if v := strings.TrimSpace(os.Getenv(EnvMaxRPS)); v != "" {
+		n, convErr := strconv.Atoi(v)
+		if convErr != nil {
+			return 0, false, fmt.Errorf("%s must be a whole number, got %q", EnvMaxRPS, v)
+		}
+		rps, ok = n, true
+	}
+	if ok && (rps < 0 || rps > MaxRPSCap) {
+		return 0, false, fmt.Errorf("the request rate must be from 0 to %d, got %d", MaxRPSCap, rps)
+	}
+	return rps, ok, nil
 }

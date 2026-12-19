@@ -40,8 +40,10 @@ o2 create template -f examples/alerttemplates/http-alert-template.yaml --crd
 o2 create alert -f examples/alerts/scheduled-sql-logs-alert.yaml --crd
 ```
 
-`o2 update` and `o2 delete <resource> -f` always read CRD YAML, and take no `--crd` flag. Templates, destinations and functions
-also accept a short form there, with `name` and the other fields at the top level instead of under `spec`.
+`o2 update` reads the same two formats: raw API JSON by default, CRD YAML with `--crd`. A raw update replaces the
+whole object, so give all of it. `o2 delete <resource> -f` always reads CRD YAML. With `--crd`, and for
+`delete -f`, templates, destinations and functions also accept a short form, with `name` and the other fields at the
+top level instead of under `spec`.
 
 Organization: `--org` wins. Otherwise alerts, destinations, functions, pipelines and dashboards use the file's
 organization when it names one (`spec.org` in CRD YAML; `org_id` in raw JSON, except for dashboards), and then

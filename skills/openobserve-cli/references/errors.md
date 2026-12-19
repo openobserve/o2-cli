@@ -14,7 +14,9 @@ below.
 | `must be true or false` | Bad `OPENOBSERVE_TLS_VERIFY` | `true` or `false` |
 | `--file is required`, `required flag(s) "file" not set` | No `-f` | Add `-f FILE` |
 | `either <kind> name or --file must be provided` | `delete` with neither | Give a name or `-f` |
-| `failed to parse YAML` | Not valid YAML for `--crd`, `update` or `delete -f` | Fix the file |
+| `failed to parse YAML` | Not valid YAML for `--crd` or `delete -f` | Fix the file |
+| `is not JSON; it looks like a Kubernetes CRD, so pass --crd` | A CRD given to `create` or `update` without `--crd` | Add `--crd` |
+| `composite_invalid_expression` | Bad composite expression | Brace-wrap alert IDs; use `&&`, `||`, `!` |
 
 ## Connection and auth
 
@@ -25,6 +27,9 @@ below.
 | `authentication failed: the server rejected the credentials (status 401)` (`o2 status`) or `(status 401): Unauthorized Access` | Wrong username, password or token | Re-enter; check for a stale `OPENOBSERVE_PASSWORD` |
 | `status 403` | The account lacks permission | Use another `--org` or `--folder`, or a role that grants it |
 | `requires OpenObserve Enterprise` | Open-source server refused an Enterprise-only feature | Do not retry |
+| `Unauthorized Access (status 403); Enterprise and Cloud answer this for an object that does not exist too` | Enterprise or Cloud: the object is missing, or not readable by the account | List first; a just-deleted dashboard gives this |
+| `the server does not allow function test runs` | OpenObserve Cloud blocks the function test endpoint | Test on another server or in the UI |
+| `the request rate must be from 0 to 10000`, `must be a whole number` | Bad `--max-rps` or `OPENOBSERVE_MAX_REQUESTS_PER_SECOND` | Fix the value |
 | `organization 'x' not found. Available: [...]` | Unknown organization | Use an identifier from the list |
 | `organization name 'x' is ambiguous` | Two organizations share the display name | Use the identifier |
 

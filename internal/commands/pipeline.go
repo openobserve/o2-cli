@@ -123,9 +123,9 @@ func runPipelineCreateRaw(file string) error {
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 
-	rawJSON, err := os.ReadFile(file)
+	rawJSON, err := readRawJSON(file)
 	if err != nil {
-		return fail(err, fmt.Sprintf("Failed to read file: %v", err))
+		return fail(err, err.Error())
 	}
 
 	var meta struct {
@@ -276,6 +276,7 @@ func runPipelineGet(pipelineName string) error {
 
 func newPipelineUpdateCmd() *cobra.Command {
 	var file string
+	var crd bool
 
 	cmd := &cobra.Command{
 		Use:   "update [pipeline-name]",
@@ -291,12 +292,11 @@ func newPipelineUpdateCmd() *cobra.Command {
 				pipelineName = args[0]
 			}
 
-			return runPipelineUpdate(pipelineName, file)
+			return pick(crd, func() error { return runPipelineUpdate(pipelineName, file) }, func() error { return runPipelineUpdateRaw(pipelineName, file) })
 		},
 	}
 
-	cmd.Flags().StringVarP(&file, "file", "f", "", "pipeline YAML file (required)")
-	_ = cmd.MarkFlagRequired("file")
+	addFileFlags(cmd, &file, &crd, "pipeline")
 
 	return cmd
 }

@@ -295,7 +295,7 @@ render template.json tpl.json; render template.yaml tpl1.yaml v1; render templat
 check "template create (raw)" "$o2" create template -f "${work}/tpl.json"
 check "template create (CRD)" "$o2" template create -f "${work}/tpl1.yaml" --crd
 check "template get" "$o2" get template "${P}_tpl_crd" -o json
-check "template update (CRD)" "$o2" update template -f "${work}/tpl2.yaml"
+check "template update (CRD)" "$o2" update template -f "${work}/tpl2.yaml" --crd
 server "template update reached the server" '(if type == "array" then . else .list end) | map(select(.name == ($p + "_tpl_crd")))[0].body | contains("v2")' "/api/${org}/alerts/templates"
 
 echo "--- destinations"
@@ -303,7 +303,7 @@ render destination.json dst.json; render destination.yaml dst1.yaml v1; render d
 check "destination create (raw)" "$o2" create destination -f "${work}/dst.json"
 check "destination create (CRD)" "$o2" destination create -f "${work}/dst1.yaml" --crd
 check "destination get" "$o2" destination get "${P}_dst_crd" -o json
-check "destination update (CRD)" "$o2" update destination -f "${work}/dst2.yaml"
+check "destination update (CRD)" "$o2" update destination -f "${work}/dst2.yaml" --crd
 server "destination update reached the server, URL is example.com" '(if type == "array" then . else .list end) | map(select(.name == ($p + "_dst_crd")))[0].url | startswith("https://example.com/") and endswith("/v2")' "/api/${org}/alerts/destinations"
 
 echo "--- functions"
@@ -312,15 +312,15 @@ check "function create (raw)" "$o2" create function -f "${work}/fn.json"
 check "function create (CRD)" "$o2" function create -f "${work}/fn1.yaml" --crd
 echo '[{"message":"o2 e2e"}]' >"${work}/events.json"
 if [[ "$edition" == cloud ]]; then
-  fails "function test is blocked on Cloud" "blocked|403" "$o2" function test "${P}_fn_crd" --test-file "${work}/events.json"
+  fails "function test is blocked on Cloud, and the CLI says so" "does not allow function test runs" "$o2" function test "${P}_fn_crd" --test-file "${work}/events.json"
 else
   check "function test" "$o2" function test "${P}_fn_crd" --test-file "${work}/events.json"
 fi
-check "function update (CRD)" "$o2" update function -f "${work}/fn2.yaml"
+check "function update (CRD)" "$o2" update function -f "${work}/fn2.yaml" --crd
 server "function update reached the server" '.list | map(select(.name == ($p + "_fn_crd")))[0].function | contains("v2")' "/api/${org}/functions"
 render function.yaml fnx.yaml v1
 sed -i.bak -e "s/${P}_fn_crd/${P}_fn_missing/" "${work}/fnx.yaml"
-fails "update of a function that does not exist fails" "." "$o2" update function -f "${work}/fnx.yaml"
+fails "update of a function that does not exist fails" "." "$o2" update function -f "${work}/fnx.yaml" --crd
 server "the failed update created nothing" '.list | map(select(.name == ($p + "_fn_missing"))) | length == 0' "/api/${org}/functions"
 
 echo "--- alerts (created disabled; the threshold cannot be reached by the run's two rows)"
@@ -336,7 +336,7 @@ fi
 crd_id="$(jq -r '.alert_id // empty' <<<"${a_crd:-null}")"
 check "alert get" "$o2" alert get "${P}_alert_crd" -o json
 check "alert folder create (move target)" "$o2" folder create "${P}_alerts_b" --type alerts
-check "alert update (CRD): new description and folder" "$o2" update alert -f "${work}/alert2.yaml"
+check "alert update (CRD): new description and folder" "$o2" update alert -f "${work}/alert2.yaml" --crd
 a_crd2="$(alert_json "${P}_alert_crd" || true)"
 if jq -e --arg id "$crd_id" --arg f "${P}_alerts_b" '.alert_id == $id and .folder_name == $f and .enabled == false and (.description | contains("v2"))' <<<"${a_crd2:-null}" >/dev/null; then
   ok "alert moved to ${P}_alerts_b, kept ID ${crd_id}, took the new description, stayed disabled"
@@ -363,7 +363,7 @@ check "pipeline resume (P pipeline, P streams only)" "$o2" pipeline resume "${P}
 server "pipeline is running" ".list | map(select(.name == \"${P}_pipe_crd\"))[0].enabled == true" "/api/${org}/pipelines"
 check "pipeline pause (upper case)" "$o2" pipeline pause "$(tr '[:lower:]' '[:upper:]' <<<"${P}_pipe_crd")"
 server "pipeline is disabled again" ".list | map(select(.name == \"${P}_pipe_crd\"))[0].enabled == false" "/api/${org}/pipelines"
-check "pipeline update (CRD)" "$o2" update pipeline -f "${work}/pipe2.yaml"
+check "pipeline update (CRD)" "$o2" update pipeline -f "${work}/pipe2.yaml" --crd
 server "pipeline update kept its ID and stayed disabled" ".list | map(select(.name == \"${P}_pipe_crd\"))[0] | .pipeline_id == \"${pipe_id}\" and .enabled == false and (.description | contains(\"v2\"))" "/api/${org}/pipelines"
 fails "deleting a function a pipeline uses names the pipeline" "${P}_pipe_crd" "$o2" delete function "${P}_fn_crd"
 
@@ -378,7 +378,7 @@ if [[ -n "$dash_id" && -n "$raw_id" ]]; then
   ok "both dashboards listed in ${P}_dash_a"
   check "dashboard get" "$o2" dashboard get "$dash_id" -o json
   check "dashboard folder create (move target)" "$o2" folder create "${P}_dash_b" --type dashboards
-  check "dashboard update (CRD) with folder move" "$o2" update dashboard "$dash_id" -f "${work}/dash2.yaml"
+  check "dashboard update (CRD) with folder move" "$o2" update dashboard "$dash_id" -f "${work}/dash2.yaml" --crd
   moved="$("$o2" list dashboard --folder "${P}_dash_b" -o json 2>/dev/null || true)"
   if jq -e --arg id "$dash_id" '[.[]?.dashboard_id] | index($id)' <<<"${moved:-[]}" >/dev/null; then
     ok "dashboard moved to ${P}_dash_b and kept ID ${dash_id}"
@@ -388,7 +388,11 @@ if [[ -n "$dash_id" && -n "$raw_id" ]]; then
   check "dashboard delete" "$o2" delete dashboard "$dash_id"
   check "dashboard delete (raw)" "$o2" dashboard delete "$raw_id"
   # Enterprise and Cloud answer 403 for a dashboard that no longer exists; open source answers 404.
-  fails "dashboard get after delete" "not found|status 403" "$o2" dashboard get "$dash_id"
+  if [[ "$edition" == opensource ]]; then
+    fails "dashboard get after delete" "not found" "$o2" dashboard get "$dash_id"
+  else
+    fails "dashboard get after delete explains the 403" "may have been deleted, or the account may lack access" "$o2" dashboard get "$dash_id"
+  fi
 else
   bad "dashboards not listed in ${P}_dash_a"
 fi
@@ -400,6 +404,73 @@ guard "${P}_folder" && [[ -n "$fid" ]] && ok "folder listed with ID ${fid}" || b
 check "folder update (rename within the prefix)" "$o2" folder update "$fid" --type dashboards --name "${P}_folder_renamed"
 server "folder renamed, description kept" ".list | map(select(.folderId == \"${fid}\"))[0] | .name == (\$p + \"_folder_renamed\") and .description == \"o2 e2e\"" "/api/v2/${org}/folders/dashboards"
 check "folder delete" "$o2" delete folder "$fid" --type dashboards
+
+echo "--- raw updates (default format; objects stay disabled)"
+jq '.body = "{\"alert\": \"{alert_name}\", \"version\": \"raw2\"}"' "${work}/tpl.json" >"${work}/tpl-raw2.json"
+check "template update (raw)" "$o2" update template -f "${work}/tpl-raw2.json"
+server "raw template update reached the server" '(if type == "array" then . else .list end) | map(select(.name == ($p + "_tpl_raw")))[0].body | contains("raw2")' "/api/${org}/alerts/templates"
+fails "a CRD file without --crd is refused before any request" "pass --crd" "$o2" update template -f "${work}/tpl2.yaml"
+jq --arg u "https://example.com/${P}/raw2" '.url = $u' "${work}/dst.json" >"${work}/dst-raw2.json"
+check "destination update (raw)" "$o2" update destination -f "${work}/dst-raw2.json"
+server "raw destination update reached the server, URL is example.com" '(if type == "array" then . else .list end) | map(select(.name == ($p + "_dst_raw")))[0].url | startswith("https://example.com/") and endswith("/raw2")' "/api/${org}/alerts/destinations"
+jq '.function = ".o2e2e_version = \"raw2\"\n."' "${work}/fn.json" >"${work}/fn-raw2.json"
+check "function update (raw)" "$o2" update function -f "${work}/fn-raw2.json"
+server "raw function update reached the server" '.list | map(select(.name == ($p + "_fn_raw")))[0].function | contains("raw2")' "/api/${org}/functions"
+raw_id="$(jq -r '.alert_id // empty' <<<"$(alert_json "${P}_alert_raw" || true)")"
+jq '.description = "raw2, never fires"' "${work}/alert.json" >"${work}/alert-raw2.json"
+check "alert update (raw)" "$o2" update alert -f "${work}/alert-raw2.json"
+a_raw2="$(alert_json "${P}_alert_raw" || true)"
+if jq -e --arg id "$raw_id" --arg f "${P}_alerts_a" '.alert_id == $id and .folder_name == $f and .enabled == false and .description == "raw2, never fires"' <<<"${a_raw2:-null}" >/dev/null; then
+  ok "raw alert update kept ID ${raw_id} and folder, stayed disabled"
+else
+  bad "raw alert after update: $(jq -c '{alert_id,folder_name,enabled,description}' <<<"${a_raw2:-null}")"
+fi
+jq '.description = "raw2"' "${work}/pipe.json" >"${work}/pipe-raw2.json"
+check "pipeline update (raw)" "$o2" update pipeline -f "${work}/pipe-raw2.json"
+server "raw pipeline update reached the server and stayed disabled" '.list | map(select(.name == ($p + "_pipe_raw")))[0] | .description == "raw2" and .enabled == false' "/api/${org}/pipelines"
+check "dashboard create (raw) for the raw update" "$o2" dashboard create -f "${work}/dash.json" --folder "${P}_dash_a"
+rdash="$("$o2" list dashboard --folder "${P}_dash_a" -o json 2>/dev/null | jq -r --arg t "${P}_dash_raw" '.[]? | select(.title == $t) | .dashboard_id' || true)"
+jq --arg t "${P}_dash_raw2" '.title = $t' "${work}/dash.json" >"${work}/dash-raw2.json"
+check "dashboard update (raw) with --folder move" "$o2" update dashboard "$rdash" -f "${work}/dash-raw2.json" --folder "${P}_dash_b"
+moved="$("$o2" list dashboard --folder "${P}_dash_b" -o json 2>/dev/null || true)"
+if jq -e --arg id "$rdash" --arg t "${P}_dash_raw2" '.[]? | select(.dashboard_id == $id) | .title == $t' <<<"${moved:-[]}" >/dev/null; then
+  ok "raw dashboard update kept ID ${rdash}, new title, moved to ${P}_dash_b"
+else
+  bad "raw dashboard ${rdash} not updated and moved"
+fi
+check "raw dashboard delete" "$o2" delete dashboard "$rdash"
+
+echo "--- alert move, composites, RUM token, request rate"
+check "alert move --to-folder (P alert, P folders)" "$o2" alert move "${P}_alert_raw" --to-folder "${P}_alerts_b"
+a_mv="$(alert_json "${P}_alert_raw" || true)"
+if jq -e --arg id "$raw_id" --arg f "${P}_alerts_b" '.alert_id == $id and .folder_name == $f and .enabled == false' <<<"${a_mv:-null}" >/dev/null; then
+  ok "moved alert kept ID ${raw_id}, is in ${P}_alerts_b, still disabled"
+else
+  bad "alert after move: $(jq -c '{alert_id,folder_name,enabled}' <<<"${a_mv:-null}")"
+fi
+fails "alert move to a missing folder never creates it" "not found" "$o2" alert move "${P}_alert_raw" --to-folder "${P}_nofolder2"
+printf '{"expression":"{%s} && !{%s}"}' "$raw_id" "$crd_id" >"${work}/composite.json"
+if "$o2" alert validate-composite -f "${work}/composite.json" -o json >"${work}/out" 2>"${work}/err" && jq -e '.valid == true and (.children | length) == 2' "${work}/out" >/dev/null; then
+  ok "validate-composite: valid, both P children resolved (nothing saved)"
+else
+  bad "validate-composite: $(head -c 200 "${work}/out") $(tail -n 2 "${work}/err")"
+fi
+printf '{"composite_condition":{"expression":"{%s} && {nothing}"}}' "$raw_id" >"${work}/bad-composite.json"
+fails "validate-composite: a bad expression fails" "composite_invalid_expression|not valid" "$o2" alert validate-composite -f "${work}/bad-composite.json"
+if "$o2" alert references "${P}_alert_raw" -o json >"${work}/out" 2>"${work}/err" && jq -e '.references | length == 0' "${work}/out" >/dev/null; then
+  ok "alert references: none ($(jq -r '.hidden_reference_count' "${work}/out") hidden)"
+else
+  bad "alert references: $(tail -n 2 "${work}/err")"
+fi
+# The token is a credential, so only its presence is checked and nothing of it is printed.
+if "$o2" rum-token get -o json >"${work}/out" 2>"${work}/err" && jq -e '(.rum_token // "" | length) > 0' "${work}/out" >/dev/null; then
+  ok "rum-token get returns a token (not printed)"
+else
+  bad "rum-token get: $(tail -n 1 "${work}/err")"
+fi
+rm -f "${work}/out"
+check "--max-rps 2 still lists" "$o2" list template --max-rps 2
+fails "--max-rps out of range" "from 0 to 10000" "$o2" list template --max-rps 20000
 
 echo "--- Prometheus rules"
 render rules.yaml rules.yaml

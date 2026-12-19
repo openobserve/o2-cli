@@ -33,6 +33,7 @@ Create, update, delete, and query OpenObserve alerts.
 
 ```
       --config string    config file (default is $HOME/.o2/config.yaml)
+      --max-rps int      most API requests started per second, 0 for no bound (env: OPENOBSERVE_MAX_REQUESTS_PER_SECOND; default 10)
       --org string       organization identifier or name (env: OPENOBSERVE_ORG_ID)
   -o, --output string    output format (table|json|yaml|wide) (default "table")
       --profile string   use a specific profile (env: O2_PROFILE) (default "default")
@@ -50,5 +51,8 @@ Create, update, delete, and query OpenObserve alerts.
 * [o2 alert get](o2_alert_get.md)	 - Get an alert by name
 * [o2 alert import-prometheus](o2_alert_import-prometheus.md)	 - Import Prometheus alerting rules as OpenObserve PromQL alerts
 * [o2 alert list](o2_alert_list.md)	 - List alerts
+* [o2 alert move](o2_alert_move.md)	 - Move an alert to another folder, keeping its ID
+* [o2 alert references](o2_alert_references.md)	 - List the composite alerts that use an alert as a child
 * [o2 alert update](o2_alert_update.md)	 - Update an alert by name or ID (optional if name is in file)
+* [o2 alert validate-composite](o2_alert_validate-composite.md)	 - Check a composite alert expression on the server without saving anything
 

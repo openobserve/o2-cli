@@ -18,7 +18,7 @@ o2 list dashboard --folder production          # IDs, titles, folder
 o2 get dashboard 7417863561566760960
 o2 create dashboard -f dashboard.json --folder production      # raw API JSON
 o2 create dashboard -f dashboard.yaml --crd                    # operator CRD YAML
-o2 update dashboard 7417863561566760960 -f dashboard.yaml      # CRD YAML; keeps the ID
+o2 update dashboard 7417863561566760960 -f dashboard.yaml --crd      # CRD YAML; keeps the ID
 o2 delete dashboard 7417863561566760960
 o2 delete dashboard -f dashboard.yaml          # every dashboard with that title in that folder
 ```
@@ -33,11 +33,15 @@ o2 list alert --folder team-a --enabled-only
 o2 get alert high-error-rate --folder team-a
 o2 create alert -f alert.json --folder team-a  # creates team-a if missing
 o2 create alert -f alert.yaml --crd
-o2 update alert -f alert.yaml                  # name from spec.name; moves if folderName changed
-o2 update alert high-error-rate -f alert.yaml
+o2 update alert -f alert.yaml --crd                  # name from spec.name; moves if folderName changed
+o2 update alert high-error-rate -f alert.yaml --crd
 o2 alert disable high-error-rate
 o2 alert enable 3NdsTxWt4WZfdK4wBKxdIVXJqjt    # by ID
 o2 delete alert high-error-rate --folder team-a
+o2 update alert high-error-rate -f alert.json  # raw JSON: replaces the alert, keeps ID and folder
+o2 alert move high-error-rate --to-folder platform
+o2 alert validate-composite -f expression.json # {"expression": "{<id>} && !{<id>}"}
+o2 alert references high-error-rate
 ```
 
 ## Templates and destinations
@@ -46,7 +50,7 @@ o2 delete alert high-error-rate --folder team-a
 o2 create template -f template.json
 o2 list template
 o2 get template slack-template -o yaml
-o2 update template -f template.yaml
+o2 update template -f template.yaml --crd
 o2 create destination -f destination.json
 o2 list destination --type http
 o2 delete destination slack                    # fails while an alert uses it
@@ -62,7 +66,7 @@ o2 create pipeline -f pipeline.json
 o2 list pipeline
 o2 pipeline pause route-errors
 o2 pipeline resume ROUTE-ERRORS                # names match in any case
-o2 update pipeline -f pipeline.yaml
+o2 update pipeline -f pipeline.yaml --crd
 o2 delete pipeline route-errors
 o2 delete function add_environment             # the error names pipelines still using it
 ```
@@ -110,6 +114,13 @@ o2 configure set endpoint https://o2.example.com --profile prod
 o2 configure set token "$TOKEN" --profile prod # clears the stored password
 o2 configure get endpoint --profile prod
 o2 configure list
+```
+
+## RUM token and request rate
+
+```bash
+o2 rum-token get                               # prints a credential; keep it out of logs
+o2 list alert --max-rps 2                      # or OPENOBSERVE_MAX_REQUESTS_PER_SECOND=2
 ```
 
 ## Shell completion

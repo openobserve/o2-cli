@@ -17,6 +17,7 @@ var (
 	profile      string
 	outputFormat string
 	orgOverride  string // Override organization from profile
+	maxRPS       int
 
 	// Version information (set by main package)
 	version   = "dev"
@@ -84,6 +85,7 @@ func init() {
 	rootCmd.PersistentFlags().StringVar(&profile, "profile", "default", "use a specific profile (env: O2_PROFILE)")
 	rootCmd.PersistentFlags().StringVar(&orgOverride, "org", "", "organization identifier or name (env: OPENOBSERVE_ORG_ID)")
 	rootCmd.PersistentFlags().StringVarP(&outputFormat, "output", "o", "table", "output format (table|json|yaml|wide)")
+	rootCmd.PersistentFlags().IntVar(&maxRPS, "max-rps", 0, "most API requests started per second, 0 for no bound (env: OPENOBSERVE_MAX_REQUESTS_PER_SECOND; default 10)")
 
 	// Add subcommands
 	rootCmd.AddCommand(newConfigureCmd())
@@ -106,6 +108,7 @@ func init() {
 	rootCmd.AddCommand(newTemplateCmd())
 	rootCmd.AddCommand(newFolderCmd())
 	rootCmd.AddCommand(newPromRuleCmd())
+	rootCmd.AddCommand(newRumTokenCmd())
 }
 
 func initConfig() {

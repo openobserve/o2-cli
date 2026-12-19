@@ -103,6 +103,9 @@ func newAlertCmd() *cobra.Command {
 	cmd.AddCommand(newAlertImportPrometheusCmd())
 	cmd.AddCommand(newAlertExportPrometheusCmd())
 	cmd.AddCommand(newAlertGenerateK8sCmd())
+	cmd.AddCommand(newAlertMoveCmd())
+	cmd.AddCommand(newAlertValidateCompositeCmd())
+	cmd.AddCommand(newAlertReferencesCmd())
 
 	return cmd
 }
@@ -329,9 +332,9 @@ func runAlertCreateRaw(file, folderOverride string) error {
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 
-	rawJSON, err := os.ReadFile(file)
+	rawJSON, err := readRawJSON(file)
 	if err != nil {
-		return fail(err, fmt.Sprintf("Failed to read file: %v", err))
+		return fail(err, err.Error())
 	}
 
 	// Parse just enough to extract org_id, folder_id, and name for resolution/reporting
@@ -452,6 +455,7 @@ func runAlertGet(alertName string, folder string) error {
 
 func newAlertUpdateCmd() *cobra.Command {
 	var file string
+	var crd bool
 
 	cmd := &cobra.Command{
 		Use:   "update [alert-name-or-id]",
@@ -468,12 +472,11 @@ func newAlertUpdateCmd() *cobra.Command {
 				alertNameOrID = args[0]
 			}
 
-			return runAlertUpdate(alertNameOrID, file)
+			return pick(crd, func() error { return runAlertUpdate(alertNameOrID, file) }, func() error { return runAlertUpdateRaw(alertNameOrID, file) })
 		},
 	}
 
-	cmd.Flags().StringVarP(&file, "file", "f", "", "alert YAML file (required)")
-	_ = cmd.MarkFlagRequired("file")
+	addFileFlags(cmd, &file, &crd, "alert")
 
 	return cmd
 }

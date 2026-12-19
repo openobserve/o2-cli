@@ -120,9 +120,9 @@ func runFunctionCreateRaw(file string) error {
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 
-	rawJSON, err := os.ReadFile(file)
+	rawJSON, err := readRawJSON(file)
 	if err != nil {
-		return fail(err, fmt.Sprintf("Failed to read file: %v", err))
+		return fail(err, err.Error())
 	}
 
 	var meta struct {
@@ -247,6 +247,7 @@ func runFunctionGet(functionName string) error {
 
 func newFunctionUpdateCmd() *cobra.Command {
 	var file string
+	var crd bool
 
 	cmd := &cobra.Command{
 		Use:   "update [function-name]",
@@ -262,12 +263,11 @@ func newFunctionUpdateCmd() *cobra.Command {
 				functionName = args[0]
 			}
 
-			return runFunctionUpdate(functionName, file)
+			return pick(crd, func() error { return runFunctionUpdate(functionName, file) }, func() error { return runFunctionUpdateRaw(functionName, file) })
 		},
 	}
 
-	cmd.Flags().StringVarP(&file, "file", "f", "", "function YAML file (required)")
-	_ = cmd.MarkFlagRequired("file")
+	addFileFlags(cmd, &file, &crd, "function")
 
 	return cmd
 }

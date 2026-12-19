@@ -15,6 +15,9 @@ Highest priority first, per setting:
    `~/.o2/config.yaml` or `--config FILE`.
 4. Organization falls back to `default`; `tls_verify` to `true`.
 
+`OPENOBSERVE_MAX_REQUESTS_PER_SECOND` (or `--max-rps`) bounds the request rate,
+0 to 10000, 0 meaning no bound; the default is 10.
+
 Each variable replaces only its own setting. `OPENOBSERVE_PASSWORD` replaces
 both the profile's `password` and its `token`.
 

@@ -65,6 +65,21 @@ The username, password, or token is wrong. Re-enter them with `o2 configure --pr
 The account may not use that organization, folder, or resource. Service accounts see only what their role grants.
 Try another organization with `--org`, or narrow the command with `--folder`.
 
+### `... Unauthorized Access (status 403); Enterprise and Cloud answer this for an object that does not exist too ...`
+
+OpenObserve Enterprise and Cloud answer 403 "Unauthorized Access" both for an object the account may not read and
+for one that does not exist, for example a dashboard that was just deleted. Check the ID with `o2 list dashboard`
+before suspecting permissions.
+
+### `the server does not allow function test runs (OpenObserve Cloud blocks the test endpoint)`
+
+OpenObserve Cloud refuses `o2 function test` with 403 "Access to this endpoint is blocked". Test the function against
+an open-source or Enterprise server, or in the Cloud UI.
+
+### `... is not JSON; it looks like a Kubernetes CRD, so pass --crd`
+
+`o2 create` and `o2 update` read raw API JSON unless `--crd` is given. Add `--crd` for operator CRD YAML.
+
 ### `<command> requires OpenObserve Enterprise`
 
 The server answered 403 "Not Supported": the feature exists only in OpenObserve Enterprise. Every resource the CLI

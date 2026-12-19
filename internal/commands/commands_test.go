@@ -250,7 +250,7 @@ spec:
     title: Overview
     tabs: []
 `)
-	_, stderr, err := runCLI(t, srv.URL, "dashboard", "update", "d1", "-f", file)
+	_, stderr, err := runCLI(t, srv.URL, "dashboard", "update", "d1", "-f", file, "--crd")
 	if err != nil {
 		t.Fatalf("dashboard update: %v (stderr %q)", err, stderr)
 	}
@@ -405,7 +405,7 @@ spec:
   streamName: k8s
   streamType: logs
 `)
-	_, _, err := runCLI(t, srv.URL, "alert", "update", "cpu", "-f", file)
+	_, _, err := runCLI(t, srv.URL, "alert", "update", "cpu", "-f", file, "--crd")
 	if err == nil || !strings.Contains(err.Error(), "not found in organization 'default'") {
 		t.Fatalf("want a not-found error for the addressed org, got %v", err)
 	}
@@ -508,7 +508,7 @@ spec:
     version: 8
     title: Overview
 `)
-	_, _, err := runCLI(t, srv.URL, "dashboard", "update", "d1", "-f", file)
+	_, _, err := runCLI(t, srv.URL, "dashboard", "update", "d1", "-f", file, "--crd")
 	if err == nil || !strings.Contains(err.Error(), "not found in organization 'default'") {
 		t.Fatalf("want a not-found error for the addressed org, got %v", err)
 	}

@@ -22,7 +22,7 @@ o2 create template -f examples/alerttemplates/http-alert-template.yaml --crd
 o2 create template -f examples/alerttemplates/raw/http-alert-template.json
 o2 list template
 o2 get template http-critical-alert -o json
-o2 update template -f examples/alerttemplates/http-alert-template.yaml
+o2 update template -f examples/alerttemplates/http-alert-template.yaml --crd
 o2 delete template http-critical-alert
 ```
 

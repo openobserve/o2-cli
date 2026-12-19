@@ -10,12 +10,15 @@ Update a dashboard
 
 ### Synopsis
 
-Update a dashboard in place from a Dashboard CRD file. The dashboard keeps its ID.
+Update a dashboard in place. The dashboard keeps its ID.
 
-When the file's folderName names another folder, the dashboard is moved there;
-that folder must already exist. The dashboard must exist in the target
-organization (--org, the file's org, or the profile's); otherwise nothing is
-changed. Other organizations are never searched.
+By default the file is raw dashboard JSON (as for 'o2 dashboard create'). With
+--crd it is a Dashboard CRD, whose folderName moves the dashboard. --folder
+moves it in either case; the target folder must already exist.
+
+The dashboard must exist in the target organization (--org, the file's org, or
+the profile's); otherwise nothing is changed. Other organizations are never
+searched.
 
 ```
 o2 dashboard update <dashboard-id> [flags]
@@ -24,14 +27,17 @@ o2 dashboard update <dashboard-id> [flags]
 ### Options
 
 ```
-  -f, --file string   dashboard YAML file (required)
-  -h, --help          help for update
+      --crd             parse file as Kubernetes CRD format instead of raw API format
+  -f, --file string     dashboard file: raw API JSON, or Kubernetes CRD YAML with --crd (required)
+      --folder string   folder name or ID to move the dashboard to (with --crd, overrides folderName in the file)
+  -h, --help            help for update
 ```
 
 ### Options inherited from parent commands
 
 ```
       --config string    config file (default is $HOME/.o2/config.yaml)
+      --max-rps int      most API requests started per second, 0 for no bound (env: OPENOBSERVE_MAX_REQUESTS_PER_SECOND; default 10)
       --org string       organization identifier or name (env: OPENOBSERVE_ORG_ID)
   -o, --output string    output format (table|json|yaml|wide) (default "table")
       --profile string   use a specific profile (env: O2_PROFILE) (default "default")

@@ -15,9 +15,10 @@ something, it is because it did.
    the resolved profile, endpoint, organization, username, the server's build
    type (`opensource`, `enterprise`, `cloud`) and version, and whether the
    credentials work, and exits 1 when they do not. Add `-o json` to parse it.
-2. **Which file format?** `o2 create` sends raw API JSON unchanged by default;
-   `--crd` reads operator CRD YAML. `o2 update` and `o2 delete <resource> -f` read CRD YAML
-   only. Mixing them up is the most common cause of HTTP 400. See
+2. **Which file format?** `o2 create` and `o2 update` send raw API JSON unchanged
+   by default; `--crd` reads operator CRD YAML. A raw update replaces the whole
+   object. `o2 delete <resource> -f` reads CRD YAML only. Mixing them up is the
+   most common cause of HTTP 400. See
    [files-and-formats](references/files-and-formats.md).
 
 ## Connection
@@ -52,6 +53,10 @@ Every resource command has two equivalent forms: `o2 <verb> <resource>` and
 | Command | Does |
 |---|---|
 | `o2 alert enable NAME` / `disable NAME` | Turn an alert on or off |
+| `o2 alert move NAME --to-folder F` | Move an alert to an existing folder; the ID is kept |
+| `o2 alert validate-composite -f expr.json` | Ask the server to check a composite expression; saves nothing, exits 1 when invalid |
+| `o2 alert references NAME` | Composite alerts that use the alert (plus a count of hidden ones) |
+| `o2 rum-token get` | The signed-in user's RUM token (a credential: never log it) |
 | `o2 alert import-prometheus -f rules.yaml --destination D` | Prometheus rules to PromQL alerts (`--dry-run` first) |
 | `o2 alert export-prometheus --prometheus-url URL -f rules.yaml` | Save a live Prometheus's alerting rules |
 | `o2 alert generate-k8s -f rules.yaml --destination D --config-ref C` | Write operator `Alert` manifests |
@@ -100,9 +105,15 @@ Task-by-task recipes: [commands-by-task](references/commands-by-task.md).
   `alert import-prometheus --folder` create a missing folder. Every other
   command fails with `... folder 'x' not found (create it with 'o2 folder create
   x --type ...')`.
-- `update alert` and `update dashboard` update in place and keep the ID. A
-  different `folderName` in the file moves the resource; the target folder must
-  exist. They never touch another organization.
+- `update alert` and `update dashboard` update in place and keep the ID. With
+  `--crd`, a different `folderName` in the file moves the resource; the target
+  folder must exist. A raw alert update keeps the folder: use
+  `o2 alert move NAME --to-folder X`. `update dashboard --folder X` moves a
+  dashboard. They never touch another organization.
+- `--max-rps N` (or `OPENOBSERVE_MAX_REQUESTS_PER_SECOND`) bounds the request
+  rate on a rate-limited organization; 0 means no bound, the default is 10.
+- Composite expressions use brace-wrapped alert IDs and `&&`, `||`, `!`:
+  `{3Nd...} && !{3Ne...}`, with 2 to 10 distinct children.
 - An alert on a stream with no data fails: `Stream <name> not found`. Ingest
   first.
 - A destination URL must resolve from the server (`Destination URL blocked by

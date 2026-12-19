@@ -123,6 +123,11 @@ and setting `token` clears `password`.
 | `--org` | From `OPENOBSERVE_ORG_ID` or the profile | Organization identifier or name |
 | `-o`, `--output` | `table` | Output format: `table`, `wide`, `json`, `yaml` |
 | `--config` | `~/.o2/config.yaml` | Config file |
+| `--max-rps` | `OPENOBSERVE_MAX_REQUESTS_PER_SECOND`, else 10 | Most API requests started per second, 0 to 10000; 0 means no bound |
+
+`--max-rps` and `OPENOBSERVE_MAX_REQUESTS_PER_SECOND` match the Terraform provider's `max_requests_per_second`. Set
+them when the server rate limits the organization (HTTP 429 `rate_limit_exceeded`). Requests the server still refuses
+that way are retried up to 5 times with backoff.
 
 ### Checking a profile
 

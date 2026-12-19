@@ -77,14 +77,14 @@ check "template create (raw JSON)" "$o2" template create -f "${ex}/alerttemplate
 check "template create (CRD)" "$o2" create template -f "${ex}/alerttemplates/http-alert-template.yaml" --crd
 expect "template list has both" '[.[].name] | index("http-alert-raw") and index("http-critical-alert")' "$o2" template list
 json "template get" "$o2" get template http-critical-alert
-check "template update (CRD)" "$o2" update template -f "${ex}/alerttemplates/http-alert-template.yaml"
+check "template update (CRD)" "$o2" update template -f "${ex}/alerttemplates/http-alert-template.yaml" --crd
 
 echo "--- destinations"
 check "destination create (raw JSON)" "$o2" create destination -f "${ex}/destinations/raw/http-alert-destination.json"
 check "destination create (CRD)" "$o2" destination create -f "${ex}/destinations/http-alert-destination.yaml" --crd
 expect "destination list --type http" '[.[].name] | index("webhook-raw") and index("webhook-alert-dest")' "$o2" list destination --type http
 json "destination get" "$o2" destination get webhook-alert-dest
-check "destination update (CRD)" "$o2" update destination -f "${ex}/destinations/http-alert-destination.yaml"
+check "destination update (CRD)" "$o2" update destination -f "${ex}/destinations/http-alert-destination.yaml" --crd
 
 echo "--- functions"
 check "function create (raw JSON)" "$o2" create function -f "${ex}/functions/raw/basic-function.json"
@@ -92,7 +92,7 @@ check "function create (CRD)" "$o2" function create -f "${ex}/functions/basic-fu
 expect "function list" '[.[].name] | index("add_environment_raw") and index("basic_transformation")' "$o2" list function
 echo '[{"message":"hello"},{"message":"world"}]' >"${work}/events.json"
 check "function test" "$o2" function test basic_transformation --test-file "${work}/events.json"
-check "function update (CRD)" "$o2" update function -f "${ex}/functions/basic-function.yaml"
+check "function update (CRD)" "$o2" update function -f "${ex}/functions/basic-function.yaml" --crd
 
 echo "--- alerts"
 check "alert create (raw JSON) into a new folder" "$o2" create alert -f "${ex}/alerts/raw/scheduled-sql-alert.json" --folder cli_e2e
@@ -106,7 +106,7 @@ expect "alert is enabled" '.[] | select(.name == "scheduled-sql-logs-alert") | .
 alert_id="$("$o2" list alert --folder test_alerts -o json | jq -r '.[] | select(.name == "scheduled-sql-logs-alert") | .alert_id')"
 check "alert folder create (move target)" "$o2" folder create cli_e2e_moved --type alerts
 sed -e 's/folderName: "test_alerts"/folderName: "cli_e2e_moved"/' "${ex}/alerts/scheduled-sql-logs-alert.yaml" >"${work}/alert.yaml"
-check "alert update moves it to another folder" "$o2" update alert -f "${work}/alert.yaml"
+check "alert update moves it to another folder" "$o2" update alert -f "${work}/alert.yaml" --crd
 if "$o2" list alert --folder cli_e2e_moved -o json | jq -e --arg id "$alert_id" '[.[].alert_id] | index($id)' >/dev/null; then
   ok "moved alert kept its ID ${alert_id}"
 else
@@ -128,7 +128,7 @@ check "pipeline pause (upper-case name)" "$o2" pipeline pause REAL-TIME-PIPELINE
 expect "pipeline is paused" '.[] | select(.name == "real-time-pipeline2") | .enabled == false' "$o2" pipeline list
 check "pipeline resume" "$o2" pipeline resume real-time-pipeline2
 expect "pipeline is running" '.[] | select(.name == "real-time-pipeline2") | .enabled == true' "$o2" pipeline list
-check "pipeline update (CRD)" "$o2" update pipeline -f "${ex}/pipelines/real-time-pipeline2.yaml"
+check "pipeline update (CRD)" "$o2" update pipeline -f "${ex}/pipelines/real-time-pipeline2.yaml" --crd
 fails "deleting a function in use names the pipeline" "real-time-pipeline2" "$o2" delete function basic_transformation
 
 echo "--- dashboards"
@@ -141,7 +141,7 @@ if [[ -n "$dash_id" && -n "$raw_id" ]]; then
   json "dashboard get" "$o2" dashboard get "$dash_id"
   check "dashboard folder create (move target)" "$o2" folder create cli_e2e_moved --type dashboards
   sed -e 's/folderName: "default"/folderName: "cli_e2e_moved"/' "${ex}/dashboards/dashboard2.yaml" >"${work}/dash.yaml"
-  check "dashboard update moves it" "$o2" update dashboard "$dash_id" -f "${work}/dash.yaml"
+  check "dashboard update moves it" "$o2" update dashboard "$dash_id" -f "${work}/dash.yaml" --crd
   expect "moved dashboard kept its ID" "[.[].dashboard_id] | index(\"${dash_id}\")" "$o2" list dashboard --folder cli_e2e_moved
   check "dashboard delete" "$o2" delete dashboard "$dash_id"
   check "raw dashboard delete" "$o2" dashboard delete "$raw_id"
@@ -149,6 +149,45 @@ if [[ -n "$dash_id" && -n "$raw_id" ]]; then
 else
   bad "dashboard list returned no IDs (got '${dash_id}' and '${raw_id}')"
 fi
+
+echo "--- raw updates"
+jq '.body = "{\"alert\": \"{alert_name}\", \"version\": \"v2\"}"' "${ex}/alerttemplates/raw/http-alert-template.json" >"${work}/tpl2.json"
+check "template update (raw, default)" "$o2" update template -f "${work}/tpl2.json"
+if api /api/default/alerts/templates | jq -e '.[] | select(.name == "http-alert-raw") | .body | contains("v2")' >/dev/null; then ok "raw template update reached the server"; else bad "raw template update not on the server"; fi
+fails "a CRD file without --crd is refused locally" "pass --crd" "$o2" update template -f "${ex}/alerttemplates/http-alert-template.yaml"
+jq '.url = "https://example.com/alerts/v2"' "${ex}/destinations/raw/http-alert-destination.json" >"${work}/dst2.json"
+check "destination update (raw)" "$o2" destination update -f "${work}/dst2.json"
+if api /api/default/alerts/destinations | jq -e '.[] | select(.name == "webhook-raw") | .url | endswith("/v2")' >/dev/null; then ok "raw destination update reached the server"; else bad "raw destination update not on the server"; fi
+jq '.function = ".environment = \"v2\"\n."' "${ex}/functions/raw/basic-function.json" >"${work}/fn2.json"
+check "function update (raw)" "$o2" update function -f "${work}/fn2.json"
+expect "raw function update reached the server" '.[] | select(.name == "add_environment_raw")' "$o2" function list
+jq '.description = "raw v2"' "${ex}/alerts/raw/scheduled-sql-alert.json" >"${work}/alert2.json"
+raw_alert_id="$("$o2" list alert --folder cli_e2e -o json | jq -r '.[] | select(.name == "error-count-raw") | .alert_id')"
+check "alert update (raw) keeps the folder" "$o2" update alert -f "${work}/alert2.json"
+expect "raw alert update: same ID, new description, still in cli_e2e" ".[] | select(.alert_id == \"${raw_alert_id}\") | .description == \"raw v2\"" "$o2" list alert --folder cli_e2e
+jq '.description = "raw pipeline v2"' "${ex}/pipelines/raw/real-time-pipeline.json" >"${work}/pipe2.json"
+check "pipeline update (raw)" "$o2" update pipeline -f "${work}/pipe2.json"
+if api /api/default/pipelines | jq -e '.list[] | select(.name == "route-errors-raw") | .description == "raw pipeline v2"' >/dev/null; then ok "raw pipeline update reached the server"; else bad "raw pipeline update not on the server"; fi
+check "dashboard create (raw) for the raw update" "$o2" dashboard create -f "${ex}/dashboards/raw/dashboard.json"
+rdash="$("$o2" list dashboard -o json | jq -r '.[] | select(.title == "Error rate (raw API example)") | .dashboard_id')"
+jq '.title = "Error rate v2"' "${ex}/dashboards/raw/dashboard.json" >"${work}/dash2.json"
+check "dashboard update (raw) with --folder move" "$o2" update dashboard "$rdash" -f "${work}/dash2.json" --folder cli_e2e_moved
+expect "raw dashboard update: same ID, new title, moved" ".[] | select(.dashboard_id == \"${rdash}\") | .title == \"Error rate v2\"" "$o2" list dashboard --folder cli_e2e_moved
+check "raw dashboard delete" "$o2" delete dashboard "$rdash"
+
+echo "--- alert move, composites, RUM token, request rate"
+check "alert move --to-folder keeps the ID" "$o2" alert move error-count-raw --to-folder cli_e2e_moved
+expect "moved alert is in cli_e2e_moved with ID ${raw_alert_id}" "[.[].alert_id] | index(\"${raw_alert_id}\")" "$o2" list alert --folder cli_e2e_moved
+fails "alert move to a missing folder" "not found" "$o2" alert move error-count-raw --to-folder no_such_folder
+printf '{"expression":"{%s} && !{%s}"}' "$raw_alert_id" "$alert_id" >"${work}/composite.json"
+expect "validate-composite: valid, both children resolved" '.valid == true and (.children | length) == 2' "$o2" alert validate-composite -f "${work}/composite.json"
+printf '{"composite_condition":{"expression":"{%s} && {nothing}"}}' "$raw_alert_id" >"${work}/bad-composite.json"
+fails "validate-composite: a bad expression fails" "composite_invalid_expression" "$o2" alert validate-composite -f "${work}/bad-composite.json"
+expect "alert references: none" '.references | length == 0' "$o2" alert references error-count-raw
+expect "rum-token get returns the signed-in user's token" '.user != "" and (.rum_token | length) > 0' "$o2" rum-token get
+check "--max-rps 2 still lists" "$o2" list template --max-rps 2
+fails "--max-rps out of range" "from 0 to 10000" "$o2" list template --max-rps 20000
+fails "OPENOBSERVE_MAX_REQUESTS_PER_SECOND must be a number" "whole number" env OPENOBSERVE_MAX_REQUESTS_PER_SECOND=fast "$o2" list template
 
 echo "--- folders"
 check "folder create" "$o2" create folder cli_e2e_folder --type dashboards --description e2e

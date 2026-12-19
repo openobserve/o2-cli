@@ -11,9 +11,10 @@ func newUpdateCmd() *cobra.Command {
 		Use:   "update",
 		Short: "Update OpenObserve resources",
 		Long:  longUpdate,
-		Example: `  o2 update template -f template.yaml
-  o2 update destination -f destination.yaml
-  o2 update pipeline -f pipeline.yaml`,
+		Example: `  o2 update template -f template.json
+  o2 update alert high-error-rate -f alert.json
+  o2 update dashboard 7417863561566760960 -f dashboard.json --folder production
+  o2 update pipeline -f pipeline.yaml --crd`,
 	}
 
 	// Add resource-specific update commands
@@ -30,6 +31,7 @@ func newUpdateCmd() *cobra.Command {
 
 func newUpdateFunctionCmd() *cobra.Command {
 	var file string
+	var crd bool
 
 	cmd := &cobra.Command{
 		Use:     "function [function-name]",
@@ -46,18 +48,18 @@ func newUpdateFunctionCmd() *cobra.Command {
 				functionName = args[0]
 			}
 
-			return runFunctionUpdate(functionName, file)
+			return pick(crd, func() error { return runFunctionUpdate(functionName, file) }, func() error { return runFunctionUpdateRaw(functionName, file) })
 		},
 	}
 
-	cmd.Flags().StringVarP(&file, "file", "f", "", "function YAML file (required)")
-	_ = cmd.MarkFlagRequired("file")
+	addFileFlags(cmd, &file, &crd, "function")
 
 	return cmd
 }
 
 func newUpdateTemplateCmd() *cobra.Command {
 	var file string
+	var crd bool
 
 	cmd := &cobra.Command{
 		Use:     "template [template-name]",
@@ -74,18 +76,18 @@ func newUpdateTemplateCmd() *cobra.Command {
 				templateName = args[0]
 			}
 
-			return runTemplateUpdate(templateName, file)
+			return pick(crd, func() error { return runTemplateUpdate(templateName, file) }, func() error { return runTemplateUpdateRaw(templateName, file) })
 		},
 	}
 
-	cmd.Flags().StringVarP(&file, "file", "f", "", "template YAML file (required)")
-	_ = cmd.MarkFlagRequired("file")
+	addFileFlags(cmd, &file, &crd, "template")
 
 	return cmd
 }
 
 func newUpdateDestinationCmd() *cobra.Command {
 	var file string
+	var crd bool
 
 	cmd := &cobra.Command{
 		Use:     "destination [destination-name]",
@@ -102,18 +104,18 @@ func newUpdateDestinationCmd() *cobra.Command {
 				destName = args[0]
 			}
 
-			return runDestinationUpdate(destName, file)
+			return pick(crd, func() error { return runDestinationUpdate(destName, file) }, func() error { return runDestinationUpdateRaw(destName, file) })
 		},
 	}
 
-	cmd.Flags().StringVarP(&file, "file", "f", "", "destination YAML file (required)")
-	_ = cmd.MarkFlagRequired("file")
+	addFileFlags(cmd, &file, &crd, "destination")
 
 	return cmd
 }
 
 func newUpdatePipelineCmd() *cobra.Command {
 	var file string
+	var crd bool
 
 	cmd := &cobra.Command{
 		Use:     "pipeline [pipeline-name]",
@@ -130,18 +132,18 @@ func newUpdatePipelineCmd() *cobra.Command {
 				pipelineName = args[0]
 			}
 
-			return runPipelineUpdate(pipelineName, file)
+			return pick(crd, func() error { return runPipelineUpdate(pipelineName, file) }, func() error { return runPipelineUpdateRaw(pipelineName, file) })
 		},
 	}
 
-	cmd.Flags().StringVarP(&file, "file", "f", "", "pipeline YAML file (required)")
-	_ = cmd.MarkFlagRequired("file")
+	addFileFlags(cmd, &file, &crd, "pipeline")
 
 	return cmd
 }
 
 func newUpdateAlertCmd() *cobra.Command {
 	var file string
+	var crd bool
 
 	cmd := &cobra.Command{
 		Use:     "alert [alert-name]",
@@ -159,18 +161,19 @@ func newUpdateAlertCmd() *cobra.Command {
 				alertName = args[0]
 			}
 
-			return runAlertUpdate(alertName, file)
+			return pick(crd, func() error { return runAlertUpdate(alertName, file) }, func() error { return runAlertUpdateRaw(alertName, file) })
 		},
 	}
 
-	cmd.Flags().StringVarP(&file, "file", "f", "", "alert YAML file (required)")
-	_ = cmd.MarkFlagRequired("file")
+	addFileFlags(cmd, &file, &crd, "alert")
 
 	return cmd
 }
 
 func newUpdateDashboardCmd() *cobra.Command {
 	var file string
+	var crd bool
+	var folder string
 
 	cmd := &cobra.Command{
 		Use:     "dashboard <dashboard-id>",
@@ -184,12 +187,12 @@ func newUpdateDashboardCmd() *cobra.Command {
 			}
 
 			dashboardID := args[0]
-			return runDashboardUpdate(dashboardID, file)
+			return pick(crd, func() error { return runDashboardUpdate(dashboardID, file, folder) }, func() error { return runDashboardUpdateRaw(dashboardID, file, folder) })
 		},
 	}
 
-	cmd.Flags().StringVarP(&file, "file", "f", "", "dashboard YAML file (required)")
-	_ = cmd.MarkFlagRequired("file")
+	addFileFlags(cmd, &file, &crd, "dashboard")
+	cmd.Flags().StringVar(&folder, "folder", "", "folder name or ID to move the dashboard to (with --crd, overrides folderName in the file)")
 
 	return cmd
 }

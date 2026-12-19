@@ -10,12 +10,17 @@ Update an alert by name or ID (optional if name is in file)
 
 ### Synopsis
 
-Update an alert in place from an Alert CRD file. The alert keeps its ID.
+Update an alert in place. The alert keeps its ID.
 
-When the file's folderName (or folderId) differs from the alert's folder, the
-alert is moved there first; that folder must already exist. The alert must
-exist in the target organization (--org, the file's org, or the profile's);
-otherwise nothing is changed. Other organizations are never searched.
+By default the file is raw API JSON (as for 'o2 alert create'); it replaces the
+alert and leaves it in its folder; use 'o2 alert move' to change the folder.
+With --crd the file is an Alert CRD: when its folderName (or folderId) differs
+from the alert's folder, the alert is moved there first, and that folder must
+already exist.
+
+The alert must exist in the target organization (--org, the file's
+organization, or the profile's); otherwise nothing is changed. Other
+organizations are never searched.
 
 ```
 o2 alert update [alert-name-or-id] [flags]
@@ -24,7 +29,8 @@ o2 alert update [alert-name-or-id] [flags]
 ### Options
 
 ```
-  -f, --file string   alert YAML file (required)
+      --crd           parse file as Kubernetes CRD format instead of raw API format
+  -f, --file string   alert file: raw API JSON, or Kubernetes CRD YAML with --crd (required)
   -h, --help          help for update
 ```
 
@@ -32,6 +38,7 @@ o2 alert update [alert-name-or-id] [flags]
 
 ```
       --config string    config file (default is $HOME/.o2/config.yaml)
+      --max-rps int      most API requests started per second, 0 for no bound (env: OPENOBSERVE_MAX_REQUESTS_PER_SECOND; default 10)
       --org string       organization identifier or name (env: OPENOBSERVE_ORG_ID)
   -o, --output string    output format (table|json|yaml|wide) (default "table")
       --profile string   use a specific profile (env: O2_PROFILE) (default "default")

@@ -31,7 +31,7 @@ o2 create dashboard -f examples/dashboards/dashboard2.yaml --crd --folder team-a
 o2 create dashboard -f examples/dashboards/raw/dashboard.json
 o2 list dashboard --folder team-a
 o2 get dashboard 7417863561566760960
-o2 update dashboard 7417863561566760960 -f examples/dashboards/dashboard2.yaml
+o2 update dashboard 7417863561566760960 -f examples/dashboards/dashboard2.yaml --crd
 o2 delete dashboard 7417863561566760960
 ```
 

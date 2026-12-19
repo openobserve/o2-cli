@@ -23,7 +23,7 @@ o2 list function
 o2 get function basic_transformation
 echo '[{"message":"hello"}]' > events.json
 o2 function test basic_transformation --test-file events.json
-o2 update function -f examples/functions/basic-function.yaml
+o2 update function -f examples/functions/basic-function.yaml --crd
 o2 delete function basic_transformation
 ```
 

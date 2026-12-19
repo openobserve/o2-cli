@@ -36,7 +36,7 @@ o2 create pipeline -f examples/pipelines/raw/real-time-pipeline.json
 o2 list pipeline
 o2 pipeline pause real-time-pipeline2
 o2 pipeline resume real-time-pipeline2
-o2 update pipeline -f examples/pipelines/real-time-pipeline2.yaml
+o2 update pipeline -f examples/pipelines/real-time-pipeline2.yaml --crd
 o2 delete pipeline real-time-pipeline2
 ```
 

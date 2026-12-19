@@ -23,25 +23,37 @@ does not exist is created. For a raw file, the body's folder_id is set to match.
 --folder takes a folder name or ID and overrides the file's folder. A name that
 does not exist is created. The new dashboard's ID is printed.`
 
-	longUpdate = `Update a resource from a Kubernetes CRD YAML file.
+	longUpdate = `Update a resource from a file, in place.
 
-The name argument is optional when the file names the resource (spec.name).
-Templates, destinations and functions also accept a short form, with name and
-the other fields at the top level instead of under spec.`
+By default the file is raw OpenObserve API JSON, like 'o2 create': it replaces
+the object as it is, so give the whole object, not only the fields to change.
+With --crd the file is the Kubernetes CRD YAML the OpenObserve operator applies.
 
-	longUpdateAlert = `Update an alert in place from an Alert CRD file. The alert keeps its ID.
+The name argument is optional when the file names the resource (name in raw
+JSON, spec.name in a CRD). With --crd, templates, destinations and functions
+also accept a short form, with name and the other fields at the top level.`
 
-When the file's folderName (or folderId) differs from the alert's folder, the
-alert is moved there first; that folder must already exist. The alert must
-exist in the target organization (--org, the file's org, or the profile's);
-otherwise nothing is changed. Other organizations are never searched.`
+	longUpdateAlert = `Update an alert in place. The alert keeps its ID.
 
-	longUpdateDashboard = `Update a dashboard in place from a Dashboard CRD file. The dashboard keeps its ID.
+By default the file is raw API JSON (as for 'o2 alert create'); it replaces the
+alert and leaves it in its folder; use 'o2 alert move' to change the folder.
+With --crd the file is an Alert CRD: when its folderName (or folderId) differs
+from the alert's folder, the alert is moved there first, and that folder must
+already exist.
 
-When the file's folderName names another folder, the dashboard is moved there;
-that folder must already exist. The dashboard must exist in the target
-organization (--org, the file's org, or the profile's); otherwise nothing is
-changed. Other organizations are never searched.`
+The alert must exist in the target organization (--org, the file's
+organization, or the profile's); otherwise nothing is changed. Other
+organizations are never searched.`
+
+	longUpdateDashboard = `Update a dashboard in place. The dashboard keeps its ID.
+
+By default the file is raw dashboard JSON (as for 'o2 dashboard create'). With
+--crd it is a Dashboard CRD, whose folderName moves the dashboard. --folder
+moves it in either case; the target folder must already exist.
+
+The dashboard must exist in the target organization (--org, the file's org, or
+the profile's); otherwise nothing is changed. Other organizations are never
+searched.`
 
 	longDelete = `Delete a resource by name, or by the name in a CRD file given with -f.
 

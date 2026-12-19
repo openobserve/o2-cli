@@ -12,7 +12,7 @@ not read them the same way.
 | Command | Raw API JSON | CRD YAML |
 |---------|--------------|----------|
 | `o2 create <resource> -f FILE` | yes, the default | with `--crd` |
-| `o2 update <resource> [name] -f FILE` | no | yes, always |
+| `o2 update <resource> [name] -f FILE` | yes, the default; replaces the whole object | with `--crd` |
 | `o2 delete <resource> -f FILE` | no | yes, always: only the name (or a dashboard's title) is read |
 
 Folders and organizations have no file format: `o2 folder create Team --type dashboards`,
@@ -56,12 +56,20 @@ file is read.
 
 ```bash
 o2 create alert -f examples/alerts/scheduled-sql-logs-alert.yaml --crd
-o2 update alert -f examples/alerts/scheduled-sql-logs-alert.yaml
+o2 update alert -f examples/alerts/scheduled-sql-logs-alert.yaml --crd
 o2 delete alert -f examples/alerts/scheduled-sql-logs-alert.yaml
 ```
 
-`update` finds the resource by the name argument, or by `spec.name` when the argument is left out. Dashboards have
-no name: `o2 update dashboard <id> -f FILE` takes the dashboard ID.
+`update` finds the resource by the name argument, or by the file's name when the argument is left out (`name` in
+raw JSON, `spec.name` in CRD YAML). Dashboards have no name: `o2 update dashboard <id> -f FILE` takes the dashboard
+ID. A raw update sends the file as the new object, so start from the full object, not only the fields to change:
+
+```bash
+o2 update template http-alert-raw -f examples/alerttemplates/raw/http-alert-template.json
+o2 update dashboard 7417863561566760960 -f examples/dashboards/raw/dashboard.json --folder production
+```
+
+A file that is YAML with an `apiVersion:` line is refused before anything is sent, with a reminder to pass `--crd`.
 
 Templates, destinations and functions also accept a short form, with `name` and the other fields at the top level
 instead of under `spec`:
@@ -81,8 +89,9 @@ profile's. Templates always use `--org` or the profile's.
 
 `create alert` and `create dashboard` take `--folder` with a folder name or ID, which overrides the file and creates
 a missing folder by name. For a raw alert, the body's `folder_id` is set to match. Otherwise the file's folder is
-used (`folderName` in CRD YAML, `folder_id` in raw JSON), or `default`. `update` moves an alert or dashboard when the
-file names another folder, which must already exist.
+used (`folderName` in CRD YAML, `folder_id` in raw JSON), or `default`. `update --crd` moves an alert or dashboard
+when the file names another folder, which must already exist. A raw `update alert` leaves the alert in its folder;
+move it with `o2 alert move <alert> --to-folder X`. `update dashboard --folder X` moves a dashboard in either format.
 
 ## Order
 

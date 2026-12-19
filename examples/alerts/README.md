@@ -44,7 +44,7 @@ o2 list alert --folder test_alerts
 o2 get alert scheduled-sql-logs-alert -o json
 o2 alert disable scheduled-sql-logs-alert
 o2 alert enable scheduled-sql-logs-alert
-o2 update alert -f examples/alerts/scheduled-sql-logs-alert.yaml
+o2 update alert -f examples/alerts/scheduled-sql-logs-alert.yaml --crd
 o2 delete alert scheduled-sql-logs-alert
 ```
 

@@ -134,9 +134,9 @@ func runDestinationCreateRaw(file string) error {
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 
-	rawJSON, err := os.ReadFile(file)
+	rawJSON, err := readRawJSON(file)
 	if err != nil {
-		return fail(err, fmt.Sprintf("Failed to read file: %v", err))
+		return fail(err, err.Error())
 	}
 
 	var meta struct {
@@ -269,6 +269,7 @@ func runDestinationGet(destName string) error {
 
 func newDestinationUpdateCmd() *cobra.Command {
 	var file string
+	var crd bool
 
 	cmd := &cobra.Command{
 		Use:   "update [destination-name]",
@@ -284,12 +285,11 @@ func newDestinationUpdateCmd() *cobra.Command {
 				destName = args[0]
 			}
 
-			return runDestinationUpdate(destName, file)
+			return pick(crd, func() error { return runDestinationUpdate(destName, file) }, func() error { return runDestinationUpdateRaw(destName, file) })
 		},
 	}
 
-	cmd.Flags().StringVarP(&file, "file", "f", "", "destination YAML file (required)")
-	_ = cmd.MarkFlagRequired("file")
+	addFileFlags(cmd, &file, &crd, "destination")
 
 	return cmd
 }

@@ -220,9 +220,9 @@ func runDashboardCreateRaw(file, folderOverride string) error {
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 
-	rawJSON, err := os.ReadFile(file)
+	rawJSON, err := readRawJSON(file)
 	if err != nil {
-		return fail(err, fmt.Sprintf("Failed to read file: %v", err))
+		return fail(err, err.Error())
 	}
 
 	// Parse just enough to extract folder_id/folderId and title for resolution/reporting
@@ -324,6 +324,8 @@ func parseDashboardFile(file string) (*o2types.OpenObserveDashboard, error) {
 
 func newDashboardUpdateCmd() *cobra.Command {
 	var file string
+	var crd bool
+	var folder string
 
 	cmd := &cobra.Command{
 		Use:   "update <dashboard-id>",
@@ -335,17 +337,17 @@ func newDashboardUpdateCmd() *cobra.Command {
 			if file == "" {
 				return fmt.Errorf("--file is required")
 			}
-			return runDashboardUpdate(dashboardID, file)
+			return pick(crd, func() error { return runDashboardUpdate(dashboardID, file, folder) }, func() error { return runDashboardUpdateRaw(dashboardID, file, folder) })
 		},
 	}
 
-	cmd.Flags().StringVarP(&file, "file", "f", "", "dashboard YAML file (required)")
-	_ = cmd.MarkFlagRequired("file")
+	addFileFlags(cmd, &file, &crd, "dashboard")
+	cmd.Flags().StringVar(&folder, "folder", "", "folder name or ID to move the dashboard to (with --crd, overrides folderName in the file)")
 
 	return cmd
 }
 
-func runDashboardUpdate(dashboardID, file string) error {
+func runDashboardUpdate(dashboardID, file, folderOverride string) error {
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 
@@ -374,7 +376,11 @@ func runDashboardUpdate(dashboardID, file string) error {
 		return fail(err, fmt.Sprintf("Failed to resolve target organization: %v", err))
 	}
 
-	targetFolderID, err := requireFolderID(ctx, client, targetOrg, "dashboards", dashboardData.Spec.FolderName)
+	folderRef := dashboardData.Spec.FolderName
+	if folderOverride != "" {
+		folderRef = folderOverride
+	}
+	targetFolderID, err := requireFolderID(ctx, client, targetOrg, "dashboards", folderRef)
 	if err != nil {
 		return fail(err, fmt.Sprintf("Failed to get folder: %v", err))
 	}

@@ -69,6 +69,7 @@ be piped. A failed command prints one `Error:` line on stderr and exits with sta
 | [`o2 organization`](commands/o2_organization.md) | Manage OpenObserve organizations |
 | [`o2 pipeline`](commands/o2_pipeline.md) | Manage OpenObserve pipelines |
 | [`o2 promrule`](commands/o2_promrule.md) | Work with Prometheus alerting rules and PrometheusRuleBindings |
+| [`o2 rum-token`](commands/o2_rum-token.md) | Read the RUM token of the signed-in user |
 | [`o2 status`](commands/o2_status.md) | Show the connection, server edition and version, and whether the credentials work |
 | [`o2 template`](commands/o2_template.md) | Manage OpenObserve alert templates |
 | [`o2 update`](commands/o2_update.md) | Update OpenObserve resources |
