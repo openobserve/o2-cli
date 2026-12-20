@@ -121,8 +121,10 @@ snapshot() {
       list_names ownership_rule "/api/${org}/oncall/ownership" '.[]? | .dimensions | [.[]] | sort | join(",")'
     fi
     local t
-    for t in logs metrics traces; do
-      list_names "stream_${t}" "/api/${org}/streams?type=${t}&fetchSchema=false" '.list[]?.name'
+    # file_list and metadata hold the server's per-stream bookkeeping; trace_time_index_<name> is listed under <name> so it counts as that stream's.
+    for t in logs metrics traces metadata file_list; do
+      list_names "stream_${t}" "/api/${org}/streams?type=${t}&fetchSchema=false" \
+        '.list[]?.name | if startswith("trace_time_index_") then ltrimstr("trace_time_index_") + " (trace_time_index)" else . end'
     done
   } | LC_ALL=C sort
 }
@@ -235,9 +237,10 @@ sweep() {
       [[ "$name" == "${P}"* ]] && del "$name" "/api/v2/${org}/folders/${t}/${id}"
     done < <(jq -r '.list[]? | [.folderId, .name] | @tsv' <<<"$body")
   done
-  for t in logs metrics; do
+  for t in logs metrics traces metadata file_list; do
     body="$(api GET "/api/${org}/streams?type=${t}&fetchSchema=false")" && for name in $(jq -r '.list[]?.name' <<<"$body"); do
-      [[ "$name" == "${P}"* ]] && del "$name" "/api/${org}/streams/${name}?type=${t}"
+      # The guard checks the traced stream's name for a trace_time_index_ entry, which must start with the run prefix.
+      [[ "$name" == "${P}"* || "$name" == "trace_time_index_${P}"* ]] && del "${name#trace_time_index_}" "/api/${org}/streams/${name}?type=${t}"
     done
   done
   return 0
