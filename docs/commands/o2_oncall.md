@@ -44,6 +44,7 @@ email. Routing rules are not managed here.
 * [o2 oncall member](o2_oncall_member.md)	 - Manage the members of an on-call team
 * [o2 oncall ownership](o2_oncall_ownership.md)	 - Manage the rules that give teams ownership of dimension paths
 * [o2 oncall policy](o2_oncall_policy.md)	 - Show or replace the team's escalation policy
+* [o2 oncall routing](o2_oncall_routing.md)	 - Show and set the organization's default on-call team (Enterprise)
 * [o2 oncall schedule](o2_oncall_schedule.md)	 - Show or replace the team's rotations
 * [o2 oncall team](o2_oncall_team.md)	 - Manage on-call teams
 

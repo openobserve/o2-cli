@@ -53,7 +53,7 @@ o2 export [flags]
       --dir string           write one file per object under DIR/<kind>/ instead of printing to stdout
       --folder string        only alerts, dashboards and folders in this folder (name or ID)
   -h, --help                 help for export
-      --kind strings         kinds to export: stream, regex-pattern, stream-pattern-association, template, destination, function, folder, oncall-team, oncall-ownership-rule, incident-integration, alert, composite-alert, slo, anomaly-alert, pipeline, dashboard, saved-view, synthetic, downtime; incident-integration only when named (default [stream,regex-pattern,stream-pattern-association,template,destination,function,folder,oncall-team,oncall-ownership-rule,alert,composite-alert,slo,anomaly-alert,pipeline,dashboard,saved-view,synthetic,downtime])
+      --kind strings         kinds to export: stream, org-settings, regex-pattern, stream-pattern-association, template, destination, function, folder, oncall-team, oncall-ownership-rule, incident-integration, alert-calibration-config, oncall-routing-config, alert, composite-alert, slo, anomaly-alert, pipeline, dashboard, saved-view, synthetic, downtime, fleet-settings, fleet-config, fleet; org-settings, incident-integration, alert-calibration-config, oncall-routing-config, fleet-settings, fleet-config, fleet only when named (default [stream,regex-pattern,stream-pattern-association,template,destination,function,folder,oncall-team,oncall-ownership-rule,alert,composite-alert,slo,anomaly-alert,pipeline,dashboard,saved-view,synthetic,downtime])
       --name-prefix string   only objects whose name (dashboards: title) starts with this
       --namespace string     metadata.namespace of the CRDs (default: none)
 ```

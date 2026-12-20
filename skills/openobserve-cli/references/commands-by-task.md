@@ -220,3 +220,33 @@ o2 list alert --max-retries 0                  # or OPENOBSERVE_MAX_RETRIES=0: f
 o2 completion zsh > "${fpath[1]}/_o2"
 o2 completion bash > /etc/bash_completion.d/o2
 ```
+
+## Organization and platform admin
+
+```bash
+o2 organization rename "Payments team" --yes
+o2 org-settings get -o crd
+o2 org-settings set --set scrape_interval=30 --yes            # only the keys given are sent
+o2 password-policy get                                         # instance-wide, on _meta
+o2 password-policy set -f policy.json --yes                    # the file is laid over the current policy
+o2 alert calibration set --frequency-minutes 720 --yes
+o2 oncall routing set --team payments --yes                    # --clear before deleting that team
+o2 cipher-key create app_key --key-file key.b64 --yes          # material from a file or --key-stdin
+o2 cipher-key list -o json                                     # secrets shown as [redacted]
+o2 fleet config validate -f collector.yaml                     # exit 1 on an error finding
+o2 fleet config create edge-otel -f collector.yaml --yes
+o2 fleet config publish edge-otel -f collector.yaml --message v1 --yes
+o2 fleet config get edge-otel --yaml                          # credentials shown as REDACTED_BY_O2_EXPORT; --show-secrets for real ones
+o2 fleet create edge --config edge-otel --yes
+o2 fleet token create edge-hosts --fleet edge --token-file edge.token --yes
+o2 fleet token revoke 3NjlOvysWViGy1IJKOy24U35wPO --yes
+o2 fleet settings set -f fleet-settings.json --yes
+o2 ratelimit list --global
+o2 ratelimit update -f rules.json --role editor --yes
+o2 export --kind org-settings,alert-calibration-config,fleet-settings,fleet-config,fleet,oncall-routing-config --dir ./org
+```
+
+The org kinds are exported only when `--kind` names them, singletons with
+`managementPolicy: Observe`, and `o2 apply` writes them only with `--yes` and
+`Enforce`.
+
