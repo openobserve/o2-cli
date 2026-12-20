@@ -161,6 +161,21 @@ Task-by-task recipes: [commands-by-task](references/commands-by-task.md).
 - `--read-only` (or `OPENOBSERVE_READ_ONLY=true`) sends only GET and HEAD
   requests; anything else fails before it is sent, including POST-based reads
   such as `o2 function test`.
+- User, service account, role, group and ingestion token changes need `--yes`;
+  without it nothing is sent. Never pass `--yes` unless the user asked for
+  that change. Passwords come only from `--password-file` or
+  `--password-stdin`; tokens are shown only with `--show-token` or
+  `--token-file`, and list output never carries one.
+- `o2 user create` takes only a `--role` that `o2 user roles` lists (open
+  source and Enterprise without OpenFGA offer only `admin`); the CLI refuses
+  any other, because OpenObserve would make the user an Admin.
+- Roles and groups need Enterprise or Cloud with OpenFGA; without it they fail
+  with `... switched off ... (O2_OPENFGA_ENABLED is not true)`. Role and group
+  names hold only letters, digits and underscores.
+- Ingestion tokens cannot be deleted: `o2 ingestion-token disable` revokes one,
+  and its name can never be reused.
+- `o2 service-account rotate-token` and `delete` refuse the account the CLI
+  signs in with unless `--self` is given; rotating it cuts the CLI off.
 
 Error strings, with causes and fixes: [errors](references/errors.md).
 

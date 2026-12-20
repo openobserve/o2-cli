@@ -71,7 +71,9 @@ be piped. A failed command prints one `Error:` line on stderr and exits with sta
 | [`o2 folder`](commands/o2_folder.md) | Manage OpenObserve folders |
 | [`o2 function`](commands/o2_function.md) | Manage OpenObserve functions |
 | [`o2 get`](commands/o2_get.md) | Get OpenObserve resources |
+| [`o2 group`](commands/o2_group.md) | Manage user groups and the custom roles they share (Enterprise with OpenFGA) |
 | [`o2 incident-integration`](commands/o2_incident-integration.md) | Manage incident integrations, the endpoints external alert sources post to (Enterprise) |
+| [`o2 ingestion-token`](commands/o2_ingestion-token.md) | Manage ingestion tokens, the credentials data is sent with |
 | [`o2 list`](commands/o2_list.md) | List OpenObserve resources |
 | [`o2 oncall`](commands/o2_oncall.md) | Manage on-call teams, their members, schedules, escalation and ownership (Enterprise) |
 | [`o2 organization`](commands/o2_organization.md) | Manage OpenObserve organizations |
@@ -79,14 +81,18 @@ be piped. A failed command prints one `Error:` line on stderr and exits with sta
 | [`o2 promrule`](commands/o2_promrule.md) | Work with Prometheus alerting rules and PrometheusRuleBindings |
 | [`o2 regex-pattern`](commands/o2_regex-pattern.md) | Manage regex patterns and the stream fields they apply to (Enterprise) |
 | [`o2 report`](commands/o2_report.md) | Manage scheduled dashboard reports |
+| [`o2 resources`](commands/o2_resources.md) | List the resource types custom role permissions name (Enterprise) |
+| [`o2 role`](commands/o2_role.md) | Manage custom roles and their permissions (Enterprise with OpenFGA) |
 | [`o2 rum-token`](commands/o2_rum-token.md) | Read the RUM token of the signed-in user |
 | [`o2 saved-view`](commands/o2_saved-view.md) | Manage saved views of the logs, traces and metrics explorers |
+| [`o2 service-account`](commands/o2_service-account.md) | Manage service accounts and their API tokens |
 | [`o2 slo`](commands/o2_slo.md) | Manage service level objectives |
 | [`o2 status`](commands/o2_status.md) | Show the connection, server edition and version, and whether the credentials work |
 | [`o2 stream`](commands/o2_stream.md) | List streams and manage their settings |
 | [`o2 synthetic`](commands/o2_synthetic.md) | Manage synthetic checks (HTTP, TCP, TLS, SSH and browser probes) |
 | [`o2 template`](commands/o2_template.md) | Manage OpenObserve alert templates |
 | [`o2 update`](commands/o2_update.md) | Update OpenObserve resources |
+| [`o2 user`](commands/o2_user.md) | Manage the organization's users and their roles |
 
 Every page under [commands/](commands/) is generated from the CLI's own help text, so it matches `o2 <command> --help`
 for the same release.

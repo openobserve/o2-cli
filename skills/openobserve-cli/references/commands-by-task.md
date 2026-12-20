@@ -200,6 +200,31 @@ on-call ownership rules too, naming an exported pattern or team by
 `patternRef` or `teamRef`; `o2 apply` and `o2 diff` read these kinds only with
 `--crd`. A finished (ended or cancelled) downtime is not exported.
 
+## Identity and access: users, service accounts, roles, groups, ingestion tokens
+
+Every change needs `--yes`; without it nothing is sent.
+
+```bash
+o2 user roles                                                  # built-in roles --role accepts on this server
+o2 user create --email jane@example.com --role admin --password-file ./jane.pw --yes
+o2 user update jane@example.com --password-file ./new.pw --yes
+o2 user add-to-org jane@example.com staging --role admin --yes
+o2 service-account create --email ci@example.com --token-file ./ci.token --yes
+o2 service-account rotate-token ci@example.com --secret-yaml ./ci-secret.yaml --yes   # Secret with username and token
+o2 role create readers --permission stream=AllowList --permission stream:app_logs=AllowGet --yes   # Enterprise with OpenFGA
+o2 role update readers --add-user jane@example.com --remove-permission stream:app_logs=AllowGet --yes
+o2 group create sre --user jane@example.com --role readers --yes
+o2 resources list                                              # resource types a permission can name
+o2 ingestion-token create --name collectors --token-file ./collectors.token --yes
+o2 ingestion-token disable collectors --yes                    # no delete API; the name can never be reused
+o2 export --kind ingestion-token,service-account,role,group --dir ./crds   # only when named; never with a token
+```
+
+List output never carries a token; `o2 ingestion-token list` masks each to its
+last four characters. `o2 apply` creates or changes these kinds only with
+`--yes`, resolves group `roleRefs` from the files, and refuses the CLI's own
+service account.
+
 ## Read-only mode
 
 ```bash

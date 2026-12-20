@@ -38,6 +38,37 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   edition (`... requires OpenObserve Enterprise`) or the server setting that
   switches it off, and changes nothing; a full export skips the kind.
 
+### Identity and access commands
+
+- **`o2 user`**: list, get, create, update, delete, `add-to-org` and `roles`
+  (the built-in roles the server offers). Passwords are read only from
+  `--password-file` or `--password-stdin`; `--password` is refused. A `--role`
+  the server does not list is refused before anything is sent, since
+  OpenObserve would make the user an Admin; `--custom-role` needs Enterprise or
+  Cloud.
+- **`o2 service-account`**: list, get, create, update, delete and
+  `rotate-token`. The token goes only to `--show-token` or `--token-file`, or
+  into a Kubernetes Secret manifest with `--secret-yaml` (keys `username` and
+  `token`, as an OpenObserveConfig reads them). `rotate-token` and `delete`
+  refuse the account the CLI signs in with unless `--self` is given.
+- **`o2 role`** (list, get, create, update, delete, `permissions`, `users`) and
+  **`o2 group`** (list, get, create, update, delete), on Enterprise and Cloud
+  with OpenFGA, and **`o2 resources list`** (Enterprise). Names outside
+  letters, digits and underscores are refused locally; updates read the current
+  state and send only the difference.
+- **`o2 ingestion-token`**: list (values masked to their last four
+  characters), get (`--show-token`, `--token-file`), create, enable and disable.
+  OpenObserve has no delete; disable revokes a token and its name can never be
+  reused.
+- Every change needs `--yes`; without it nothing is sent. List output never
+  carries a token.
+- `o2 export --kind ingestion-token,service-account,role,group`, `o2 apply --crd`
+  and `o2 diff --crd` handle IngestionToken, OpenObserveServiceAccount,
+  OpenObserveRole and OpenObserveGroup. They are exported only when named,
+  never with a token, and apply creates or changes them only with `--yes`.
+  Group `roleRefs` resolve from OpenObserveRole documents in the files; apply
+  refuses the CLI's own service account. Every get takes `-o crd`.
+
 ### Extension points
 
 - **`--read-only`** (or `OPENOBSERVE_READ_ONLY=true`) sends only GET and HEAD

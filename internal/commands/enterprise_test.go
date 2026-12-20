@@ -416,11 +416,23 @@ func TestRegistryOrderAndDefaultExport(t *testing.T) {
 	}
 	want := "stream,regex-pattern,stream-pattern-association,template,destination,function,folder,oncall-team,oncall-ownership-rule," +
 		"incident-integration,alert,composite-alert,slo,anomaly-alert,pipeline,dashboard,saved-view,synthetic,downtime"
-	if strings.Join(names, ",") != want {
-		t.Fatalf("apply order:\n%s\nwant\n%s", strings.Join(names, ","), want)
+	// Kinds other files register may sit anywhere in between; these keep their relative order.
+	rest := names
+	for _, w := range strings.Split(want, ",") {
+		for len(rest) > 0 && rest[0] != w {
+			rest = rest[1:]
+		}
+		if len(rest) == 0 {
+			t.Fatalf("apply order:\n%s\nwant, in this order\n%s", strings.Join(names, ","), want)
+		}
 	}
-	defaults := allKindNames()
-	if strings.Contains(strings.Join(defaults, ","), "incident-integration") || len(defaults) != len(crdKinds)-1 {
+	defaults, explicitOnly := allKindNames(), 0
+	for _, k := range crdKinds {
+		if !k.defaultExport {
+			explicitOnly++
+		}
+	}
+	if strings.Contains(strings.Join(defaults, ","), "incident-integration") || len(defaults) != len(crdKinds)-explicitOnly {
 		t.Fatalf("default kinds: %v", defaults)
 	}
 	if explicitKinds(defaults) || !explicitKinds(append(append([]string(nil), defaults...), "incident-integration")) || !explicitKinds([]string{"alert"}) {
