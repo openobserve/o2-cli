@@ -293,3 +293,24 @@ func TestApplyErrorsNeverEchoRestoredCredentials(t *testing.T) {
 		t.Fatalf("a refused update must not print the header the CLI kept: %v\n%s%s", err, stdout, stderr)
 	}
 }
+
+func TestDiffHidesWhatTheFleetExportWithholds(t *testing.T) {
+	server := "exporters:\n  otlphttp:\n    endpoint: https://user:SRVPW@a.example.com\n    authorization: Bearer ${env:TOKEN}\n" +
+		"  raw:\n    endpoint: https://user:pa%zzSRVODD@b.example.com\n  lit:\n    password: SRVLIT-${env:SUFFIX}\n"
+	file := "exporters:\n  otlphttp:\n    endpoint: https://user:F1LEPW@a2.example.com\n    authorization: Bearer ${env:OTHER}\n" +
+		"  raw:\n    endpoint: https://user:pa%zzF1LEODD@b.example.com\n  lit:\n    password: F1LELIT-${env:SUFFIX}\n"
+	out := diffLines(collectorYAMLDiffs(file, server))
+	if found := leaked(out, "SRVPW", "F1LEPW", "SRVODD", "F1LEODD", "SRVLIT", "F1LELIT"); len(found) > 0 {
+		t.Fatalf("diff shows %v:\n%s", found, out)
+	}
+	for _, s := range []string{"@a2.example.com", `file "Bearer ${env:OTHER}"`, "spec.yaml.exporters.raw.endpoint: differs (secret, not shown)",
+		"spec.yaml.exporters.lit.password: differs (secret, not shown)"} {
+		if !strings.Contains(out, s) {
+			t.Fatalf("diff must show %q:\n%s", s, out)
+		}
+	}
+	d := fieldDiff{path: []string{"endpoint"}, server: "https://user:SRVPW@h.example.com/a", file: "https://user:F1LEPW@h.example.com/b"}
+	if out := formatDiff("spec", d); leaked(out, "SRVPW", "F1LEPW") != nil || !strings.Contains(out, "h.example.com/b") {
+		t.Fatalf("a URL password must be hidden by value even where the path is not a credential: %s", out)
+	}
+}

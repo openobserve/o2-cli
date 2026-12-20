@@ -15,14 +15,11 @@ import (
 // minScrubbedSecret is the shortest credential value removed from error messages
 const minScrubbedSecret = 4
 
-// credentialReference is a value that only names where a credential lives, such as ${env:TOKEN}
-var credentialReference = regexp.MustCompile(`^\$\{(env|file):[^${}]+\}$`)
-
 // embeddedURL finds URLs inside free text, whose userinfo or query may carry a credential
 var embeddedURL = regexp.MustCompile(`[A-Za-z][A-Za-z0-9+.-]*://[^\s"'<>]+`)
 
-// plainHeaders are header names whose values are never credentials
-var plainHeaders = map[string]bool{"content-type": true, "accept": true, "user-agent": true, "accept-encoding": true, "content-encoding": true}
+// credentialProbe is a path every export treats as a credential, so FleetConfigSecretValue judges only the value there
+var credentialProbe = []string{"password"}
 
 // scrubbedError is err with credential values and URL credentials removed from its text, still unwrapping to err
 type scrubbedError struct {
@@ -53,7 +50,7 @@ func shownDiff(path []string, file, server interface{}, rules compareRules) fiel
 	f := sanitizeValue(path, file, rules.secret)
 	s := sanitizeValue(path, server, rules.secret)
 	// The raw values differ, so redacted values that are equal differ only in a credential.
-	if isSecretPath(path, rules.secret) || reflect.DeepEqual(f, s) {
+	if reflect.DeepEqual(f, s) {
 		return fieldDiff{path: clonePath(path), secret: true}
 	}
 	return fieldDiff{path: clonePath(path), server: s, file: f}
@@ -74,14 +71,9 @@ func secretField(path []string, secret func([]string) bool) bool {
 	return (secret != nil && secret(path)) || defaultSecretPath(path)
 }
 
-// defaultSecretPath applies to every kind: credential key names as exports classify them, and non-plain header values
+// defaultSecretPath applies to every kind the export's classifier: credential key names, header values and credential lists
 func defaultSecretPath(path []string) bool {
 	key := strings.ToLower(path[len(path)-1])
-	for i := 0; i+1 < len(path); i++ {
-		if strings.EqualFold(path[i], "headers") && !plainHeaders[strings.ToLower(path[i+1])] {
-			return true
-		}
-	}
 	// Fields such as passwordSecretRef name a Kubernetes Secret rather than hold a credential.
 	if strings.HasSuffix(key, "ref") || strings.HasSuffix(key, "refs") {
 		return false
@@ -112,9 +104,18 @@ func sanitizeChildren(path []string, v interface{}, secret func([]string) bool) 
 		}
 		return out
 	case string:
-		return redactURLs(x)
+		return shownString(path, x)
 	}
 	return v
+}
+
+// shownString redacts URL credentials in s; a value the export still withholds after that is hidden whole
+func shownString(path []string, s string) string {
+	out := redactURLs(s)
+	if len(path) > 0 && out == s && openobserve.FleetConfigSecretValue(path, s) {
+		return openobserve.SecretPlaceholder
+	}
+	return out
 }
 
 // sanitizeChild tests only the last field of path, as sanitizeValue already cleared every field above it
@@ -125,12 +126,13 @@ func sanitizeChild(path []string, v interface{}, secret func([]string) bool) int
 	return sanitizeChildren(path, v, secret)
 }
 
-// hiddenValue keeps only what tells nothing about a credential: unset, empty, the placeholder or a whole env or file reference
+// hiddenValue keeps only what the export would keep at a credential: unset, empty, the placeholder or a lone env or file reference
 func hiddenValue(v interface{}) interface{} {
 	if v == nil {
 		return nil
 	}
-	if s, ok := v.(string); ok && (s == "" || s == openobserve.SecretPlaceholder || credentialReference.MatchString(s)) {
+	s, ok := v.(string)
+	if ok && (s == openobserve.SecretPlaceholder || (!openobserve.IsSecretPlaceholder(s) && !openobserve.FleetConfigSecretValue(credentialProbe, s))) {
 		return s
 	}
 	return openobserve.SecretPlaceholder

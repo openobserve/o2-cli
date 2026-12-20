@@ -173,7 +173,7 @@ func formatDiff(prefix string, d fieldDiff) string {
 	}
 	// Differences built outside compareValues reach here unredacted, so the export classifiers run again.
 	server, file := sanitizeValue(d.path, d.server, nil), sanitizeValue(d.path, d.file, nil)
-	if d.secret || isSecretPath(d.path, nil) || reflect.DeepEqual(server, file) {
+	if d.secret || reflect.DeepEqual(server, file) {
 		return fmt.Sprintf("%s: differs (secret, not shown)", path)
 	}
 	ss, sok := server.(string)

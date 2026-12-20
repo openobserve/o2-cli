@@ -129,12 +129,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   that differs as a whole (an element added or removed, a changed length, a map
   inside a list, collector YAML compared by content) is shown with every
   credential inside it replaced by `REDACTED_BY_O2_EXPORT`. Fields are
-  classified as the exports classify them, for every kind: credential key
-  names, header values other than Content-Type, Accept and User-Agent, URL
-  passwords, token user names, credential query values and secret webhook
-  paths. A field that differs only in a credential reads `differs (secret, not
-  shown)`. Synthetic targets and config auth, and fleet configuration YAML, are
-  covered.
+  classified by the exports' own rules, for every kind: credential key names,
+  header values other than plain ones such as Content-Type, credential lists,
+  URL passwords, token user names, credential query values and secret webhook
+  paths; a lone `${env:...}` or `${file:...}` reference is shown, a literal next
+  to one is not. A field that differs only in a credential reads `differs
+  (secret, not shown)`. Synthetic targets and config auth, and fleet
+  configuration YAML, are covered.
 - When the server refuses a write, `o2 apply` removes the credentials it sent,
   including those it filled in from the server for `REDACTED_BY_O2_EXPORT`,
   from the error it prints.
