@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"sort"
+	"strings"
 
 	"github.com/openobserve/o2-cli/v2/internal/output"
 	o2types "github.com/openobserve/o2-k8s-operator/v2/api/v1"
@@ -331,7 +332,7 @@ func (p *planner) planFleetConfig(doc manifestDoc) (*objectPlan, error) {
 		}
 		_, err := p.client.PublishFleetConfigVersion(ctx, org, id, spec.YAML, spec.Message)
 		return err
-	}}
+	}, secrets: collectorYAMLSecrets(spec.YAML)}
 	current, err := p.client.GetFleetConfigDetail(p.ctx, org, id)
 	if err != nil {
 		return nil, err
@@ -355,6 +356,7 @@ func (p *planner) planFleetConfig(doc manifestDoc) (*objectPlan, error) {
 	if err != nil {
 		return nil, err
 	}
+	plan.secrets = append(collectorYAMLSecrets(want), collectorYAMLSecrets(text)...)
 	// A configuration that was never published differs from its file, so apply publishes it.
 	if current.LatestVersion == 0 {
 		text = ""
@@ -373,7 +375,37 @@ func collectorYAMLDiffs(file, server string) []fieldDiff {
 		return compareValues(map[string]interface{}{"yaml": file}, map[string]interface{}{"yaml": server},
 			compareRules{secret: func([]string) bool { return true }})
 	}
-	return compareValues(map[string]interface{}{"yaml": f}, map[string]interface{}{"yaml": s}, compareRules{secret: openobserve.FleetConfigSecretPath})
+	rf, fok := redactedYAML(file)
+	rs, sok := redactedYAML(server)
+	rules := compareRules{secret: openobserve.FleetConfigSecretPath}
+	if !fok || !sok {
+		rules.secret = func([]string) bool { return true }
+	}
+	rules.redacted = &redactedPair{file: map[string]interface{}{"yaml": rf}, server: map[string]interface{}{"yaml": rs}}
+	return compareValues(map[string]interface{}{"yaml": f}, map[string]interface{}{"yaml": s}, rules)
+}
+
+// collectorYAMLSecrets lists the credentials of collector YAML, for removal from error messages
+func collectorYAMLSecrets(text string) []string {
+	v, err := yamlValue(text)
+	if err != nil {
+		return nil
+	}
+	redacted, _ := redactedYAML(text)
+	return secretStrings(v, redacted, openobserve.FleetConfigSecretPath)
+}
+
+// redactedYAML is collector YAML parsed after the export's redaction; ok is false when the redaction cannot read it
+func redactedYAML(text string) (interface{}, bool) {
+	if strings.TrimSpace(text) == "" {
+		return nil, true
+	}
+	out, _, err := openobserve.FleetConfigYAMLRedact(text)
+	if err != nil {
+		return nil, false
+	}
+	v, err := yamlValue(out)
+	return v, err == nil
 }
 
 func yamlValue(text string) (interface{}, error) {

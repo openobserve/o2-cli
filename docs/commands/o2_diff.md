@@ -16,7 +16,9 @@ anything. Takes the same files as 'o2 apply'.
 A field the file does not set is compared only where an apply would clear it:
 optional settings an update keeps (such as an alert's runbook or tags) and
 server-filled fields of raw files and dashboards are left out. Secret values
-are never printed.
+are never printed, also inside a list or object that differs as a whole: they
+show as REDACTED_BY_O2_EXPORT, and a field that differs only in a secret reads
+"differs (secret, not shown)".
 
 Exits 0 when everything matches, 1 when an object differs or is missing on
 the server, and 2 on an error.

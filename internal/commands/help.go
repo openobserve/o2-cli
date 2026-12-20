@@ -166,9 +166,10 @@ in the files, or REDACTED_BY_O2_EXPORT, keeps the server's value on an update
 when the server returns it, and fails a create.
 
 --dry-run prints what would be created and updated, with the fields that would
-change, and changes nothing. A failed object is reported and the others are
-still applied; the command then exits 1. A kind that changes the whole
-organization is created or updated only with --yes; without it nothing is sent.`
+change (secret values hidden as in 'o2 diff'), and changes nothing. A failed
+object is reported and the others are still applied; the command then exits 1.
+A kind that changes the whole organization is created or updated only with
+--yes; without it nothing is sent.`
 
 	longStream = `List streams and manage their settings: retention, partition keys, full-text
 search keys, index and bloom filter fields, and the other per-stream switches.
@@ -304,7 +305,9 @@ anything. Takes the same files as 'o2 apply'.
 A field the file does not set is compared only where an apply would clear it:
 optional settings an update keeps (such as an alert's runbook or tags) and
 server-filled fields of raw files and dashboards are left out. Secret values
-are never printed.
+are never printed, also inside a list or object that differs as a whole: they
+show as REDACTED_BY_O2_EXPORT, and a field that differs only in a secret reads
+"differs (secret, not shown)".
 
 Exits 0 when everything matches, 1 when an object differs or is missing on
 the server, and 2 on an error.`

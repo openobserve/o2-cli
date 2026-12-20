@@ -164,13 +164,23 @@ func (p *planner) planDestination(doc manifestDoc) (*objectPlan, error) {
 			secrets[k] = true
 		}
 	}
-	plan.diffs, err = compareSpecs(want, server, compareRules{
-		keepUnset: map[string]bool{"outputFormat": true, "metadata": true},
-		secret: func(path []string) bool {
-			return secrets[strings.Join(path, ".")] || (len(path) > 0 && path[0] == "headers")
-		},
-	})
+	secret := func(path []string) bool {
+		return secrets[strings.Join(path, ".")] || (len(path) > 0 && path[0] == "headers")
+	}
+	plan.secrets = specSecrets(secret, want, server)
+	plan.diffs, err = compareSpecs(want, server, compareRules{keepUnset: map[string]bool{"outputFormat": true, "metadata": true}, secret: secret})
 	return plan, err
+}
+
+// specSecrets lists the credential strings of specs under the secret rule, for removal from error messages
+func specSecrets(secret func([]string) bool, specs ...interface{}) []string {
+	var out []string
+	for _, spec := range specs {
+		if v, err := toGeneric(spec); err == nil {
+			out = append(out, secretStrings(v, nil, secret)...)
+		}
+	}
+	return out
 }
 
 // destinationAsStored puts the secret-bearing fields of a spec in the server's form, to find which are secret

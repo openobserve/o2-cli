@@ -25,6 +25,8 @@ type objectPlan struct {
 	prefix string
 	create func(ctx context.Context) error
 	update func(ctx context.Context) error
+	// secrets are credential values the writes carry, removed from the errors they return
+	secrets []string
 }
 
 // planner resolves documents against the server: their organization, the stored object and the differences
@@ -165,7 +167,7 @@ func applyOne(ctx context.Context, p *planner, doc manifestDoc, dryRun bool) err
 		fmt.Fprintf(output.Stdout, "would create %s\n", plan.label)
 	case !plan.exists:
 		if err := plan.create(ctx); err != nil {
-			return fmt.Errorf("failed to create %s: %w", plan.label, err)
+			return fmt.Errorf("failed to create %s: %w", plan.label, scrubbedError{err: err, secrets: plan.secrets})
 		}
 		fmt.Fprintf(output.Stdout, "created %s\n", plan.label)
 	case len(plan.diffs) == 0:
@@ -175,7 +177,7 @@ func applyOne(ctx context.Context, p *planner, doc manifestDoc, dryRun bool) err
 		printDiffs(plan)
 	default:
 		if err := plan.update(ctx); err != nil {
-			return fmt.Errorf("failed to update %s: %w", plan.label, err)
+			return fmt.Errorf("failed to update %s: %w", plan.label, scrubbedError{err: err, secrets: plan.secrets})
 		}
 		fmt.Fprintf(output.Stdout, "updated %s (%s)\n", plan.label, plural(len(plan.diffs), "field"))
 	}

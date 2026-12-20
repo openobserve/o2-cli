@@ -15,7 +15,7 @@ import (
 // maxShownValue is how much of a differing value a diff line shows
 const maxShownValue = 120
 
-// fieldDiff is one field whose value in the file differs from the server's
+// fieldDiff is one field whose value in the file differs from the server's; compareValues stores only redacted values
 type fieldDiff struct {
 	path   []string
 	server interface{}
@@ -33,8 +33,10 @@ type compareRules struct {
 	keepUnset map[string]bool
 	// ignore lists dotted paths never compared, such as server-maintained IDs
 	ignore map[string]bool
-	// secret is true for paths whose values must not be printed
+	// secret is true for paths whose values must not be printed, along with everything below them
 	secret func(path []string) bool
+	// redacted, when set, supplies the values a difference shows, so value-based export redaction applies too
+	redacted *redactedPair
 }
 
 // compareValues lists the fields where file differs from server; a field one side leaves out equals a zero value
@@ -71,7 +73,7 @@ func compareAt(path []string, file, server interface{}, rules compareRules, out 
 	if sameValue(file, server) {
 		return
 	}
-	*out = append(*out, fieldDiff{path: clonePath(path), server: server, file: file, secret: rules.secret != nil && rules.secret(path)})
+	*out = append(*out, shownDiff(path, file, server, rules))
 }
 
 func compareMaps(path []string, file, server map[string]interface{}, rules compareRules, out *[]fieldDiff) {
@@ -169,10 +171,11 @@ func formatDiff(prefix string, d fieldDiff) string {
 	if prefix != "" {
 		path = prefix + "." + path
 	}
-	if d.secret {
+	// Differences built outside compareValues reach here unredacted, so the export classifiers run again.
+	server, file := sanitizeValue(d.path, d.server, nil), sanitizeValue(d.path, d.file, nil)
+	if d.secret || isSecretPath(d.path, nil) || reflect.DeepEqual(server, file) {
 		return fmt.Sprintf("%s: differs (secret, not shown)", path)
 	}
-	server, file := d.server, d.file
 	ss, sok := server.(string)
 	fs, fok := file.(string)
 	if sok && fok {

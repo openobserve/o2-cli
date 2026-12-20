@@ -82,10 +82,12 @@ func (p *planner) planDestinationRaw(doc manifestDoc) (*objectPlan, error) {
 		if entry.name() != d.name {
 			continue
 		}
-		plan.exists = true
-		plan.diffs = rawDiffs(d.body, entry.body, nil, func(path []string) bool {
+		secret := func(path []string) bool {
 			return len(path) > 0 && (path[0] == "headers" || path[0] == "url" || path[0] == "metadata")
-		})
+		}
+		plan.exists = true
+		plan.secrets = specSecrets(secret, d.body, entry.body)
+		plan.diffs = rawDiffs(d.body, entry.body, nil, secret)
 		plan.update = func(ctx context.Context) error {
 			return p.client.UpdateDestinationRaw(ctx, d.org, d.name, pipeline, doc.raw)
 		}

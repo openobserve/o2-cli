@@ -618,6 +618,7 @@ func (p *planner) planSynthetic(doc manifestDoc) (*objectPlan, error) {
 	}
 	plan.exists = true
 	plan.label += " (" + found.ID + ")"
+	plan.secrets = syntheticSecrets(want, stored)
 	plan.update = func(ctx context.Context) error {
 		if err := openobserve.KeepSyntheticCredentials(want, stored); err != nil {
 			return syntheticCredentialError(err, true)
@@ -640,7 +641,7 @@ func (p *planner) planSynthetic(doc manifestDoc) (*objectPlan, error) {
 	if normalized.FolderName, err = p.folderName(org, "synthetics", folderRef, ""); err != nil {
 		return nil, err
 	}
-	plan.diffs, err = compareSpecs(normalized, server, compareRules{partial: func(path []string) bool { return len(path) > 0 && path[0] == "config" }})
+	plan.diffs, err = compareSpecs(normalized, server, compareRules{partial: func(path []string) bool { return len(path) > 0 && path[0] == "config" }, secret: syntheticSpecSecretPath})
 	if err != nil {
 		return nil, err
 	}
@@ -710,7 +711,11 @@ func (p *planner) planSyntheticRaw(doc manifestDoc) (*objectPlan, error) {
 	}
 	plan.exists = true
 	plan.label += " (" + found.ID + ")"
-	plan.diffs = rawDiffs(d.body, stored, syntheticServerKeys, syntheticSecretPath)
+	plan.secrets = syntheticSecrets(d.body, stored)
+	plan.diffs, err = syntheticRawDiffs(d.body, stored)
+	if err != nil {
+		return nil, err
+	}
 	plan.update = func(ctx context.Context) error {
 		if err := openobserve.KeepSyntheticCredentials(d.body, stored); err != nil {
 			return err
@@ -718,6 +723,41 @@ func (p *planner) planSyntheticRaw(doc manifestDoc) (*objectPlan, error) {
 		return sendSynthetic(ctx, p.client, d.org, current.FolderID, current, d.body)
 	}
 	return plan, nil
+}
+
+// syntheticRawDiffs compares a raw check body with the stored one, showing values only after the export's credential redaction
+func syntheticRawDiffs(body, stored map[string]interface{}) ([]fieldDiff, error) {
+	rf, err := toGeneric(body)
+	if err != nil {
+		return nil, err
+	}
+	rs, err := toGeneric(stored)
+	if err != nil {
+		return nil, err
+	}
+	openobserve.RedactSyntheticCredentials(rf)
+	openobserve.RedactSyntheticCredentials(rs)
+	return compareValues(body, stored, compareRules{partial: everyField, ignore: syntheticServerKeys, secret: syntheticSecretPath,
+		redacted: &redactedPair{file: rf, server: rs}}), nil
+}
+
+// syntheticSecrets lists the credential strings of raw check bodies, for removal from error messages
+func syntheticSecrets(bodies ...map[string]interface{}) []string {
+	var out []string
+	for _, body := range bodies {
+		redacted, err := toGeneric(body)
+		if err != nil {
+			continue
+		}
+		openobserve.RedactSyntheticCredentials(redacted)
+		out = append(out, secretStrings(body, redacted, syntheticSecretPath)...)
+	}
+	return out
+}
+
+// syntheticSpecSecretPath is true for credentials in a Synthetic spec's config; its auth, cookies and variables only name Secrets
+func syntheticSpecSecretPath(path []string) bool {
+	return len(path) > 0 && path[0] == "config" && syntheticSecretPath(path)
 }
 
 // syntheticSecretPath is true for raw check fields that hold or may hold credentials
