@@ -113,6 +113,7 @@ o2 export --kind dashboard --folder Team > team-dashboards.yaml
 o2 export --kind stream,saved-view --name-prefix team_a_ --dir ./crds
 o2 get alert high-error-rate -o crd
 o2 stream get app_logs -o crd
+o2 export --kind composite-alert,slo,synthetic --dir ./crds
 ```
 
 Streams are exported with their settings: every switch, and the retention, query range, partition keys and field
@@ -129,10 +130,21 @@ headers:
 
 `o2 apply` keeps the server's value for a field that still holds the placeholder, so an exported file can be
 changed and applied back. Creating a destination from such a file is refused until the real value is in it.
-Objects no CRD can express, such as composite alerts and Slack app destinations, are skipped with a warning.
+Objects no CRD can express, such as Slack app destinations, are skipped with a warning.
+
+Composite alerts are exported as `CompositeAlert`, their children named by alert ID (a comment gives each child's
+name), so the file applies to the same organization; for another one, replace the IDs with `alertRef`s to the `Alert`
+documents. SLOs are exported as `SLO`; an alert indicator names its alert by ID. Synthetic checks are exported as
+`Synthetic`: the Secrets of their credentials (auth, cookie and variable values) are named `REDACTED_BY_O2_EXPORT`,
+and header values in their config are replaced by it. On an update, a credential whose Secret is the placeholder or
+is not in the files keeps the server's value when the server returns it; a server that never returns credentials
+refuses the update and names the field. To create the check, name real Secrets and add them to the files as
+Kubernetes `Secret` documents (`data` or `stringData`); `o2 apply` reads them and never applies them.
 
 `o2 apply` creates what is missing and updates what differs, in dependency order: streams, templates,
-destinations, functions, folders, alerts, pipelines, dashboards, saved views. Objects are matched by name (streams by
+destinations, functions, folders, alerts, composite alerts, SLOs, pipelines, dashboards, saved views, synthetic checks.
+A composite child's or SLO alert indicator's `alertRef` names an `Alert` document of the same files by
+`metadata.name`. Objects are matched by name (streams by
 name and type, dashboards by title in their folder); an update keeps the ID, and an object that already matches is
 not written, so a second apply changes nothing. A stream's settings that the file leaves out keep their value, and
 its lists are changed by adding and removing entries, as the operator does.

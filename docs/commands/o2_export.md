@@ -25,8 +25,13 @@ whatever the server holds for them. Credentials are never exported: destination
 headers, metadata values that may be keys, and passwords or tokens in URLs are
 replaced by REDACTED_BY_O2_EXPORT, with a comment on the field. 'o2 apply'
 keeps the server's value for a field that still holds the placeholder and
-refuses to create a destination that does. Objects no CRD can express, such as
-composite alerts, are skipped with a warning.
+refuses to create a destination that does. Synthetic checks name the Secrets
+of their credentials (auth, cookies, variables) as REDACTED_BY_O2_EXPORT, and
+header values in their config are replaced by it. Composite alerts are
+exported as CompositeAlert, their children named by alert ID; SLOs as SLO.
+Kinds a server does not have (synthetics switched off) are skipped with a
+warning unless --kind names them, and objects no CRD can express are skipped
+with a warning.
 
 ```
 o2 export [flags]
@@ -48,7 +53,7 @@ o2 export [flags]
       --dir string           write one file per object under DIR/<kind>/ instead of printing to stdout
       --folder string        only alerts, dashboards and folders in this folder (name or ID)
   -h, --help                 help for export
-      --kind strings         kinds to export: stream, template, destination, function, folder, alert, pipeline, dashboard, saved-view (default [stream,template,destination,function,folder,alert,pipeline,dashboard,saved-view])
+      --kind strings         kinds to export: stream, template, destination, function, folder, alert, composite-alert, slo, pipeline, dashboard, saved-view, synthetic (default [stream,template,destination,function,folder,alert,composite-alert,slo,pipeline,dashboard,saved-view,synthetic])
       --name-prefix string   only objects whose name (dashboards: title) starts with this
       --namespace string     metadata.namespace of the CRDs (default: none)
 ```

@@ -106,6 +106,7 @@ func newAlertCmd() *cobra.Command {
 	cmd.AddCommand(newAlertMoveCmd())
 	cmd.AddCommand(newAlertValidateCompositeCmd())
 	cmd.AddCommand(newAlertReferencesCmd())
+	cmd.AddCommand(newAlertCompositeCmd())
 
 	return cmd
 }

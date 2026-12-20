@@ -1,6 +1,7 @@
 package commands
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"reflect"
@@ -204,11 +205,14 @@ func showValue(v interface{}) string {
 	if v == nil {
 		return "(unset)"
 	}
-	raw, err := json.Marshal(v)
-	if err != nil {
+	var buf bytes.Buffer
+	enc := json.NewEncoder(&buf)
+	// Expressions such as a && b read better unescaped.
+	enc.SetEscapeHTML(false)
+	if err := enc.Encode(v); err != nil {
 		return fmt.Sprintf("%v", v)
 	}
-	s := string(raw)
+	s := strings.TrimSuffix(buf.String(), "\n")
 	if len(s) > maxShownValue {
 		s = s[:maxShownValue] + "..."
 	}

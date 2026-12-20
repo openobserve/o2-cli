@@ -141,7 +141,7 @@ o2 export --kind dashboard --folder Team --config-ref openobserve-prod > team.ya
 o2 get alert high-error-rate -o crd                        # one object as a CRD
 o2 diff -f ./crds --crd                                    # exit 0 same, 1 different, 2 error
 o2 apply -f ./crds --crd --dry-run                         # what would be created or updated
-o2 apply -f ./crds --crd                                   # streams, templates, destinations, functions, folders, alerts, pipelines, dashboards, saved views
+o2 apply -f ./crds --crd                                   # in dependency order: streams ... alerts, composites, SLOs ... synthetics
 o2 apply -f alert.json -f dashboard.json                   # raw API JSON; the kind is told from the fields
 ```
 
@@ -149,6 +149,28 @@ Exported destinations hold `REDACTED_BY_O2_EXPORT` instead of header values,
 secret metadata and URL credentials. Apply keeps the server's value for those
 on update; put real values in the file before creating the destination
 elsewhere.
+
+## Composite alerts, SLOs and synthetic checks
+
+```bash
+o2 alert composite create -f composite.yaml --crd   # children: alertRef to an Alert in the file, or alertId
+o2 alert composite get checkout-down -o crd         # children named by alert ID
+o2 alert composite delete checkout-down             # the children are kept
+o2 slo list
+o2 slo create -f slo.json --folder Production       # raw API JSON; --crd for SLO CRDs
+o2 slo disable checkout-availability                # stop measuring, keep the definition
+o2 slo move checkout-availability --to-folder Team
+o2 slo groups checkout-availability                 # per-group status of a grouped SLO
+o2 synthetic locations                              # IDs for a check's locations
+o2 synthetic create -f check.yaml --crd             # credentials from Secret documents in the file
+o2 synthetic get homepage -o json > homepage.json   # credentials print as REDACTED_BY_O2_EXPORT
+o2 synthetic update homepage -f homepage.json       # placeholders keep the server's values
+o2 synthetic disable homepage
+```
+
+Synthetic credentials are never given as flags. Exported checks name their
+Secrets as `REDACTED_BY_O2_EXPORT`; give the real Secret names (and the Secret
+documents, for `o2 apply`) before creating the check elsewhere.
 
 ## RUM token and request rate
 

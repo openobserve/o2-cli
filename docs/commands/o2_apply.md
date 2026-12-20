@@ -18,14 +18,23 @@ writes it, several documents per file allowed; without it every file is one
 raw API JSON object, whose kind is told from its fields.
 
 Objects are applied in dependency order: streams, templates, destinations,
-functions, folders, alerts, pipelines, dashboards, then saved views. An object
+functions, folders, alerts, composite alerts, SLOs, pipelines, dashboards,
+saved views, then synthetics. An object
 is matched by name (streams by name and type, dashboards by title in their
 folder, raw dashboards by dashboardId); a missing one is created and an
 existing one is updated in place, keeping its ID. A stream's settings that the
 file leaves out keep their value, and its lists are changed by adding and
 removing entries, as the operator does. One
-that already matches is left alone, so applying twice changes nothing. An alert
-whose folder differs is moved, and a missing folder is created.
+that already matches is left alone, so applying twice changes nothing. An alert,
+composite alert, SLO or synthetic whose folder differs is moved, and a missing
+folder is created.
+
+A composite child's or an SLO alert indicator's alertRef names an Alert
+document of the same files (by metadata.name); alertId names a server alert.
+Kubernetes Secret documents in the files are never applied: they only give the
+credentials a Synthetic's secretRef and valueFrom name. A Secret that is not
+in the files, or REDACTED_BY_O2_EXPORT, keeps the server's value on an update
+when the server returns it, and fails a create.
 
 --dry-run prints what would be created and updated, with the fields that would
 change, and changes nothing. A failed object is reported and the others are

@@ -127,6 +127,8 @@ func init() {
 	rootCmd.AddCommand(newStreamCmd())
 	rootCmd.AddCommand(newSavedViewCmd())
 	rootCmd.AddCommand(newReportCmd())
+	rootCmd.AddCommand(newSLOCmd())
+	rootCmd.AddCommand(newSyntheticCmd())
 
 	// Operator CRD round trip: export to files, then apply or compare them
 	rootCmd.AddCommand(newExportCmd())

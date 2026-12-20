@@ -42,10 +42,16 @@ var crdKinds = []crdKind{
 	{kind: "Function", name: "function", plural: "functions"},
 	{kind: "Folder", name: "folder", plural: "folders"},
 	{kind: "Alert", name: "alert", plural: "alerts"},
+	{kind: "CompositeAlert", name: "composite-alert", plural: "composite-alerts"},
+	{kind: "SLO", name: "slo", plural: "slos"},
 	{kind: "Pipeline", name: "pipeline", plural: "pipelines"},
 	{kind: "Dashboard", name: "dashboard", plural: "dashboards"},
 	{kind: "SavedView", name: "saved-view", plural: "saved-views"},
+	{kind: "Synthetic", name: "synthetic", plural: "synthetics"},
 }
+
+// secretKind marks a Kubernetes Secret read only to resolve the credentials a Synthetic names; it is never applied
+var secretKind = crdKind{kind: "Secret", name: "secret", plural: "secrets"}
 
 // exportedObject is one server object mapped to a CRD spec, with remarks to render as comments
 type exportedObject struct {
@@ -294,6 +300,8 @@ func parseCRDDocuments(source string, data []byte) ([]manifestDoc, error) {
 		kindName, _ := obj["kind"].(string)
 		kind, known := kindByName(kindName)
 		switch {
+		case apiVersion == "v1" && kindName == "Secret":
+			kind = secretKind
 		case apiVersion == "" && kindName == "":
 			return nil, fmt.Errorf("%s has no apiVersion and kind; without --crd the file is read as raw API JSON", where)
 		case !strings.HasPrefix(apiVersion, o2types.GroupVersion.Group+"/") || !known || kind.kind != kindName:
@@ -340,6 +348,12 @@ func rawKind(obj map[string]interface{}) (crdKind, error) {
 	}
 	var name string
 	switch {
+	case has("composite_condition"):
+		name = "composite-alert"
+	case has("sli_type"):
+		name = "slo"
+	case has("locations") && has("target"):
+		name = "synthetic"
 	case has("nodes") && has("source"):
 		name = "pipeline"
 	case has("query_condition", "trigger_condition"):
@@ -353,7 +367,7 @@ func rawKind(obj map[string]interface{}) (crdKind, error) {
 	case has("url", "emails", "sns_topic_arn", "destination_type_name"):
 		name = "destination"
 	default:
-		return crdKind{}, errors.New("cannot tell which kind of object this is; raw API files must be a pipeline, alert, dashboard, function, template or destination body")
+		return crdKind{}, errors.New("cannot tell which kind of object this is; raw API files must be a pipeline, alert, composite alert, SLO, synthetic, dashboard, function, template or destination body")
 	}
 	k, _ := kindByName(name)
 	return k, nil

@@ -1,0 +1,28 @@
+apiVersion: v1
+kind: Secret
+metadata:
+  name: o2e2e-synthetic-creds
+stringData:
+  username: o2e2e
+  password: "__PASS__"
+---
+apiVersion: openobserve.ai/v1alpha1
+kind: Synthetic
+metadata:
+  name: o2e2e-synthetic
+spec:
+  configRef:
+    name: e2e
+  name: "__P___synthetic"
+  folderName: "__FOLDER__"
+  description: "o2 e2e __V__, disabled: never runs"
+  type: http
+  target: "https://example.com/__P__"
+  locations: ["__LOC__"]
+  enabled: false
+  config:
+    method: GET
+  auth:
+    type: basic
+    secretRef:
+      name: o2e2e-synthetic-creds

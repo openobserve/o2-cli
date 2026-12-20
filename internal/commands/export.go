@@ -41,6 +41,8 @@ type exporter struct {
 	client *openobserve.Client
 	org    string
 	opts   exportOptions
+	// withComposites is set when composite alerts are exported as their own kind, so the alert export passes them silently
+	withComposites bool
 }
 
 func newExportCmd() *cobra.Command {
@@ -114,13 +116,14 @@ func runExport(opts exportOptions) error {
 	if err != nil {
 		return err
 	}
+	e.withComposites = containsKind(kinds, kindOf("composite-alert"))
 	var objs []exportedObject
 	for _, k := range crdKinds {
 		if !containsKind(kinds, k) {
 			continue
 		}
 		got, err := e.collect(k)
-		if err != nil {
+		if err = skipFeatureOff(k, err, explicitKinds(opts.kinds)); err != nil {
 			return fail(err, fmt.Sprintf("Failed to export %s: %v", k.plural, err))
 		}
 		objs = append(objs, got...)
@@ -225,6 +228,12 @@ func (e *exporter) collect(k crdKind) ([]exportedObject, error) {
 		return e.folders("", "")
 	case "alert":
 		return e.alerts("")
+	case "composite-alert":
+		return e.compositeAlerts("")
+	case "slo":
+		return e.slos("")
+	case "synthetic":
+		return e.synthetics("")
 	case "pipeline":
 		return e.pipelines("")
 	default:
@@ -367,6 +376,15 @@ func (e *exporter) alerts(only string) ([]exportedObject, error) {
 		raw, err := e.client.GetAlertRaw(e.ctx, e.org, item.AlertID)
 		if err != nil {
 			return nil, fmt.Errorf("reading alert '%s': %w", item.Name, err)
+		}
+		if t, _ := raw["alert_type"].(string); t == "composite" {
+			switch {
+			case only != "":
+				return nil, fmt.Errorf("'%s' is a composite alert; use 'o2 alert composite get %s -o crd'", item.Name, only)
+			case !e.withComposites:
+				output.PrintWarning(fmt.Sprintf("skipping composite alert '%s': export it with --kind composite-alert", item.Name))
+			}
+			continue
 		}
 		folderName := item.FolderName
 		if folderName == "" {

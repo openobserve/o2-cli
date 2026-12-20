@@ -131,8 +131,13 @@ whatever the server holds for them. Credentials are never exported: destination
 headers, metadata values that may be keys, and passwords or tokens in URLs are
 replaced by REDACTED_BY_O2_EXPORT, with a comment on the field. 'o2 apply'
 keeps the server's value for a field that still holds the placeholder and
-refuses to create a destination that does. Objects no CRD can express, such as
-composite alerts, are skipped with a warning.`
+refuses to create a destination that does. Synthetic checks name the Secrets
+of their credentials (auth, cookies, variables) as REDACTED_BY_O2_EXPORT, and
+header values in their config are replaced by it. Composite alerts are
+exported as CompositeAlert, their children named by alert ID; SLOs as SLO.
+Kinds a server does not have (synthetics switched off) are skipped with a
+warning unless --kind names them, and objects no CRD can express are skipped
+with a warning.`
 
 	longApply = `Create or update objects from files, so the server matches them.
 
@@ -142,14 +147,23 @@ writes it, several documents per file allowed; without it every file is one
 raw API JSON object, whose kind is told from its fields.
 
 Objects are applied in dependency order: streams, templates, destinations,
-functions, folders, alerts, pipelines, dashboards, then saved views. An object
+functions, folders, alerts, composite alerts, SLOs, pipelines, dashboards,
+saved views, then synthetics. An object
 is matched by name (streams by name and type, dashboards by title in their
 folder, raw dashboards by dashboardId); a missing one is created and an
 existing one is updated in place, keeping its ID. A stream's settings that the
 file leaves out keep their value, and its lists are changed by adding and
 removing entries, as the operator does. One
-that already matches is left alone, so applying twice changes nothing. An alert
-whose folder differs is moved, and a missing folder is created.
+that already matches is left alone, so applying twice changes nothing. An alert,
+composite alert, SLO or synthetic whose folder differs is moved, and a missing
+folder is created.
+
+A composite child's or an SLO alert indicator's alertRef names an Alert
+document of the same files (by metadata.name); alertId names a server alert.
+Kubernetes Secret documents in the files are never applied: they only give the
+credentials a Synthetic's secretRef and valueFrom name. A Secret that is not
+in the files, or REDACTED_BY_O2_EXPORT, keeps the server's value on an update
+when the server returns it, and fails a create.
 
 --dry-run prints what would be created and updated, with the fields that would
 change, and changes nothing. A failed object is reported and the others are
@@ -183,6 +197,81 @@ changed. A list is the whole desired list, so an empty one removes every entry;
 the server receives only the entries to add and to remove. Settings the server
 maintains (index_updated_at and the like) are ignored; any other unknown key is
 an error.`
+
+	longComposite = `Create, update, show and delete composite alerts: alerts that fire when a
+boolean expression over other alerts (their children) is true, for example
+{errors} && ({latency} || !{traffic}).
+
+Composites are alerts, so 'o2 alert list', enable, disable, move and
+references work on them too. Raw API files give the expression over child
+alert IDs ({3NdsTx...} && {3NdsTy...}); CompositeAlert CRD files name children
+by key, each with an alertId or an alertRef to an Alert document in the same
+file. 'o2 alert validate-composite' checks an expression without saving it.`
+
+	longCompositeCreate = `Create composite alerts from raw API JSON (alert_type is set to composite),
+or from the CompositeAlert documents of a CRD file with --crd. A child's
+alertRef is resolved through the Alert document of that metadata.name in the
+file, which must already be on the server. A name already used in the folder
+is an error; use 'o2 apply' to create or update. The server refuses
+real-time and composite children.`
+
+	longCompositeUpdate = `Replace a composite alert from a file in the same forms as create. The
+composite keeps its ID. A raw file keeps it in its folder; a CRD with a
+different folder moves it there. Without an argument the composite is found
+by the file's name.`
+
+	longSLO = `Create, update, delete, show, pause and move service level objectives (SLOs).
+
+SLOs live in alert folders. An SLO measures a count indicator (good over total
+events: one query with a good expression, two SQL queries, or two PromQL
+queries), a time-slice indicator (an aggregate compared with a threshold per
+slice), or an alert indicator (slices where an alert fired are bad). Files are
+raw API JSON ({"name", "sli_type", "config", "target", "window_secs", ...}) or,
+with --crd, SLO CRD YAML.
+
+Deleting an SLO deletes the SLO alerts that watch it. Some Enterprise and Cloud
+roles may create and list SLOs but not read, update or delete one by ID; get
+then reads the SLO from the list, and the other commands report the 403.`
+
+	longSLOCreate = `Create SLOs from raw API JSON, or from the SLO documents of a CRD file with
+--crd. An alert indicator's alertRef is resolved through the Alert document of
+that metadata.name in the file. --folder takes an alerts folder name or ID and
+wins over the file's; a missing folder is created. A name already used in the
+folder is an error; use 'o2 apply' to create or update. The server creates its
+internal stream slo_slices with an organization's first SLO.`
+
+	longSLOUpdate = `Replace an SLO from a file in the same forms as create. The SLO keeps its ID;
+edits that change what it measures restart its measurement. A raw file keeps
+it in its folder; a CRD with a different folder moves it there. Without an
+argument the SLO is found by the file's name.`
+
+	longSynthetic = `Create, update, delete, show, pause and move synthetic checks: HTTP, TCP, TLS,
+SSH and browser probes run on a schedule from the locations 'o2 synthetic
+locations' lists. Checks live in synthetics folders; names need not be unique,
+so a name several checks share needs --folder or the check ID.
+
+Credentials are read only from files or stdin, never from flags, and are never
+printed: get and export show REDACTED_BY_O2_EXPORT in their place. Files are
+raw API JSON or, with --crd, Synthetic CRD YAML whose secretRef and valueFrom
+name Kubernetes Secret documents given in the same file.
+
+Servers with ZO_SYNTHETICS_ENABLED=false have no synthetics routes; the
+commands then say so.`
+
+	longSyntheticCreate = `Create synthetic checks from raw API JSON (credentials in the file), or from
+the Synthetic documents of a CRD file with --crd, whose credentials come from
+the Kubernetes Secret documents of the same file. A credential that still holds
+REDACTED_BY_O2_EXPORT, or names a Secret the file does not have, is refused
+before any request. --folder takes a synthetics folder name or ID and wins over
+the file's; a missing folder is created. A name already used is an error; use
+'o2 apply' to create or update.`
+
+	longSyntheticUpdate = `Replace a synthetic check from a file in the same forms as create; the check
+keeps its ID. A credential that holds REDACTED_BY_O2_EXPORT (as 'o2 synthetic
+get -o json' prints it), or names a Secret the file does not have, keeps the
+server's value when the server returns it; a server that never returns
+credentials refuses the update, naming the field. A raw file keeps the check in
+its folder; a CRD with a different folder moves it there.`
 
 	longSavedView = `Create, update, delete, and show saved views of the logs, traces and metrics
 explorers.

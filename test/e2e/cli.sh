@@ -72,6 +72,18 @@ expect "status reports an authenticated server" '.authenticated == true and .bui
 check "list organizations" "$o2" list organizations
 fails "wrong password is one error line, exit 1" "401" env OPENOBSERVE_PASSWORD=wrong "$o2" list template
 
+# Synthetics need their routes (ZO_SYNTHETICS_ENABLED) and a location; a fresh server has none, so root registers one.
+synthetics=on
+loc_code="$(curl -sS -o "${work}/locations" -w '%{http_code}' -u "${user}:${pass}" "http://127.0.0.1:${port}/api/default/synthetics/locations" || true)"
+if [[ "$loc_code" != 200 ]]; then
+  synthetics="switched off on this server (locations answered ${loc_code})"
+elif ! jq -e '[.locations[]? | select(.id == "aws-us-east-1")] | length > 0' "${work}/locations" >/dev/null &&
+  ! curl -fsS -u "${user}:${pass}" -H 'Content-Type: application/json' -X POST "http://127.0.0.1:${port}/api/default/synthetics/locations" \
+    -d '{"kind":"public","id":"aws-us-east-1","region":"us-east-1","label":"o2 e2e (no probe runs)"}' >/dev/null; then
+  synthetics="no location could be registered"
+fi
+echo "synthetics: ${synthetics}"
+
 echo "--- templates (raw and CRD)"
 check "template create (raw JSON)" "$o2" template create -f "${ex}/alerttemplates/raw/http-alert-template.json"
 check "template create (CRD)" "$o2" create template -f "${ex}/alerttemplates/http-alert-template.yaml" --crd
@@ -354,6 +366,213 @@ expect "report has the new description and folder" "[.[] | select(.report_id == 
 check "report delete" "$o2" report delete "$rep_id"
 fails "report get after delete" "not found" "$o2" report get cli_e2e_report
 check "dashboard delete (report)" "$o2" delete dashboard "$rep_dash"
+
+echo "--- composite alerts, SLOs, synthetic checks"
+# SLO alert indicators need a source alert that runs at least once per slice and never silences.
+cat >"${work}/objectives.yaml" <<'EOF'
+apiVersion: openobserve.ai/v1alpha1
+kind: Alert
+metadata:
+  name: obj-kid-a
+spec:
+  configRef: {name: e2e}
+  name: cli_obj_kid_a
+  folderName: cli_obj
+  streamName: default
+  streamType: logs
+  enabled: false
+  destinations: []
+  queryCondition:
+    type: sql
+    sql: SELECT COUNT(*) AS n FROM "default"
+  triggerCondition: {period: 5, operator: ">=", threshold: 1000000, frequency: 5, silence: 0}
+---
+apiVersion: openobserve.ai/v1alpha1
+kind: Alert
+metadata:
+  name: obj-kid-b
+spec:
+  configRef: {name: e2e}
+  name: cli_obj_kid_b
+  folderName: cli_obj
+  streamName: default
+  streamType: logs
+  enabled: false
+  destinations: []
+  queryCondition:
+    type: sql
+    sql: SELECT COUNT(*) AS n FROM "default"
+  triggerCondition: {period: 60, operator: ">=", threshold: 1000000, frequency: 60, silence: 10}
+---
+apiVersion: openobserve.ai/v1alpha1
+kind: CompositeAlert
+metadata:
+  name: obj-combo
+spec:
+  configRef: {name: e2e}
+  name: cli_obj_combo
+  folderName: cli_obj
+  expression: "{a} && !{b}"
+  enabled: false
+  silence: 10
+  children:
+    - {name: a, alertRef: obj-kid-a}
+    - {name: b, alertRef: obj-kid-b}
+---
+apiVersion: openobserve.ai/v1alpha1
+kind: SLO
+metadata:
+  name: obj-slo-count
+spec:
+  configRef: {name: e2e}
+  name: cli_obj_slo_count
+  folderName: cli_obj
+  target: 99.5
+  windowSecs: 604800
+  enabled: false
+  sli:
+    count:
+      singleQuery: {stream: default, streamType: logs, goodExpr: "status < 500"}
+---
+apiVersion: openobserve.ai/v1alpha1
+kind: SLO
+metadata:
+  name: obj-slo-alert
+spec:
+  configRef: {name: e2e}
+  name: cli_obj_slo_alert
+  folderName: cli_obj
+  target: 99
+  windowSecs: 604800
+  enabled: false
+  sli:
+    alert: {alertRef: obj-kid-a}
+EOF
+syn_pass="e2e-${RANDOM}-$$"
+if [[ "$synthetics" == on ]]; then
+  cat >>"${work}/objectives.yaml" <<EOF
+---
+apiVersion: v1
+kind: Secret
+metadata:
+  name: obj-creds
+stringData:
+  username: e2e-user
+  password: ${syn_pass}
+---
+apiVersion: openobserve.ai/v1alpha1
+kind: Synthetic
+metadata:
+  name: obj-check
+spec:
+  configRef: {name: e2e}
+  name: cli_obj_check
+  folderName: cli_obj_syn
+  type: http
+  target: https://example.com/cli-e2e
+  locations: [aws-us-east-1]
+  enabled: false
+  config: {method: GET}
+  auth:
+    type: basic
+    secretRef: {name: obj-creds}
+EOF
+fi
+check "apply composite, SLOs and synthetic with their children and Secret" "$o2" apply -f "${work}/objectives.yaml" --crd
+if grep -q "^created composite-alert/cli_obj_combo" "${work}/out" && grep -q "^created slo/cli_obj_slo_alert" "${work}/out"; then ok "apply created them in order"; else bad "apply: $(cat "${work}/out")"; fi
+check "diff after apply: exit 0" "$o2" diff -f "${work}/objectives.yaml" --crd
+check "apply again" "$o2" apply -f "${work}/objectives.yaml" --crd
+if grep -qE '^(created|updated)' "${work}/out"; then bad "second apply wrote: $(grep -E '^(created|updated)' "${work}/out")"; else ok "a second apply changes nothing"; fi
+kid_a="$("$o2" list alert --folder cli_obj -o json | jq -r '.[] | select(.name == "cli_obj_kid_a") | .alert_id')"
+kid_b="$("$o2" list alert --folder cli_obj -o json | jq -r '.[] | select(.name == "cli_obj_kid_b") | .alert_id')"
+expect "composite get: expression over the children's IDs, disabled" ".alert_type == \"composite\" and .enabled == false and .composite_condition.expression == \"({${kid_a}} && (!{${kid_b}}))\"" "$o2" alert composite get cli_obj_combo
+fails "deleting a child a composite uses is refused" "composite" "$o2" delete alert cli_obj_kid_b
+fails "composite get of a plain alert" "not a composite alert" "$o2" alert composite get cli_obj_kid_b
+"$o2" alert composite get cli_obj_combo -o crd >"${work}/combo.yaml" 2>"${work}/err" && ok "composite get -o crd" || bad "composite get -o crd: $(cat "${work}/err")"
+check "diff of the exported composite: exit 0" "$o2" diff -f "${work}/combo.yaml" --crd
+"$o2" alert composite get cli_obj_combo -o json | jq 'del(.id, .children, .evaluation, .scheduler_job_present) | .description = "raw v2"' >"${work}/combo.json"
+check "composite update (raw)" "$o2" alert composite update cli_obj_combo -f "${work}/combo.json"
+expect "the composite kept its ID and took the description" '.description == "raw v2"' "$o2" alert composite get cli_obj_combo
+check "composite delete" "$o2" alert composite delete cli_obj_combo
+check "composite create from the export" "$o2" alert composite create -f "${work}/combo.yaml" --crd
+fails "composite create of a taken name" "already exists" "$o2" alert composite create -f "${work}/combo.yaml" --crd
+check "diff of the recreated composite: exit 0" "$o2" diff -f "${work}/combo.yaml" --crd
+
+expect "slo list has both" '[.[].name] | index("cli_obj_slo_count") and index("cli_obj_slo_alert")' "$o2" slo list
+expect "slo alert indicator names the child by ID" ".sli_type == \"alert\" and .config.alert_id == \"${kid_a}\"" "$o2" slo get cli_obj_slo_alert
+check "slo enable" "$o2" slo enable cli_obj_slo_count
+expect "slo is enabled" '.enabled == true' "$o2" slo get cli_obj_slo_count
+check "slo disable" "$o2" slo disable cli_obj_slo_count
+expect "slo is disabled" '.enabled == false' "$o2" slo get cli_obj_slo_count
+check "alerts folder (move target)" "$o2" folder create cli_obj2 --type alerts
+slo_id="$("$o2" slo get cli_obj_slo_count -o json | jq -r .id)"
+check "slo move" "$o2" slo move cli_obj_slo_count --to-folder cli_obj2
+expect "slo moved and kept its ID" ".[] | select(.name == \"cli_obj_slo_count\") | .id == \"${slo_id}\"" "$o2" slo list --folder cli_obj2
+check "slo groups" "$o2" slo groups cli_obj_slo_count
+"$o2" slo get cli_obj_slo_count -o json | jq '.target = 99.9' >"${work}/slo.json"
+check "slo update (raw)" "$o2" slo update cli_obj_slo_count -f "${work}/slo.json"
+expect "slo update kept the ID and folder" ".id == \"${slo_id}\" and .target == 99.9" "$o2" slo get cli_obj_slo_count --folder cli_obj2
+rc=0; "$o2" diff -f "${work}/objectives.yaml" --crd >"${work}/out" 2>&1 || rc=$?
+if [[ $rc -eq 1 ]] && grep -q "spec.folderName: server \"cli_obj2\", file \"cli_obj\"" "${work}/out" && grep -q "spec.target: server 99.9, file 99.5" "${work}/out"; then
+  ok "diff names the moved folder and the target"
+else
+  bad "slo diff: rc=${rc} $(cat "${work}/out")"
+fi
+check "apply moves the SLO back and restores the target" "$o2" apply -f "${work}/objectives.yaml" --crd
+expect "apply kept the SLO ID" ".id == \"${slo_id}\" and .target == 99.5" "$o2" slo get cli_obj_slo_count --folder cli_obj
+jq '.name = "cli_obj_slo_raw" | del(.id)' "${work}/slo.json" >"${work}/slo-raw.json"
+check "slo create (raw)" "$o2" slo create -f "${work}/slo-raw.json" --folder cli_obj
+fails "slo create of a taken name" "already exists" "$o2" slo create -f "${work}/slo-raw.json" --folder cli_obj
+check "slo delete (raw)" "$o2" slo delete cli_obj_slo_raw
+fails "slo get after delete" "not found" "$o2" slo get cli_obj_slo_raw
+
+if [[ "$synthetics" == on ]]; then
+  expect "synthetic locations" '[.[].id] | index("aws-us-east-1")' "$o2" synthetic locations
+  expect "synthetic list" '.[] | select(.name == "cli_obj_check") | .enabled == false and .target == "https://example.com/cli-e2e"' "$o2" synthetic list
+  syn_id="$("$o2" synthetic list -o json | jq -r '.[] | select(.name == "cli_obj_check") | .id')"
+  if api "/api/default/synthetics/${syn_id}" | jq -e --arg p "$syn_pass" '.auth.username == "e2e-user" and .auth.password == $p' >/dev/null; then
+    ok "the Secret's credentials reached the server"
+  else
+    bad "synthetic auth on the server is not the Secret's"
+  fi
+  "$o2" synthetic get cli_obj_check -o json >"${work}/check.json" 2>"${work}/err"
+  if grep -q "$syn_pass" "${work}/check.json"; then bad "synthetic get printed the password"; elif grep -q REDACTED_BY_O2_EXPORT "${work}/check.json"; then ok "synthetic get shows a placeholder, never the password"; else bad "synthetic get: $(head -c 300 "${work}/check.json")"; fi
+  jq '.description = "raw v2"' "${work}/check.json" >"${work}/check2.json"
+  check "synthetic update (raw, placeholder kept)" "$o2" synthetic update cli_obj_check -f "${work}/check2.json"
+  if api "/api/default/synthetics/${syn_id}" | jq -e --arg p "$syn_pass" '.description == "raw v2" and .auth.password == $p and .enabled == false' >/dev/null; then
+    ok "the update kept the server's password and ID"
+  else
+    bad "synthetic after update: $(api "/api/default/synthetics/${syn_id}" | jq -c '{description, enabled}')"
+  fi
+  jq '.name = "cli_obj_check_raw" | del(.id)' "${work}/check.json" >"${work}/check-raw.json"
+  fails "synthetic create with a placeholder is refused" "REDACTED_BY_O2_EXPORT" "$o2" synthetic create -f "${work}/check-raw.json"
+  check "synthetic disable" "$o2" synthetic disable cli_obj_check
+  check "synthetics folder (move target)" "$o2" folder create cli_obj_syn2 --type synthetics
+  check "synthetic move" "$o2" synthetic move cli_obj_check --to-folder cli_obj_syn2
+  expect "synthetic moved and kept its ID" ".[] | select(.name == \"cli_obj_check\") | .id == \"${syn_id}\"" "$o2" synthetic list --folder cli_obj_syn2
+  "$o2" synthetic get cli_obj_check -o crd >"${work}/check.yaml" 2>"${work}/err" && ok "synthetic get -o crd" || bad "synthetic get -o crd: $(cat "${work}/err")"
+  if grep -q "$syn_pass" "${work}/check.yaml" || ! grep -q "name: REDACTED_BY_O2_EXPORT" "${work}/check.yaml"; then bad "the synthetic export: $(cat "${work}/check.yaml")"; else ok "the synthetic export names its Secret as a placeholder"; fi
+  check "diff of the exported synthetic: exit 0" "$o2" diff -f "${work}/check.yaml" --crd
+  sed -e 's/  name: cli_obj_check$/  name: cli_obj_check\n  description: crd v3/' -e '/^  description: raw v2$/d' "${work}/check.yaml" >"${work}/check3.yaml"
+  check "apply of a changed export keeps the server's password" "$o2" apply -f "${work}/check3.yaml" --crd
+  if api "/api/default/synthetics/${syn_id}" | jq -e --arg p "$syn_pass" '.description == "crd v3" and .auth.password == $p' >/dev/null; then ok "credentials kept through the export"; else bad "synthetic after apply"; fi
+else
+  echo "skip    synthetics: ${synthetics}"
+fi
+
+check "export composites, SLOs and synthetics" "$o2" export --kind composite-alert,slo,synthetic --name-prefix cli_obj --dir "${work}/obj-crds"
+for want in composite-alerts:1 slos:2; do
+  n="$(find "${work}/obj-crds/${want%%:*}" -name '*.yaml' 2>/dev/null | wc -l | tr -d ' ')"
+  if [[ "$n" -eq "${want##*:}" ]]; then ok "export wrote ${n} ${want%%:*}"; else bad "export wrote ${n} ${want%%:*}, want ${want##*:}"; fi
+done
+if grep -rq "$syn_pass" "${work}/obj-crds"; then bad "the export holds a credential"; else ok "no credential in the export"; fi
+check "diff of the export: exit 0" "$o2" diff -f "${work}/obj-crds" --crd
+check "delete the composite" "$o2" alert composite delete cli_obj_combo
+check "delete the alert SLO" "$o2" slo delete cli_obj_slo_alert
+check "delete the count SLO" "$o2" slo delete cli_obj_slo_count
+if [[ "$synthetics" == on ]]; then check "delete the synthetic" "$o2" synthetic delete cli_obj_check; fi
+check "delete composite child a" "$o2" delete alert cli_obj_kid_a
+check "delete composite child b" "$o2" delete alert cli_obj_kid_b
 
 echo "--- rate-limit retries"
 check "--max-retries 3 still lists" "$o2" list template --max-retries 3

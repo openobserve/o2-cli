@@ -1,6 +1,6 @@
 ---
 name: openobserve-cli
-description: Drive the o2 command-line interface for OpenObserve to create, list, inspect, update, move, enable, disable, pause, test and delete dashboards, alerts, alert templates, destinations, pipelines, VRL functions, folders, stream settings, saved views, reports and organizations; configure profiles and OPENOBSERVE_* environment variables; choose between raw API JSON and operator CRD YAML files; import Prometheus alerting rules; and decode o2 and OpenObserve API errors. Use whenever a task mentions the o2 CLI, an `o2 ...` command, ~/.o2/config.yaml, or scripting OpenObserve from a shell or CI job.
+description: Drive the o2 command-line interface for OpenObserve to create, list, inspect, update, move, enable, disable, pause, test and delete dashboards, alerts, alert templates, destinations, pipelines, VRL functions, folders, stream settings, saved views, reports, composite alerts, SLOs, synthetic checks and organizations; configure profiles and OPENOBSERVE_* environment variables; choose between raw API JSON and operator CRD YAML files; import Prometheus alerting rules; and decode o2 and OpenObserve API errors. Use whenever a task mentions the o2 CLI, an `o2 ...` command, ~/.o2/config.yaml, or scripting OpenObserve from a shell or CI job.
 ---
 
 # OpenObserve CLI (`o2`)
@@ -63,6 +63,9 @@ Every resource command has two equivalent forms: `o2 <verb> <resource>` and
 | `o2 export --kind alert,dashboard --dir ./crds` | Write existing objects as operator CRDs (read-only) |
 | `o2 stream update-settings NAME -f settings.json` | Change a stream's retention, keys and index fields |
 | `o2 saved-view list`, `o2 report list` | Saved explorer views and scheduled dashboard reports |
+| `o2 alert composite create -f composite.yaml --crd` | Composite alert over child alerts (`alertRef` or `alertId`) |
+| `o2 slo list`, `o2 slo enable NAME`, `o2 slo move NAME --to-folder F` | Service level objectives |
+| `o2 synthetic list`, `o2 synthetic locations` | Synthetic checks and the locations they probe from |
 | `o2 apply -f ./crds --crd [--dry-run]` | Create or update from files in dependency order; unchanged objects are left alone |
 | `o2 diff -f ./crds --crd` | Field-level comparison with the server; exit 0 same, 1 different, 2 error |
 | `o2 pipeline pause NAME` / `resume NAME` | Disable or enable a pipeline |
@@ -129,6 +132,11 @@ Task-by-task recipes: [commands-by-task](references/commands-by-task.md).
   `{3Nd...} && !{3Ne...}`, with 2 to 10 distinct children.
 - `o2 stream delete` deletes the stream's data and needs `--yes`; never pass it
   without the user asking for that stream to be deleted.
+- Synthetic credentials go in files or stdin, never in flags. `o2 synthetic get`
+  shows them as `REDACTED_BY_O2_EXPORT`; an update keeps the server's value for
+  a placeholder, or fails naming the field when the server does not return it.
+- Deleting an SLO deletes the SLO alerts that watch it; an alert a composite or
+  an SLO uses cannot be deleted first.
 - An alert on a stream with no data fails: `Stream <name> not found`. Ingest
   first.
 - A destination URL must resolve from the server (`Destination URL blocked by

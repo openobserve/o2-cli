@@ -35,6 +35,8 @@ type planner struct {
 	orgs   map[string]string
 	// orgErrs remembers organizations that failed to resolve, so each is asked about once
 	orgErrs map[string]error
+	// refs are the Alert resources and Secrets of the files, which composites, SLOs and synthetics refer to
+	refs *manifestRefs
 }
 
 func newApplyCmd() *cobra.Command {
@@ -122,7 +124,7 @@ func (p *planner) org(docOrg string) (string, error) {
 }
 
 func runApply(files []string, crd, dryRun bool) error {
-	docs, err := loadManifests(files, crd)
+	docs, refs, err := loadApplyDocs(files, crd)
 	if err != nil {
 		return err
 	}
@@ -132,6 +134,7 @@ func runApply(files []string, crd, dryRun bool) error {
 	if err != nil {
 		return err
 	}
+	p.refs = refs
 	failed := 0
 	for _, doc := range docs {
 		if err := applyOne(ctx, p, doc, dryRun); err != nil {
@@ -175,7 +178,7 @@ func applyOne(ctx context.Context, p *planner, doc manifestDoc, dryRun bool) err
 
 // runDiff prints the differences of every document and reports whether any differs or is missing
 func runDiff(files []string, crd bool) (bool, error) {
-	docs, err := loadManifests(files, crd)
+	docs, refs, err := loadApplyDocs(files, crd)
 	if err != nil {
 		return false, err
 	}
@@ -185,6 +188,7 @@ func runDiff(files []string, crd bool) (bool, error) {
 	if err != nil {
 		return false, err
 	}
+	p.refs = refs
 	changed, failed := false, 0
 	for _, doc := range docs {
 		plan, err := p.plan(doc)
@@ -207,6 +211,22 @@ func runDiff(files []string, crd bool) (bool, error) {
 		return changed, fmt.Errorf("%d of %d objects could not be compared", failed, len(docs))
 	}
 	return changed, nil
+}
+
+// loadApplyDocs reads the documents to apply or compare, setting aside the Secrets they refer to
+func loadApplyDocs(files []string, crd bool) ([]manifestDoc, *manifestRefs, error) {
+	docs, err := loadManifests(files, crd)
+	if err != nil {
+		return nil, nil, err
+	}
+	refs, docs, err := collectRefs(docs)
+	if err != nil {
+		return nil, nil, err
+	}
+	if len(docs) == 0 {
+		return nil, nil, fmt.Errorf("%s hold only Secrets; nothing to apply", strings.Join(files, ", "))
+	}
+	return docs, refs, nil
 }
 
 func printDiffs(plan *objectPlan) {
@@ -240,6 +260,12 @@ func (p *planner) plan(doc manifestDoc) (*objectPlan, error) {
 			return p.planFolder(doc)
 		case "alert":
 			return p.planAlert(doc)
+		case "composite-alert":
+			return p.planCompositeAlert(doc)
+		case "slo":
+			return p.planSLO(doc)
+		case "synthetic":
+			return p.planSynthetic(doc)
 		case "pipeline":
 			return p.planPipeline(doc)
 		default:
@@ -247,6 +273,12 @@ func (p *planner) plan(doc manifestDoc) (*objectPlan, error) {
 		}
 	}
 	switch doc.kind.name {
+	case "composite-alert":
+		return p.planCompositeAlertRaw(doc)
+	case "slo":
+		return p.planSLORaw(doc)
+	case "synthetic":
+		return p.planSyntheticRaw(doc)
 	case "template":
 		return p.planTemplateRaw(doc)
 	case "destination":

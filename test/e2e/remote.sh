@@ -106,6 +106,9 @@ snapshot() {
     list_names pipeline "/api/${org}/pipelines" '.list[]?.name'
     list_names saved_view "/api/${org}/savedviews" '.views[]?.view_name'
     list_names report "/api/v2/${org}/reports" '.[]?.name'
+    list_names slo "/api/${org}/slos" '.list[]?.name'
+    list_names folder_synthetics "/api/v2/${org}/folders/synthetics" '.list[]?.name'
+    list_names synthetic "/api/${org}/synthetics?page=0&page_size=1000" '.checks[]?.name'
     local t
     for t in logs metrics traces; do
       list_names "stream_${t}" "/api/${org}/streams?type=${t}&fetchSchema=false" '.list[]?.name'
@@ -124,6 +127,9 @@ teardown() {
   set +e
   echo "--- teardown"
   if [[ -x "${o2:-}" ]]; then
+    "$o2" alert composite delete "${P}_composite" >/dev/null 2>&1
+    for s in "${P}_slo" "${P}_slo_raw"; do "$o2" slo delete "$s" >/dev/null 2>&1; done
+    "$o2" synthetic delete "${P}_synthetic" >/dev/null 2>&1
     for p in "${P}_pipe_raw" "${P}_pipe_crd"; do "$o2" delete pipeline "$p" >/dev/null 2>&1; done
     for a in "${P}_alert_raw" "${P}_alert_crd" "${P}_prom"; do "$o2" delete alert "$a" >/dev/null 2>&1; done
     for f in "${P}_fn_raw" "${P}_fn_crd"; do "$o2" delete function "$f" >/dev/null 2>&1; done
@@ -148,6 +154,11 @@ teardown() {
   fi
   if [[ -s "${work}/before.tsv" ]]; then
     others <"$after" >"${work}/after.other.tsv"
+    # An organization's first SLO makes the server create its internal stream slo_slices; it is not the run's to delete.
+    if [[ -n "${slo_created:-}" ]] && grep -qx $'stream_logs\tslo_slices' "${work}/after.other.tsv" && ! grep -qx $'stream_logs\tslo_slices' "${work}/before.tsv"; then
+      echo "DIFF    the server created its internal stream slo_slices for this run's SLO; left in place (o2e2e never deletes what is not named ${P}*)"
+      grep -vx $'stream_logs\tslo_slices' "${work}/after.other.tsv" >"${work}/after.other.tmp" && mv "${work}/after.other.tmp" "${work}/after.other.tsv"
+    fi
     if [[ -n "$(concurrent <"$after")" ]]; then
       echo "        objects of other o2e2e runs on the server (not touched, not compared):"
       concurrent <"$after" | sed 's/^/          /'
@@ -174,9 +185,16 @@ sweep() {
   body="$(api GET "/api/${org}/pipelines")" && while IFS=$'\t' read -r id name; do
     [[ "$name" == "${P}"* ]] && del "$name" "/api/${org}/pipelines/${id}"
   done < <(jq -r '.list[]? | [.pipeline_id, .name] | @tsv' <<<"$body")
-  body="$(api GET "/api/v2/${org}/alerts")" && while IFS=$'\t' read -r id name folder; do
+  # Composites, then SLOs, go before alerts: the server refuses to delete an alert a composite or an SLO uses.
+  body="$(api GET "/api/${org}/synthetics?page=0&page_size=1000")" && while IFS=$'\t' read -r id name folder; do
+    [[ "$name" == "${P}"* ]] && del "$name" "/api/${org}/synthetics/${id}?folder=${folder}"
+  done < <(jq -r '.checks[]? | [.id, .name, .folder_id] | @tsv' <<<"$body")
+  body="$(api GET "/api/${org}/slos")" && while IFS=$'\t' read -r id name folder; do
+    [[ "$name" == "${P}"* ]] && del "$name" "/api/${org}/slos/${id}?folder=${folder}"
+  done < <(jq -r '.list[]? | [.id, .name, .folder_id] | @tsv' <<<"$body")
+  body="$(api GET "/api/v2/${org}/alerts")" && while IFS=$'\t' read -r _ id name folder; do
     [[ "$name" == "${P}"* ]] && del "$name" "/api/v2/${org}/alerts/${id}?folder=${folder}"
-  done < <(jq -r '.list[]? | [.alert_id, .name, .folder_id] | @tsv' <<<"$body")
+  done < <(jq -r '.list[]? | [(if .alert_type == "composite" then 0 else 1 end), .alert_id, .name, .folder_id] | @tsv' <<<"$body" | sort -n)
   body="$(api GET "/api/v2/${org}/reports")" && while IFS=$'\t' read -r id name; do
     [[ "$name" == "${P}"* ]] && del "$name" "/api/v2/${org}/reports/${id}"
   done < <(jq -r '.[]? | [.report_id, .name] | @tsv' <<<"$body")
@@ -199,7 +217,7 @@ sweep() {
   body="$(api GET "/api/${org}/alerts/templates")" && for name in $(jq -r 'if type == "array" then .[].name else .list[]?.name end' <<<"$body"); do
     [[ "$name" == "${P}"* ]] && del "$name" "/api/${org}/alerts/templates/${name}"
   done
-  for t in alerts dashboards reports; do
+  for t in alerts dashboards reports synthetics; do
     body="$(api GET "/api/v2/${org}/folders/${t}")" && while IFS=$'\t' read -r id name; do
       [[ "$name" == "${P}"* ]] && del "$name" "/api/v2/${org}/folders/${t}/${id}"
     done < <(jq -r '.list[]? | [.folderId, .name] | @tsv' <<<"$body")
@@ -485,6 +503,170 @@ rm -f "${work}/out"
 check "--max-rps 2 still lists" "$o2" list template --max-rps 2
 fails "--max-rps out of range" "from 0 to 10000" "$o2" list template --max-rps 20000
 
+# ours FILE: every object an apply or diff printed must belong to the run, or the run stops before writing anything
+ours_only() {
+  local foreign
+  foreign="$(sed -nE 's/^(would create|would update|created|updated|unchanged) [a-z-]+\/([^ ]+).*/\2/p; s/^[a-z-]+\/([^ :]+)[ :].*/\1/p' "$1" | grep -v "^${P}" || true)"
+  if [[ -n "$foreign" ]]; then echo "SAFETY: apply or diff named objects outside the run: $(head -3 <<<"$foreign" | tr '\n' ' ')" >&2; exit 1; fi
+}
+
+echo "--- composite alerts (disabled; the children are the run's two alerts)"
+render composite.yaml composite.yaml v1 "${P}_alerts_a" "s/__RAW__/${raw_id}/"
+guard "${P}_composite" || exit 1
+{ cat "${work}/alert2.yaml"; echo "---"; cat "${work}/composite.yaml"; } >"${work}/composite-bundle.yaml"
+check "composite create (CRD; one child by alertRef to the run's Alert document)" "$o2" alert composite create -f "${work}/composite-bundle.yaml" --crd
+comp="$(alert_json "${P}_composite" || true)"
+comp_id="$(jq -r '.alert_id // empty' <<<"${comp:-null}")"
+if jq -e --arg f "${P}_alerts_a" '.alert_type == "composite" and .enabled == false and .folder_name == $f' <<<"${comp:-null}" >/dev/null; then
+  ok "the composite is on the server, disabled, in ${P}_alerts_a"
+else
+  bad "composite on the server: $(jq -c '{alert_type,enabled,folder_name}' <<<"${comp:-null}")"
+fi
+if "$o2" alert composite get "${P}_composite" -o json >"${work}/out" 2>"${work}/err" &&
+  jq -e --arg e "({${raw_id}} && (!{${crd_id}}))" '.composite_condition.expression == $e and (.children | length) == 2' "${work}/out" >/dev/null; then
+  ok "composite get: the expression names the run's two alerts by ID"
+else
+  bad "composite get: $(head -c 300 "${work}/out") $(tail -n 2 "${work}/err")"
+fi
+if "$o2" alert references "${P}_alert_raw" -o json >"${work}/out" 2>"${work}/err" && jq -e --arg id "$comp_id" '[.references[].alert_id] | index($id)' "${work}/out" >/dev/null; then
+  ok "alert references lists the composite"
+else
+  bad "alert references: $(head -c 200 "${work}/out") $(tail -n 2 "${work}/err")"
+fi
+fails "deleting a child the composite uses is refused" "composite|child_referenced" "$o2" delete alert "${P}_alert_crd"
+fails "composite create of a taken name" "already exists" "$o2" alert composite create -f "${work}/composite-bundle.yaml" --crd
+check "composite get -o crd" "$o2" alert composite get "${P}_composite" -o crd
+cp "${work}/out" "${work}/composite-crd.yaml"
+check "diff of the exported composite: exit 0" "$o2" diff -f "${work}/composite-crd.yaml" --crd
+ours_only "${work}/out"
+"$o2" alert composite get "${P}_composite" -o json 2>/dev/null | jq 'del(.id, .children, .evaluation, .scheduler_job_present) | .description = "o2 e2e raw v2, disabled"' >"${work}/composite-raw.json"
+check "composite update (raw)" "$o2" alert composite update "${P}_composite" -f "${work}/composite-raw.json"
+server "the composite kept its ID, took the description, stayed disabled" ".list | map(select(.name == (\$p + \"_composite\")))[0] | .alert_id == \"${comp_id}\" and .enabled == false and .description == \"o2 e2e raw v2, disabled\"" "/api/v2/${org}/alerts"
+rc=0; "$o2" diff -f "${work}/composite-crd.yaml" --crd >"${work}/out" 2>"${work}/err" || rc=$?
+ours_only "${work}/out"
+if [[ $rc -eq 1 ]] && grep -q "spec.description: server" "${work}/out"; then ok "diff of the old export names the description: exit 1"; else bad "composite diff: rc=${rc} $(cat "${work}/out")"; fi
+check "apply of the export restores it in place" "$o2" apply -f "${work}/composite-crd.yaml" --crd
+ours_only "${work}/out"
+if grep -q "^updated composite-alert/${P}_composite (${comp_id})" "${work}/out"; then ok "apply updated the composite in place"; else bad "composite apply: $(cat "${work}/out")"; fi
+check "composite delete" "$o2" alert composite delete "${P}_composite"
+fails "composite get after delete" "not found" "$o2" alert composite get "${P}_composite"
+fails "composite get of a plain alert" "not a composite alert" "$o2" alert composite get "${P}_alert_raw"
+
+echo "--- SLOs (writes only where the account may also read, update and delete them, and never on Cloud or Enterprise)"
+rc=0; "$o2" slo list -o json >"${work}/out" 2>"${work}/err" || rc=$?
+if [[ $rc -eq 0 ]]; then
+  ok "slo list: $( [[ -s "${work}/out" ]] && jq 'length' "${work}/out" || echo 0) SLOs (read-only)"
+  first_slo="$( [[ -s "${work}/out" ]] && jq -r '.[0].id // empty' "${work}/out" || true)"
+  if [[ -n "$first_slo" ]]; then
+    check "slo get of an existing SLO (read-only; read from the list when by-ID reads are refused)" "$o2" slo get "$first_slo" -o json
+    check "slo get -o crd of an existing SLO (read-only)" "$o2" slo get "$first_slo" -o crd
+  fi
+else
+  bad "slo list: $(tail -n 1 "${work}/err")"
+fi
+slo_probe="$(api GET "/api/${org}/slos/o2e2e-preflight-missing?folder=default" >/dev/null 2>&1; echo "$api_status")"
+if [[ "$edition" == opensource && "$slo_probe" == 404 ]]; then
+  render slo.yaml slo1.yaml v1 "${P}_slo_a"; render slo.yaml slo2.yaml v2 "${P}_slo_a"
+  guard "${P}_slo" || exit 1
+  slo_created=1
+  check "slo create (CRD) into a new folder" "$o2" slo create -f "${work}/slo1.yaml" --crd
+  slo_id="$("$o2" slo list -o json 2>/dev/null | jq -r --arg n "${P}_slo" '.[]? | select(.name == $n) | .id')"
+  server "the SLO is on the server, disabled, over the run's stream" ".list | map(select(.name == (\$p + \"_slo\")))[0] | .enabled == false and .config.source.query.stream == (\$p + \"_logs\")" "/api/${org}/slos"
+  check "slo enable (the run's SLO; it has no alerts)" "$o2" slo enable "${P}_slo"
+  server "the SLO is measuring" ".list | map(select(.name == (\$p + \"_slo\")))[0].enabled == true" "/api/${org}/slos"
+  check "slo disable" "$o2" slo disable "${P}_slo"
+  server "the SLO is paused" ".list | map(select(.name == (\$p + \"_slo\")))[0].enabled == false" "/api/${org}/slos"
+  check "slo update (CRD)" "$o2" slo update -f "${work}/slo2.yaml" --crd
+  server "the SLO kept its ID and took the description" ".list | map(select(.name == (\$p + \"_slo\")))[0] | .id == \"${slo_id}\" and (.description | contains(\"v2\"))" "/api/${org}/slos"
+  check "alerts folder of the run (SLO move target)" "$o2" folder create "${P}_slo_b" --type alerts
+  check "slo move" "$o2" slo move "${P}_slo" --to-folder "${P}_slo_b"
+  check "slo groups" "$o2" slo groups "${P}_slo"
+  check "slo get -o crd" "$o2" slo get "${P}_slo" -o crd
+  cp "${work}/out" "${work}/slo-crd.yaml"
+  check "diff of the exported SLO: exit 0" "$o2" diff -f "${work}/slo-crd.yaml" --crd
+  ours_only "${work}/out"
+  rc=0; "$o2" diff -f "${work}/slo2.yaml" --crd >"${work}/out" 2>"${work}/err" || rc=$?
+  ours_only "${work}/out"
+  if [[ $rc -eq 1 ]] && grep -q "spec.folderName: server \"${P}_slo_b\", file \"${P}_slo_a\"" "${work}/out"; then ok "diff names the moved folder: exit 1"; else bad "slo diff: rc=${rc} $(cat "${work}/out")"; fi
+  check "apply moves the SLO back" "$o2" apply -f "${work}/slo2.yaml" --crd
+  ours_only "${work}/out"
+  server "the SLO is back in ${P}_slo_a with its ID" ".list | map(select(.name == (\$p + \"_slo\")))[0].id == \"${slo_id}\"" "/api/${org}/slos"
+  "$o2" slo get "${P}_slo" -o json 2>/dev/null | jq --arg n "${P}_slo_raw" '.name = $n | del(.id)' >"${work}/slo-raw.json"
+  guard "${P}_slo_raw" || exit 1
+  check "slo create (raw)" "$o2" slo create -f "${work}/slo-raw.json" --folder "${P}_slo_a"
+  check "slo delete (raw)" "$o2" slo delete "${P}_slo_raw"
+  check "slo delete" "$o2" slo delete "${P}_slo"
+  fails "slo get after delete" "not found" "$o2" slo get "${P}_slo"
+else
+  echo "DIFF    slo: no SLO is created here (build_type=${edition}; GET of a missing SLO by ID answered ${slo_probe}, 404 means the account may manage SLOs by ID)"
+fi
+
+echo "--- synthetic checks (disabled, https://example.com only, the run's folders only)"
+syn_loc=""
+rc=0; "$o2" synthetic locations -o json >"${work}/out" 2>"${work}/err" || rc=$?
+if [[ $rc -eq 0 ]]; then
+  syn_loc="$( [[ -s "${work}/out" ]] && jq -r '[.[] | select(.kind == "public" and .enabled and .status == "online" and ((.types // []) | index("http")))][0].id // empty' "${work}/out" || true)"
+  ok "synthetic locations: $( [[ -s "${work}/out" ]] && jq 'length' "${work}/out" || echo 0) (online public http location: ${syn_loc:-none})"
+elif grep -q "switched off" "${work}/err"; then
+  ok "synthetics are switched off here, and the CLI says so"
+else
+  bad "synthetic locations: $(tail -n 1 "${work}/err")"
+fi
+check "synthetic list (read-only)" "$o2" synthetic list -o json
+if [[ -n "$syn_loc" ]]; then
+  syn_pass="o2e2e-$(printf '%04x%04x' $((RANDOM)) $((RANDOM)))"
+  render synthetic.yaml syn1.yaml v1 "${P}_syn_a" "s/__LOC__/${syn_loc}/; s/__PASS__/${syn_pass}/"
+  guard "${P}_synthetic" || exit 1
+  check "synthetic create (CRD; credentials from the Secret document)" "$o2" synthetic create -f "${work}/syn1.yaml" --crd
+  syn_id="$("$o2" synthetic list -o json 2>/dev/null | jq -r --arg n "${P}_synthetic" '.[]? | select(.name == $n) | .id')"
+  server "the check is on the server, disabled, targeting example.com" ".enabled == false and (.target | startswith(\"https://example.com/\")) and .name == (\$p + \"_synthetic\") and .auth.type == \"basic\"" "/api/${org}/synthetics/${syn_id}"
+  stored_pw="$(api GET "/api/${org}/synthetics/${syn_id}" | jq -r '.auth.password // ""')"
+  if [[ "$stored_pw" == "$syn_pass" ]]; then syn_reads=clear; else syn_reads=redacted; echo "DIFF    synthetic: GET by ID does not return the password (it answers it redacted), so updates cannot keep a placeholder"; fi
+  unset stored_pw
+  check "synthetic get -o json" "$o2" synthetic get "${P}_synthetic" -o json
+  if grep -q "$syn_pass" "${work}/out"; then bad "synthetic get printed the password"; else ok "synthetic get never prints the password"; fi
+  cp "${work}/out" "${work}/syn.json"
+  jq '.description = "o2 e2e raw v2, disabled: never runs"' "${work}/syn.json" >"${work}/syn2.json"
+  if [[ "$syn_reads" == clear ]]; then
+    check "synthetic update (raw; the placeholder keeps the server's password)" "$o2" synthetic update "${P}_synthetic" -f "${work}/syn2.json"
+    server "the check kept its ID and password, took the description, stayed disabled" ".id == \"${syn_id}\" and .enabled == false and .auth.password == \"${syn_pass}\" and (.description | contains(\"raw v2\"))" "/api/${org}/synthetics/${syn_id}"
+  else
+    fails "synthetic update with a placeholder the server cannot fill is refused" "auth.password" "$o2" synthetic update "${P}_synthetic" -f "${work}/syn2.json"
+  fi
+  jq --arg n "${P}_synthetic_raw" '.name = $n | del(.id)' "${work}/syn.json" >"${work}/syn-raw.json"
+  fails "synthetic create with a placeholder is refused before any request" "REDACTED_BY_O2_EXPORT" "$o2" synthetic create -f "${work}/syn-raw.json"
+  check "synthetic disable (stays disabled)" "$o2" synthetic disable "${P}_synthetic"
+  server "the check is disabled" ".enabled == false" "/api/${org}/synthetics/${syn_id}"
+  check "synthetics folder of the run (move target)" "$o2" folder create "${P}_syn_b" --type synthetics
+  check "synthetic move" "$o2" synthetic move "${P}_synthetic" --to-folder "${P}_syn_b"
+  check "synthetic list --folder ${P}_syn_b" "$o2" synthetic list --folder "${P}_syn_b" -o json
+  if jq -e --arg id "$syn_id" '[.[].id] | index($id)' "${work}/out" >/dev/null; then ok "the moved check kept its ID ${syn_id}"; else bad "check ${syn_id} not in ${P}_syn_b"; fi
+  check "synthetic get -o crd" "$o2" synthetic get "${P}_synthetic" -o crd
+  cp "${work}/out" "${work}/syn-crd.yaml"
+  if grep -q "$syn_pass" "${work}/syn-crd.yaml" || ! grep -q "name: REDACTED_BY_O2_EXPORT" "${work}/syn-crd.yaml"; then bad "the exported check holds a credential or no placeholder"; else ok "the exported check names its Secret as a placeholder"; fi
+  check "diff of the exported check: exit 0" "$o2" diff -f "${work}/syn-crd.yaml" --crd
+  ours_only "${work}/out"
+  check "apply of the exported check changes nothing" "$o2" apply -f "${work}/syn-crd.yaml" --crd
+  ours_only "${work}/out"
+  if grep -q "^unchanged synthetic/${P}_synthetic" "${work}/out"; then ok "the check is unchanged"; else bad "synthetic apply: $(cat "${work}/out")"; fi
+  check "apply of the Secret file moves it back and sends the Secret's password" "$o2" apply -f "${work}/syn1.yaml" --crd
+  ours_only "${work}/out"
+  server "the check is back in ${P}_syn_a with its ID, disabled" ".id == \"${syn_id}\" and .enabled == false" "/api/${org}/synthetics/${syn_id}"
+  check "synthetic delete" "$o2" synthetic delete "${P}_synthetic"
+  fails "synthetic get after delete" "not found" "$o2" synthetic get "${P}_synthetic"
+else
+  echo "DIFF    synthetic: no check is created here (no online public location probes http)"
+fi
+
+echo "--- export of composites, SLOs and synthetics (read-only, every object of the organization)"
+check "export --kind composite-alert,slo,synthetic (read-only)" "$o2" export --kind composite-alert,slo,synthetic --dir "${work}/obj-crds" --config-ref e2e
+for k in composite-alerts slos synthetics; do
+  echo "        exported ${k}: $(find "${work}/obj-crds/${k}" -name '*.yaml' 2>/dev/null | wc -l | tr -d ' ')"
+done
+if grep -rhE '^ +(password|token): ' "${work}/obj-crds" >/dev/null 2>&1; then bad "an exported object holds a password or token field"; else ok "no exported object holds a password or token field"; fi
+if grep -rh -A2 'secretRef:\|valueFrom:' "${work}/obj-crds" 2>/dev/null | grep -E '^ +name: ' | grep -vq 'REDACTED_BY_O2_EXPORT'; then bad "an exported Secret reference is not the placeholder"; else ok "every exported Secret reference is the placeholder"; fi
+rm -rf "${work}/obj-crds"
+
 echo "--- Prometheus rules"
 render rules.yaml rules.yaml
 check "import-prometheus --dry-run" "$o2" alert import-prometheus -f "${work}/rules.yaml" --destination "${P}_dst_raw" --dry-run
@@ -507,12 +689,6 @@ fails "unknown organization" "." "$o2" list template --org "${P}_noorg"
 # A made-up user, so no real account collects a failed login.
 fails "unknown credentials" "401|403|authentication|Unauthorized" env OPENOBSERVE_USERNAME="${P}@example.com" OPENOBSERVE_PASSWORD="${P}-wrong" "$o2" list template
 
-# ours FILE: every object an apply or diff printed must belong to the run, or the run stops before writing anything
-ours_only() {
-  local foreign
-  foreign="$(sed -nE 's/^(would create|would update|created|updated|unchanged) [a-z-]+\/([^ ]+).*/\2/p; s/^[a-z-]+\/([^ :]+)[ :].*/\1/p' "$1" | grep -v "^${P}" || true)"
-  if [[ -n "$foreign" ]]; then echo "SAFETY: apply or diff named objects outside the run: $(head -3 <<<"$foreign" | tr '\n' ' ')" >&2; exit 1; fi
-}
 
 echo "--- streams (only the run's; no existing stream is updated or deleted)"
 check "stream list --type logs --name-prefix (read-only)" "$o2" stream list --type logs --name-prefix "$P" -o json

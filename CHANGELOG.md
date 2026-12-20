@@ -104,6 +104,27 @@ source now lives in this repository.
 - `o2 export`, `o2 apply` and `o2 diff` handle `Stream` and `SavedView` CRDs:
   streams are applied first and saved views last, and a stream's settings that
   a file leaves out keep their value.
+- **`o2 alert composite create|update|get|delete`** manages composite alerts
+  from raw API JSON (expression over child alert IDs) or `CompositeAlert` CRDs,
+  whose children are an `alertId` or an `alertRef` to an `Alert` document in the
+  same file. `get -o crd` names the children by alert ID.
+- **`o2 slo list|get|create|update|delete|enable|disable|move|groups`** manages
+  service level objectives (count, time-slice and alert indicators) from raw
+  API JSON or `SLO` CRDs. `get` reads the SLO from the list when the account may
+  not read SLOs by ID.
+- **`o2 synthetic list|get|create|update|delete|enable|disable|move|locations`**
+  manages synthetic checks. Credentials come only from files or stdin: raw JSON,
+  or with `--crd` the Kubernetes `Secret` documents a `Synthetic` names. `get`
+  never prints credentials (they show as `REDACTED_BY_O2_EXPORT`), and an
+  update keeps the server's value for a credential that still holds the
+  placeholder, or refuses when the server does not return it.
+- `o2 export`, `o2 apply` and `o2 diff` handle `CompositeAlert`, `SLO` and
+  `Synthetic` CRDs. Composite alerts are no longer skipped by `o2 export`; they
+  are exported as `CompositeAlert`. Synthetic credentials are exported as
+  placeholders. Kinds a server does not have (synthetics switched off) are
+  skipped with a warning unless `--kind` names them. `Secret` documents in
+  `apply`/`diff` files are only read, never applied.
+- `o2 diff` prints values such as `&&` unescaped.
 
 ### Fixed
 

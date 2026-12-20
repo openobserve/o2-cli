@@ -83,8 +83,8 @@ an open-source or Enterprise server, or in the Cloud UI.
 ### `<command> requires OpenObserve Enterprise`
 
 The server answered 403 "Not Supported": the feature exists only in OpenObserve Enterprise. Every resource the CLI
-manages (dashboards, alerts, templates, destinations, pipelines, functions, folders, streams, saved views, reports,
-organizations) works on the
+manages (dashboards, alerts, composite alerts, SLOs, synthetic checks, templates, destinations, pipelines, functions,
+folders, streams, saved views, reports, organizations) works on the
 open source edition; this error appears only for settings or features inside a file that need Enterprise.
 
 ### `organization 'x' not found` or `is ambiguous`
