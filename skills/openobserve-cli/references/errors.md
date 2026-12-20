@@ -1,8 +1,14 @@
 # Errors
 
 Every failure is one stderr line, `❌ Error: <message>`, and exit code 1. The
-message usually ends with the server's own response. Match on the fragments
-below.
+message usually ends with the server's own response. When the refused request
+carried credentials (destinations, synthetics, fleet configurations, cipher
+keys, users, service accounts, ingestion tokens, incident integrations,
+on-call, or any body with a recognised credential), the response is replaced
+by `server reply withheld because the request carried credentials (HTTP <status>;
+...)`, which keeps only the status, an enumerated code, the trace ID, a fixed
+OpenObserve message and the request field names the reply mentions. Match on
+the fragments below.
 
 ## Before any request
 
@@ -59,6 +65,8 @@ below.
 | `error[E...]` VRL compiler output | The function does not compile | Fix the VRL; `error[E103]` needs `!` or `, err =` on fallible calls |
 | `(status 429)` | Rate limited | The client retries with backoff (`--max-retries`, default 5); lower `--max-rps` |
 | `the retry count must be from 0 to 100` | Bad `--max-retries` or `OPENOBSERVE_MAX_RETRIES` | Fix the value |
+| `server reply withheld because the request carried credentials` | A credential-bearing write was refused; its reply may quote the request | Check the named fields; `O2_SHOW_SERVER_ERRORS=true` prints the reply with recognised credentials removed, so keep that output out of logs |
+| `OpenObserve refuses the yaml`, `refuses this configuration ... N errors` | Collector YAML failed validation; the findings may quote it | `o2 fleet config validate -f FILE` lists them |
 | `still holds REDACTED_BY_O2_EXPORT` | Creating a destination from an export | Put the real header, metadata or URL value in the file |
 | `... differs from the server's endpoint (scheme, host, port or user name)` | An exported file's URL, target or collector endpoint was edited while a placeholder was left | Put the real credential in the file; the server's is never sent to another endpoint |
 | `cannot tell which kind of object this is` | `o2 apply`/`diff` on a raw JSON file of no known kind | Use `--crd` for CRD YAML, or the resource's own create command |

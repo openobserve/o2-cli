@@ -119,14 +119,18 @@ o2 export --kind composite-alert,slo,synthetic --dir ./crds
 Streams are exported with their settings: every switch, and the retention, query range, partition keys and field
 lists that are set. A retention of 0 (the server's default) is left out, so applying the file keeps the target's.
 
-Credentials are never exported. Every destination header value, metadata values that may be keys (all but the
-server's known plain ones, such as `severity`), and passwords, tokens and Slack or Teams webhook paths in URLs are
-replaced by `REDACTED_BY_O2_EXPORT`, with a comment on the field:
+Credentials the export recognises are withheld. Redaction is classification-based: every destination header value,
+metadata values that may be keys (all but the server's known plain ones, such as `severity`), and passwords, tokens
+and Slack or Teams webhook paths in URLs are replaced by `REDACTED_BY_O2_EXPORT`, with a comment on the field:
 
 ```yaml
 headers:
   Authorization: REDACTED_BY_O2_EXPORT # secret not exported: put the real header value here; ...
 ```
+
+A credential in a field or a custom collector component under a name the classifiers do not recognise is exported
+as it is, so review exported files before sharing or committing them. `${env:...}` and `${file:...}` references are
+exported as they are and compared exactly.
 
 `o2 apply` keeps the server's value for a field that still holds the placeholder, so an exported file can be
 changed and applied back. Creating a destination from such a file is refused until the real value is in it.
@@ -136,7 +140,8 @@ Composite alerts are exported as `CompositeAlert`, their children named by alert
 name), so the file applies to the same organization; for another one, replace the IDs with `alertRef`s to the `Alert`
 documents. SLOs are exported as `SLO`; an alert indicator names its alert by ID. Synthetic checks are exported as
 `Synthetic`: the Secrets of their credentials (auth, cookie and variable values) are named `REDACTED_BY_O2_EXPORT`,
-and header values in their config are replaced by it. On an update, a credential whose Secret is the placeholder or
+and header values in their config, and the password and credential query values of their target URL, are replaced
+by it. A withheld target URL credential is filled in again only while the target keeps its origin. On an update, a credential whose Secret is the placeholder or
 is not in the files keeps the server's value when the server returns it; a server that never returns credentials
 refuses the update and names the field. To create the check, name real Secrets and add them to the files as
 Kubernetes `Secret` documents (`data` or `stringData`); `o2 apply` reads them and never applies them.
@@ -159,7 +164,8 @@ o2 apply -f alert.json -f dashboard.json      # raw API JSON; the kind is told f
 
 `o2 diff` compares the fields an apply would write. A field the file leaves out is not reported when an update keeps
 the server's value for it (an alert's optional settings such as tags or runbook URL, a destination's output format)
-or when the server fills it in (most of a dashboard's or pipeline node's settings). Secret values are never printed.
+or when the server fills it in (most of a dashboard's or pipeline node's settings). Values the export's classifiers
+recognise as credentials are shown as `REDACTED_BY_O2_EXPORT`; one they do not recognise is shown as it is.
 
 ## Moving resources between environments
 

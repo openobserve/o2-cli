@@ -15,8 +15,10 @@ SSH and browser probes run on a schedule from the locations 'o2 synthetic
 locations' lists. Checks live in synthetics folders; names need not be unique,
 so a name several checks share needs --folder or the check ID.
 
-Credentials are read only from files or stdin, never from flags, and are never
-printed: get and export show REDACTED_BY_O2_EXPORT in their place. Files are
+Credentials are read only from files or stdin, never from flags. Get and
+export show REDACTED_BY_O2_EXPORT for the credentials they recognise (auth,
+cookies, variables, config header values, target URL passwords and credential
+query values). Files are
 raw API JSON or, with --crd, Synthetic CRD YAML whose secretRef and valueFrom
 name Kubernetes Secret documents given in the same file.
 
@@ -48,7 +50,7 @@ commands then say so.
 * [o2 synthetic delete](o2_synthetic_delete.md)	 - Delete a synthetic check
 * [o2 synthetic disable](o2_synthetic_disable.md)	 - Pause a synthetic check, keeping its configuration
 * [o2 synthetic enable](o2_synthetic_enable.md)	 - Run a synthetic check on its schedule
-* [o2 synthetic get](o2_synthetic_get.md)	 - Show a synthetic check; credentials are never printed
+* [o2 synthetic get](o2_synthetic_get.md)	 - Show a synthetic check, its credentials redacted
 * [o2 synthetic list](o2_synthetic_list.md)	 - List synthetic checks
 * [o2 synthetic locations](o2_synthetic_locations.md)	 - List the locations checks can probe from
 * [o2 synthetic move](o2_synthetic_move.md)	 - Move a synthetic check to another synthetics folder, keeping its ID

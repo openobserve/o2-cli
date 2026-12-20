@@ -122,6 +122,7 @@ func newClient(prof *config.Profile) *openobserve.Client {
 		client.RateLimiter = rateOverride
 	}
 	client.MaxRetries = retriesOverride
+	guardReplies(client)
 	applyReadOnly(client)
 	return client
 }

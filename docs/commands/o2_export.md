@@ -21,17 +21,21 @@ to stdout as multi-document YAML; with --dir each object is written to
 DIR/<kind>/<name>.yaml (mode 0600).
 
 Settings at their server default are left out, so applying the file keeps
-whatever the server holds for them. Credentials are never exported: destination
-headers, metadata values that may be keys, and passwords or tokens in URLs are
-replaced by REDACTED_BY_O2_EXPORT, with a comment on the field. 'o2 apply'
-keeps the server's value for a field that still holds the placeholder and
-refuses to create a destination that does. It also refuses to keep one when
+whatever the server holds for them. Redaction is classification-based:
+destination headers, metadata values that may be keys, and passwords or tokens
+in URLs are replaced by REDACTED_BY_O2_EXPORT, with a comment on the field. A
+credential under a name the classifiers do not recognise, such as in a custom
+collector component, is exported as it is, so review the files before sharing
+them. 'o2 apply' keeps the server's value for a field that still holds the
+placeholder and refuses to create a destination that does. It also refuses to keep one when
 the object's endpoint changed (a URL's scheme, host, port or user name; a
 synthetic's target, port, step URLs or cookie domain; any endpoint of collector
-YAML), so a credential never goes to another host. Synthetic checks name the Secrets
-of their credentials (auth, cookies, variables) as REDACTED_BY_O2_EXPORT, and
-header values in their config are replaced by it. Composite alerts are
-exported as CompositeAlert, their children named by alert ID; SLOs as SLO.
+YAML; ${env:...} and ${file:...} references are compared exactly), so a
+withheld credential is not filled into another host. Synthetic checks name the
+Secrets of their credentials (auth, cookies, variables) as
+REDACTED_BY_O2_EXPORT, and header values in their config and the password and
+credential query values of their target URL are replaced by it. Composite
+alerts are exported as CompositeAlert, their children named by alert ID; SLOs as SLO.
 Kinds a server does not have (synthetics switched off) are skipped with a
 warning unless --kind names them, and objects no CRD can express are skipped
 with a warning.

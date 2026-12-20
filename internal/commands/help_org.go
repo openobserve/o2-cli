@@ -99,7 +99,9 @@ what the fleet runs, and the server starts a rollout to it.`
 keys naming a password, token, secret or API key, Datadog api.key, inline TLS
 keys, and Authorization or -key headers, are shown as REDACTED_BY_O2_EXPORT unless --show-secrets is given;
 ${env:...} and ${file:...} references are shown as they are. Every document of multi-document YAML is
-redacted.`
+redacted. Redaction is classification-based: a custom component's credential
+under a name the classifiers do not recognise is shown as it is, so review the
+output before sharing it.`
 
 	longFleetConfigCreate = `Create a collector configuration. The file becomes its draft, which the
 server validates first; 'o2 fleet config publish' then makes it version 1. The
@@ -109,8 +111,10 @@ publish, before anything is sent.`
 
 	longFleetConfigValidate = `Check collector YAML against the organization's rules, such as restricted
 components, without saving anything. Findings are printed one per line; the
-command exits 1 when any is an error. It is a POST, so it fails under
---read-only.`
+command exits 1 when any is an error. A finding may quote the YAML: the
+credentials the classifiers recognise are removed from it, in the forms a
+server echoes them in. Create, publish and apply report only the number of
+error findings. It is a POST, so it fails under --read-only.`
 
 	longFleetTokenCreate = `Create an enrollment token. Collectors that enroll with it join --fleet. The
 server shows the token only once, now: it is withheld unless --show-token

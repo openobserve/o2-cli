@@ -61,10 +61,10 @@ func newSyntheticGetCmd() *cobra.Command {
 	var folder string
 	cmd := &cobra.Command{
 		Use:   "get <check-name-or-id>",
-		Short: "Show a synthetic check; credentials are never printed",
+		Short: "Show a synthetic check, its credentials redacted",
 		Long: `Show a synthetic check, given by ID or name. Credentials (auth password or
-token, cookie and variable values, header values in config) are printed as
-REDACTED_BY_O2_EXPORT, so the output can be saved and edited: an update keeps
+token, cookie and variable values, header values in config, the target URL's
+password and credential query values) are printed as REDACTED_BY_O2_EXPORT, so the output can be saved and edited: an update keeps
 the server's value for a field that still holds the placeholder. With -o crd
 the check is printed as the Synthetic CRD the OpenObserve operator applies.`,
 		Example: `  o2 synthetic get homepage -o json > homepage.json

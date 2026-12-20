@@ -314,7 +314,7 @@ func (p *planner) planFleetConfig(doc manifestDoc) (*objectPlan, error) {
 			return err
 		}
 		if errs := issues.Errors(); len(errs) > 0 {
-			return fmt.Errorf("OpenObserve refuses the yaml, so nothing was saved: %v", errs)
+			return fmt.Errorf("OpenObserve refuses the yaml, so nothing was saved: %s", refusedIssues(errs))
 		}
 		return nil
 	}

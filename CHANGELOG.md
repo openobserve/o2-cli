@@ -82,8 +82,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   their values.
 - **`o2 cipher-key`** list, get, create, update and delete (Enterprise). Key
   material comes only from `--key-file`, `--key-stdin` or a `--definition`
-  file; list and get show every secret field as `[redacted]`, and errors never
-  quote the material.
+  file; list and get show every secret field as `[redacted]`, and a refused
+  write shows the server's reply only as an allowlisted summary.
 - **`o2 fleet`** (Enterprise): fleets (list, get, create, update, delete),
   `config` (list, get, create, validate, publish, versions, delete), `token`
   (list, create, revoke; the value only through `--show-token` or
@@ -125,8 +125,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Security
 
-- `o2 diff` and `o2 apply --dry-run` never print a credential. A list or object
-  that differs as a whole (an element added or removed, a changed length, a map
+- `o2 diff` and `o2 apply --dry-run` hide every credential the export's
+  classifiers recognise; one under a name they do not recognise is shown as it
+  is. A list or object that differs as a whole (an element added or removed, a changed length, a map
   inside a list, collector YAML compared by content) is shown with every
   credential inside it replaced by `REDACTED_BY_O2_EXPORT`. Fields are
   classified by the exports' own rules, for every kind: credential key names,
@@ -136,9 +137,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   to one is not. A field that differs only in a credential reads `differs
   (secret, not shown)`. Synthetic targets and config auth, and fleet
   configuration YAML, are covered.
-- When the server refuses a write, `o2 apply` removes the credentials it sent,
-  including those it filled in from the server for `REDACTED_BY_O2_EXPORT`,
-  from the error it prints.
+- **A refused credential-bearing write no longer prints the server's reply.**
+  Writes of destinations, synthetic checks, fleet configurations, cipher keys,
+  users, service accounts, ingestion tokens, incident integrations and on-call
+  objects, and any write whose body has a recognised credential, report
+  `server reply withheld because the request carried credentials` with only the
+  HTTP status, an enumerated error code, the trace ID, a fixed OpenObserve
+  message without its detail, and the request field names the reply mentions;
+  before, a reply quoting the request printed its credentials, and credentials
+  shorter than four characters, or echoed JSON-escaped, URL-encoded or base64,
+  were not removed. `O2_SHOW_SERVER_ERRORS=true` prints the reply, with the
+  credentials removed in those forms too (a server may transform them in other
+  ways). Collector YAML refused by validation is reported as a count of errors;
+  `o2 fleet config validate` prints the findings with their credentials removed.
+  Every message line is also cleared of URL credentials.
 - **The server's credentials are never filled into another endpoint.** `o2
   apply`, `o2 destination update` and `o2 synthetic update` keep the server's
   value for `REDACTED_BY_O2_EXPORT` only while the endpoint is the server's: a
@@ -228,9 +240,11 @@ source now lives in this repository.
   pipelines, dashboards and folders as Kubernetes operator CRDs, to stdout or
   one file per object under `--dir`, filtered by `--kind`, `--folder` and
   `--name-prefix`; `--config-ref` and `--namespace` fill in the references.
-  `o2 <kind> get NAME -o crd` does the same for one object. Credentials are
-  never exported: destination headers, secret metadata and tokens in URLs
-  become `REDACTED_BY_O2_EXPORT` with a comment, an update keeps the server's
+  `o2 <kind> get NAME -o crd` does the same for one object. Redaction is
+  classification-based: destination headers, secret metadata and tokens in URLs
+  become `REDACTED_BY_O2_EXPORT` with a comment (a credential under a name the
+  classifiers do not recognise is exported as it is, so review exports before
+  sharing them), an update keeps the server's
   value while the placeholder is left, and a create refuses it.
 - **`o2 apply -f FILE|DIR [--crd] [--dry-run]`** creates or updates objects in
   dependency order (templates, destinations, functions, folders, alerts,
@@ -266,7 +280,7 @@ source now lives in this repository.
 - **`o2 synthetic list|get|create|update|delete|enable|disable|move|locations`**
   manages synthetic checks. Credentials come only from files or stdin: raw JSON,
   or with `--crd` the Kubernetes `Secret` documents a `Synthetic` names. `get`
-  never prints credentials (they show as `REDACTED_BY_O2_EXPORT`), and an
+  shows the credentials it recognises as `REDACTED_BY_O2_EXPORT`, and an
   update keeps the server's value for a credential that still holds the
   placeholder, or refuses when the server does not return it.
 - `o2 export`, `o2 apply` and `o2 diff` handle `CompositeAlert`, `SLO` and

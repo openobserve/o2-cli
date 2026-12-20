@@ -607,6 +607,7 @@ func runFleetConfigValidate(file string) error {
 	if err != nil {
 		return fleetFail(err, "validate the configuration")
 	}
+	issues = scrubbedIssues(issues, collectorYAMLSecrets(text))
 	if printed, err := printAPIObject(issues); printed || err != nil {
 		if err == nil && len(issues.Errors()) > 0 {
 			return &exitError{code: 1, err: errors.New("the configuration has errors"), silent: true}
@@ -642,7 +643,7 @@ func runFleetConfigPublish(id, file, message string, yes bool) error {
 	}
 	version, err := s.client.PublishFleetConfigVersion(ctx, s.org, id, text, message)
 	if issues, ok := openobserve.FleetValidationIssues(err); ok {
-		return fail(err, "OpenObserve refused to publish the configuration: "+strings.Join(issues.Errors(), "; "))
+		return fail(err, "OpenObserve refused to publish the configuration: "+refusedIssues(issues.Errors()))
 	}
 	if err != nil {
 		return fleetFail(err, "publish fleet configuration "+id)
@@ -917,7 +918,7 @@ func validateCollectorYAML(ctx context.Context, s *session, text string) error {
 		return fleetFail(err, "validate the configuration")
 	}
 	if errs := issues.Errors(); len(errs) > 0 {
-		return fail(errors.New("invalid"), "OpenObserve refuses this configuration, so nothing was saved: "+strings.Join(errs, "; "))
+		return fail(errors.New("invalid"), "OpenObserve refuses this configuration, so nothing was saved: "+refusedIssues(errs))
 	}
 	return nil
 }
@@ -949,6 +950,23 @@ func readCollectorYAML(file string) (string, error) {
 		return "", fmt.Errorf("%s is empty", file)
 	}
 	return string(data), nil
+}
+
+// refusedIssues counts a refused configuration's errors; their text may quote the YAML's credentials, so only validate prints it
+func refusedIssues(errs []string) string {
+	return plural(len(errs), "error") + "; 'o2 fleet config validate -f FILE' lists them"
+}
+
+// scrubbedIssues is issues with the YAML's credentials, in every form a server may echo them in, removed from their text
+func scrubbedIssues(issues openobserve.FleetConfigIssues, secrets []string) openobserve.FleetConfigIssues {
+	out := make(openobserve.FleetConfigIssues, len(issues))
+	for k, list := range issues {
+		for _, i := range list {
+			i.Text = scrubSecrets(i.Text, secrets)
+			out[k] = append(out[k], i)
+		}
+	}
+	return out
 }
 
 func fleetIssueLines(issues openobserve.FleetConfigIssues) []string {

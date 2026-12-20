@@ -146,7 +146,8 @@ o2 apply -f alert.json -f dashboard.json                   # raw API JSON; the k
 ```
 
 Exported destinations hold `REDACTED_BY_O2_EXPORT` instead of header values,
-secret metadata and URL credentials. Apply keeps the server's value for those
+secret metadata and URL credentials. Redaction is classification-based; review
+exports before sharing them. Apply keeps the server's value for those
 on update; put real values in the file before creating the destination
 elsewhere.
 
@@ -169,7 +170,9 @@ o2 synthetic disable homepage
 ```
 
 Synthetic credentials are never given as flags. Exported checks name their
-Secrets as `REDACTED_BY_O2_EXPORT`; give the real Secret names (and the Secret
+Secrets as `REDACTED_BY_O2_EXPORT`, and withhold the password and credential
+query values of the target URL, filled in again only while the target keeps its
+origin; give the real Secret names (and the Secret
 documents, for `o2 apply`) before creating the check elsewhere.
 
 ## Enterprise kinds: anomaly alerts, downtimes, regex patterns, on-call, incident integrations
@@ -261,7 +264,7 @@ o2 cipher-key list -o json                                     # secrets shown a
 o2 fleet config validate -f collector.yaml                     # exit 1 on an error finding
 o2 fleet config create edge-otel -f collector.yaml --yes
 o2 fleet config publish edge-otel -f collector.yaml --message v1 --yes
-o2 fleet config get edge-otel --yaml                          # credentials shown as REDACTED_BY_O2_EXPORT; --show-secrets for real ones
+o2 fleet config get edge-otel --yaml                          # recognised credentials shown as REDACTED_BY_O2_EXPORT; review before sharing
 o2 fleet create edge --config edge-otel --yes
 o2 fleet token create edge-hosts --fleet edge --token-file edge.token --yes
 o2 fleet token revoke 3NjlOvysWViGy1IJKOy24U35wPO --yes

@@ -127,17 +127,21 @@ to stdout as multi-document YAML; with --dir each object is written to
 DIR/<kind>/<name>.yaml (mode 0600).
 
 Settings at their server default are left out, so applying the file keeps
-whatever the server holds for them. Credentials are never exported: destination
-headers, metadata values that may be keys, and passwords or tokens in URLs are
-replaced by REDACTED_BY_O2_EXPORT, with a comment on the field. 'o2 apply'
-keeps the server's value for a field that still holds the placeholder and
-refuses to create a destination that does. It also refuses to keep one when
+whatever the server holds for them. Redaction is classification-based:
+destination headers, metadata values that may be keys, and passwords or tokens
+in URLs are replaced by REDACTED_BY_O2_EXPORT, with a comment on the field. A
+credential under a name the classifiers do not recognise, such as in a custom
+collector component, is exported as it is, so review the files before sharing
+them. 'o2 apply' keeps the server's value for a field that still holds the
+placeholder and refuses to create a destination that does. It also refuses to keep one when
 the object's endpoint changed (a URL's scheme, host, port or user name; a
 synthetic's target, port, step URLs or cookie domain; any endpoint of collector
-YAML), so a credential never goes to another host. Synthetic checks name the Secrets
-of their credentials (auth, cookies, variables) as REDACTED_BY_O2_EXPORT, and
-header values in their config are replaced by it. Composite alerts are
-exported as CompositeAlert, their children named by alert ID; SLOs as SLO.
+YAML; ${env:...} and ${file:...} references are compared exactly), so a
+withheld credential is not filled into another host. Synthetic checks name the
+Secrets of their credentials (auth, cookies, variables) as
+REDACTED_BY_O2_EXPORT, and header values in their config and the password and
+credential query values of their target URL are replaced by it. Composite
+alerts are exported as CompositeAlert, their children named by alert ID; SLOs as SLO.
 Kinds a server does not have (synthetics switched off) are skipped with a
 warning unless --kind names them, and objects no CRD can express are skipped
 with a warning.`
@@ -255,8 +259,10 @@ SSH and browser probes run on a schedule from the locations 'o2 synthetic
 locations' lists. Checks live in synthetics folders; names need not be unique,
 so a name several checks share needs --folder or the check ID.
 
-Credentials are read only from files or stdin, never from flags, and are never
-printed: get and export show REDACTED_BY_O2_EXPORT in their place. Files are
+Credentials are read only from files or stdin, never from flags. Get and
+export show REDACTED_BY_O2_EXPORT for the credentials they recognise (auth,
+cookies, variables, config header values, target URL passwords and credential
+query values). Files are
 raw API JSON or, with --crd, Synthetic CRD YAML whose secretRef and valueFrom
 name Kubernetes Secret documents given in the same file.
 
@@ -308,10 +314,11 @@ anything. Takes the same files as 'o2 apply'.
 
 A field the file does not set is compared only where an apply would clear it:
 optional settings an update keeps (such as an alert's runbook or tags) and
-server-filled fields of raw files and dashboards are left out. Secret values
-are never printed, also inside a list or object that differs as a whole: they
-show as REDACTED_BY_O2_EXPORT, and a field that differs only in a secret reads
-"differs (secret, not shown)".
+server-filled fields of raw files and dashboards are left out. Values the
+export's classifiers recognise as credentials, also inside a list or object
+that differs as a whole, show as REDACTED_BY_O2_EXPORT, and a field that
+differs only in one reads "differs (secret, not shown)". A credential under a
+name the classifiers do not recognise is shown as it is.
 
 Exits 0 when everything matches, 1 when an object differs or is missing on
 the server, and 2 on an error.`

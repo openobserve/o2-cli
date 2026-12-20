@@ -122,9 +122,10 @@ Task-by-task recipes: [commands-by-task](references/commands-by-task.md).
   rate on a rate-limited organization; 0 means no bound, the default is 10.
   `--max-retries N` (or `OPENOBSERVE_MAX_RETRIES`, 0 to 100, default 5) is how
   often a request refused with 429 is retried; 0 turns retries off.
-- `o2 export` and `get ... -o crd` write operator CRDs. Credentials (destination
-  headers, secret metadata, tokens in URLs) become `REDACTED_BY_O2_EXPORT` with a
-  comment; never try to recover them. `o2 apply` keeps the server's value for a
+- `o2 export` and `get ... -o crd` write operator CRDs. Credentials the
+  classifiers recognise (destination headers, secret metadata, tokens in URLs)
+  become `REDACTED_BY_O2_EXPORT` with a comment; never try to recover them.
+  Redaction is classification-based, so review exports before sharing them. `o2 apply` keeps the server's value for a
   field that still holds the placeholder and refuses to create one that does. It
   refuses to keep it when the URL's scheme, host, port or user name changed (or a
   synthetic's target, port, step URL or cookie domain, or any collector
@@ -136,7 +137,8 @@ Task-by-task recipes: [commands-by-task](references/commands-by-task.md).
 - `o2 stream delete` deletes the stream's data and needs `--yes`; never pass it
   without the user asking for that stream to be deleted.
 - Synthetic credentials go in files or stdin, never in flags. `o2 synthetic get`
-  shows them as `REDACTED_BY_O2_EXPORT`; an update keeps the server's value for
+  shows them (auth, cookies, variables, config headers, target URL passwords
+  and credential query values) as `REDACTED_BY_O2_EXPORT`; an update keeps the server's value for
   a placeholder, or fails naming the field when the server does not return it.
 - Deleting an SLO deletes the SLO alerts that watch it; an alert a composite or
   an SLO uses cannot be deleted first.
@@ -210,8 +212,10 @@ Use a service account with the narrowest role that works; its token goes in
 - Cipher key material goes in a file or stdin (`--key-file`, `--key-stdin`);
   list and get show `[redacted]`. Fleet enrollment tokens are shown only at
   create, with `--show-token` or `--token-file`.
-- Collector YAML credentials show as `REDACTED_BY_O2_EXPORT` in
-  `fleet config get` and exports; `--show-secrets` prints them. `o2 apply`
+- Collector YAML credentials the classifiers recognise show as
+  `REDACTED_BY_O2_EXPORT` in `fleet config get` and exports; `--show-secrets`
+  prints them. A custom component's credential under an unrecognised name is
+  shown as it is: review exported YAML before sharing it. `o2 apply`
   keeps the server's value for a placeholder, but `fleet config create` and
   `publish` refuse a file that still holds one.
 - `o2 export --kind org-settings` (and the other org kinds) writes

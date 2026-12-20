@@ -67,6 +67,7 @@ func Root() *cobra.Command {
 
 // Execute runs the CLI and prints a failure as one line on stderr; ExitCode gives the process status for the result
 func Execute() error {
+	refusedWrites.reset()
 	cmd, err := rootCmd.ExecuteC()
 	if err == nil {
 		return nil
@@ -92,6 +93,7 @@ func Execute() error {
 func init() {
 	// Client code logs through controller-runtime; without a logger it warns on stderr after 30s.
 	ctrllog.SetLogger(logr.Discard())
+	output.MessageFilter = guardMessage
 	cobra.OnInitialize(initConfig)
 
 	// Global flags

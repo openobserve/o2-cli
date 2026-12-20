@@ -16,6 +16,9 @@ var (
 	Stderr io.Writer = os.Stderr
 )
 
+// MessageFilter rewrites every message line before it is printed, so server replies are guarded at the one place they leave
+var MessageFilter func(string) string
+
 // PrintDashboards formats and prints dashboard list
 func PrintDashboards(dashboards interface{}, format string) error {
 	switch format {
@@ -128,25 +131,32 @@ func PrintObject(data interface{}, format string) (bool, error) {
 
 // PrintSuccess prints a success message
 func PrintSuccess(message string) {
-	fmt.Fprintf(Stderr, "✅ %s\n", message)
+	fmt.Fprintf(Stderr, "✅ %s\n", filtered(message))
 }
 
 // PrintError prints an error message
 func PrintError(message string) {
-	fmt.Fprintf(Stderr, "❌ Error: %s\n", message)
+	fmt.Fprintf(Stderr, "❌ Error: %s\n", filtered(message))
 }
 
 // PrintWarning prints a warning message
 func PrintWarning(message string) {
-	fmt.Fprintf(Stderr, "⚠️  Warning: %s\n", message)
+	fmt.Fprintf(Stderr, "⚠️  Warning: %s\n", filtered(message))
 }
 
 // PrintInfo prints an informational message
 func PrintInfo(message string) {
-	fmt.Fprintf(Stderr, "ℹ️  %s\n", message)
+	fmt.Fprintf(Stderr, "ℹ️  %s\n", filtered(message))
 }
 
 // Internal helpers
+
+func filtered(message string) string {
+	if MessageFilter == nil {
+		return message
+	}
+	return MessageFilter(message)
+}
 
 func printJSON(data interface{}) error {
 	encoder := json.NewEncoder(Stdout)

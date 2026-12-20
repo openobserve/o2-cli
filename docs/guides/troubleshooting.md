@@ -129,6 +129,20 @@ The file does not match what the server expects.
 - Create resources in dependency order: templates, then destinations, then alerts; functions before the
   pipelines that use them.
 
+### `server reply withheld because the request carried credentials (HTTP ...)`
+
+The server refused a write that carried credentials: a destination, synthetic check, fleet configuration, cipher key,
+user, service account, ingestion token, incident integration or on-call object, or any request body with a field
+the export's classifiers treat as a credential. A server reply can quote the request, so the CLI prints only parts
+that cannot hold a request value: the HTTP status, an enumerated error code, the trace ID, a fixed OpenObserve
+message (such as `Destination URL blocked by SSRF guard`, without its detail) and the request field names the reply
+mentions. Errors of other writes keep the server's message.
+
+To see the whole reply while debugging, set `O2_SHOW_SERVER_ERRORS=true`. Credentials the CLI recognises are still
+removed from it, in the forms a server may echo them in (as sent, JSON-escaped, URL-encoded or base64), but a
+server can transform a value in other ways, so keep that output out of shared logs. Collector YAML refused by
+validation is reported as a count of errors; `o2 fleet config validate -f FILE` prints the findings.
+
 ### `Stream ... not found`
 
 OpenObserve refuses an alert on a stream that has no data yet. Send some data to the stream first, or change the

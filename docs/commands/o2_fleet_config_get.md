@@ -15,7 +15,9 @@ Show a collector configuration, or with --yaml the YAML of its latest version
 keys naming a password, token, secret or API key, Datadog api.key, inline TLS
 keys, and Authorization or -key headers, are shown as REDACTED_BY_O2_EXPORT unless --show-secrets is given;
 ${env:...} and ${file:...} references are shown as they are. Every document of multi-document YAML is
-redacted.
+redacted. Redaction is classification-based: a custom component's credential
+under a name the classifiers do not recognise is shown as it is, so review the
+output before sharing it.
 
 ```
 o2 fleet config get <id> [flags]

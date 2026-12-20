@@ -269,8 +269,8 @@ func TestApplyErrorsNeverEchoRestoredCredentials(t *testing.T) {
 	}
 	edited := writeFile(t, "fc.yaml", strings.Replace(export, "example.com/a", "example.com/b", 1))
 	stdout, stderr, err := runCLI(t, srv.URL, "apply", "-f", edited, "--crd", "--yes")
-	if err == nil || !strings.Contains(stderr, "bad document") || leaked(stdout+stderr, secret, "SRVURLPW") != nil {
-		t.Fatalf("a refused publish must report the server's message without credentials: %v\n%s%s", err, stdout, stderr)
+	if err == nil || !strings.Contains(stderr, "refuses the yaml") || strings.Contains(stderr, "bad document") || leaked(stdout+stderr, secret, "SRVURLPW") != nil {
+		t.Fatalf("a refused publish must count the findings, whose text quotes the YAML, without printing them: %v\n%s%s", err, stdout, stderr)
 	}
 
 	dest := map[string]interface{}{"name": "hook", "type": "http", "url": "https://example.com/a", "method": "post", "template": "tpl",
@@ -289,7 +289,8 @@ func TestApplyErrorsNeverEchoRestoredCredentials(t *testing.T) {
 	exported, _, _ := runCLI(t, srv.URL, "get", "destination", "hook", "-o", "crd")
 	file := writeFile(t, "d.yaml", strings.Replace(exported, "https://example.com/a", "https://example.com/b", 1))
 	stdout, stderr, err = runCLI(t, srv.URL, "apply", "-f", file, "--crd")
-	if err == nil || !strings.Contains(stderr, "invalid destination") || len(fs.find("PUT", "/api/default/alerts/destinations/hook")) != 1 || leaked(stdout+stderr, "SRVHDRVALUE") != nil {
+	if err == nil || !strings.Contains(stderr, "HTTP 400 Bad Request") || strings.Contains(stderr, "invalid destination") ||
+		len(fs.find("PUT", "/api/default/alerts/destinations/hook")) != 1 || leaked(stdout+stderr, "SRVHDRVALUE") != nil {
 		t.Fatalf("a refused update must not print the header the CLI kept: %v\n%s%s", err, stdout, stderr)
 	}
 }

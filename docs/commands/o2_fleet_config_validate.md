@@ -12,8 +12,10 @@ Check collector YAML against the organization's rules without saving it
 
 Check collector YAML against the organization's rules, such as restricted
 components, without saving anything. Findings are printed one per line; the
-command exits 1 when any is an error. It is a POST, so it fails under
---read-only.
+command exits 1 when any is an error. A finding may quote the YAML: the
+credentials the classifiers recognise are removed from it, in the forms a
+server echoes them in. Create, publish and apply report only the number of
+error findings. It is a POST, so it fails under --read-only.
 
 ```
 o2 fleet config validate [flags]

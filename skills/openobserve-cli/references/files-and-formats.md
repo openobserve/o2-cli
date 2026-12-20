@@ -62,7 +62,9 @@ the operator's code. Ignored: `metadata`, `spec.configRef`, a function's `test`
 block, and (except in `apply` and `diff`) every document after the first.
 
 - Exports: `REDACTED_BY_O2_EXPORT` marks a credential that was not exported
-  (destination headers, secret metadata, URL tokens). Apply keeps the server's
+  (destination headers, secret metadata, URL tokens). Redaction is
+  classification-based: a credential under an unrecognised name is exported as
+  it is. Apply keeps the server's
   value for it; create refuses it. A scheduled pipeline's query is exported as
   its first node, of type `query`.
 
