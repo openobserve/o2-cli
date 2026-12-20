@@ -16,7 +16,10 @@ Highest priority first, per setting:
 4. Organization falls back to `default`; `tls_verify` to `true`.
 
 `OPENOBSERVE_MAX_REQUESTS_PER_SECOND` (or `--max-rps`) bounds the request rate,
-0 to 10000, 0 meaning no bound; the default is 10.
+0 to 10000, 0 meaning no bound; the default is 10. `OPENOBSERVE_MAX_RETRIES` (or
+`--max-retries`) is how often a request refused with 429 `rate_limit_exceeded`
+is sent again, 0 to 100, 0 meaning never; the default is 5. Flags win over the
+variables.
 
 Each variable replaces only its own setting. `OPENOBSERVE_PASSWORD` replaces
 both the profile's `password` and its `token`.

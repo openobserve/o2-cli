@@ -1,0 +1,270 @@
+package commands
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"strings"
+	"time"
+
+	"github.com/openobserve/o2-cli/v2/internal/config"
+	"github.com/openobserve/o2-cli/v2/internal/output"
+	"github.com/openobserve/o2-k8s-operator/v2/pkg/openobserve"
+	"github.com/spf13/cobra"
+)
+
+// applyTimeout bounds a whole apply or diff run
+const applyTimeout = 30 * time.Minute
+
+// objectPlan is what applying one document would do to the server
+type objectPlan struct {
+	label  string
+	exists bool
+	diffs  []fieldDiff
+	// prefix is put before field paths when they are shown, "spec" for a CRD
+	prefix string
+	create func(ctx context.Context) error
+	update func(ctx context.Context) error
+}
+
+// planner resolves documents against the server: their organization, the stored object and the differences
+type planner struct {
+	ctx    context.Context
+	client *openobserve.Client
+	prof   *config.Profile
+	orgs   map[string]string
+	// orgErrs remembers organizations that failed to resolve, so each is asked about once
+	orgErrs map[string]error
+}
+
+func newApplyCmd() *cobra.Command {
+	var files []string
+	var crd, dryRun bool
+	cmd := &cobra.Command{
+		Use:   "apply",
+		Short: "Create or update objects from files, leaving unchanged ones alone",
+		Long:  longApply,
+		Example: `  o2 apply -f ./crds --crd
+  o2 apply -f ./crds --crd --dry-run
+  o2 apply -f alert.json -f dashboard.json
+  o2 export --kind alert | o2 apply -f - --crd --org staging`,
+		Args: cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, args []string) error {
+			return runApply(files, crd, dryRun)
+		},
+	}
+	cmd.Flags().StringSliceVarP(&files, "file", "f", nil, "file or directory to apply, repeatable; - reads stdin (required)")
+	cmd.Flags().BoolVar(&crd, "crd", false, "read Kubernetes CRD YAML (multi-document) instead of raw API JSON")
+	cmd.Flags().BoolVar(&dryRun, "dry-run", false, "only print what would be created and updated, and the fields that would change")
+	_ = cmd.MarkFlagRequired("file")
+	return cmd
+}
+
+func newDiffCmd() *cobra.Command {
+	var files []string
+	var crd bool
+	cmd := &cobra.Command{
+		Use:   "diff",
+		Short: "Compare objects in files with the server, field by field",
+		Long:  longDiff,
+		Example: `  o2 diff -f ./crds --crd
+  o2 diff -f alert.json
+  o2 export --kind dashboard --folder Team | o2 diff -f - --crd --org staging`,
+		Args:        cobra.NoArgs,
+		Annotations: map[string]string{errorExitCodeAnnotation: "2"},
+		RunE: func(cmd *cobra.Command, args []string) error {
+			changed, err := runDiff(files, crd)
+			if err != nil {
+				return &exitError{code: 2, err: err}
+			}
+			if changed {
+				return &exitError{code: 1, err: errors.New("the files differ from the server"), silent: true}
+			}
+			return nil
+		},
+	}
+	cmd.Flags().StringSliceVarP(&files, "file", "f", nil, "file or directory to compare, repeatable; - reads stdin (required)")
+	cmd.Flags().BoolVar(&crd, "crd", false, "read Kubernetes CRD YAML (multi-document) instead of raw API JSON")
+	_ = cmd.MarkFlagRequired("file")
+	return cmd
+}
+
+func newPlanner(ctx context.Context) (*planner, error) {
+	prof, err := loadProfile()
+	if err != nil {
+		return nil, err
+	}
+	return &planner{ctx: ctx, client: newClient(prof).WithContext(ctx), prof: prof, orgs: map[string]string{}, orgErrs: map[string]error{}}, nil
+}
+
+// org resolves the organization of a document: --org, then the document's own, then the profile's
+func (p *planner) org(docOrg string) (string, error) {
+	name := p.prof.Organization
+	if docOrg != "" {
+		name = docOrg
+	}
+	if orgOverride != "" {
+		name = orgOverride
+	}
+	if id, ok := p.orgs[name]; ok {
+		return id, nil
+	}
+	if err, ok := p.orgErrs[name]; ok {
+		return "", err
+	}
+	id, err := resolveOrg(p.ctx, p.client, name)
+	if err != nil {
+		p.orgErrs[name] = fmt.Errorf("failed to resolve organization '%s': %w", name, err)
+		return "", p.orgErrs[name]
+	}
+	p.orgs[name] = id
+	return id, nil
+}
+
+func runApply(files []string, crd, dryRun bool) error {
+	docs, err := loadManifests(files, crd)
+	if err != nil {
+		return err
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), applyTimeout)
+	defer cancel()
+	p, err := newPlanner(ctx)
+	if err != nil {
+		return err
+	}
+	failed := 0
+	for _, doc := range docs {
+		if err := applyOne(ctx, p, doc, dryRun); err != nil {
+			output.PrintError(fmt.Sprintf("%s: %v", doc.source, err))
+			failed++
+		}
+	}
+	if failed > 0 {
+		return fmt.Errorf("%d of %d objects could not be applied", failed, len(docs))
+	}
+	return nil
+}
+
+// applyOne plans one document and, unless dryRun, creates or updates it
+func applyOne(ctx context.Context, p *planner, doc manifestDoc, dryRun bool) error {
+	plan, err := p.plan(doc)
+	if err != nil {
+		return err
+	}
+	switch {
+	case !plan.exists && dryRun:
+		fmt.Fprintf(output.Stdout, "would create %s\n", plan.label)
+	case !plan.exists:
+		if err := plan.create(ctx); err != nil {
+			return fmt.Errorf("failed to create %s: %w", plan.label, err)
+		}
+		fmt.Fprintf(output.Stdout, "created %s\n", plan.label)
+	case len(plan.diffs) == 0:
+		fmt.Fprintf(output.Stdout, "unchanged %s\n", plan.label)
+	case dryRun:
+		fmt.Fprintf(output.Stdout, "would update %s\n", plan.label)
+		printDiffs(plan)
+	default:
+		if err := plan.update(ctx); err != nil {
+			return fmt.Errorf("failed to update %s: %w", plan.label, err)
+		}
+		fmt.Fprintf(output.Stdout, "updated %s (%s)\n", plan.label, plural(len(plan.diffs), "field"))
+	}
+	return nil
+}
+
+// runDiff prints the differences of every document and reports whether any differs or is missing
+func runDiff(files []string, crd bool) (bool, error) {
+	docs, err := loadManifests(files, crd)
+	if err != nil {
+		return false, err
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), applyTimeout)
+	defer cancel()
+	p, err := newPlanner(ctx)
+	if err != nil {
+		return false, err
+	}
+	changed, failed := false, 0
+	for _, doc := range docs {
+		plan, err := p.plan(doc)
+		switch {
+		case err != nil:
+			output.PrintError(fmt.Sprintf("%s: %v", doc.source, err))
+			failed++
+		case !plan.exists:
+			fmt.Fprintf(output.Stdout, "%s: not on the server\n", plan.label)
+			changed = true
+		case len(plan.diffs) == 0:
+			fmt.Fprintf(output.Stdout, "%s: no differences\n", plan.label)
+		default:
+			fmt.Fprintf(output.Stdout, "%s: %s\n", plan.label, plural(len(plan.diffs), "difference"))
+			printDiffs(plan)
+			changed = true
+		}
+	}
+	if failed > 0 {
+		return changed, fmt.Errorf("%d of %d objects could not be compared", failed, len(docs))
+	}
+	return changed, nil
+}
+
+func printDiffs(plan *objectPlan) {
+	for _, d := range plan.diffs {
+		fmt.Fprintf(output.Stdout, "  ~ %s\n", formatDiff(plan.prefix, d))
+	}
+}
+
+func plural(n int, word string) string {
+	if n == 1 {
+		return "1 " + word
+	}
+	return fmt.Sprintf("%d %ss", n, word)
+}
+
+// plan resolves one document against the server
+func (p *planner) plan(doc manifestDoc) (*objectPlan, error) {
+	if doc.crd {
+		switch doc.kind.name {
+		case "template":
+			return p.planTemplate(doc)
+		case "destination":
+			return p.planDestination(doc)
+		case "function":
+			return p.planFunction(doc)
+		case "folder":
+			return p.planFolder(doc)
+		case "alert":
+			return p.planAlert(doc)
+		case "pipeline":
+			return p.planPipeline(doc)
+		default:
+			return p.planDashboard(doc)
+		}
+	}
+	switch doc.kind.name {
+	case "template":
+		return p.planTemplateRaw(doc)
+	case "destination":
+		return p.planDestinationRaw(doc)
+	case "function":
+		return p.planFunctionRaw(doc)
+	case "alert":
+		return p.planAlertRaw(doc)
+	case "pipeline":
+		return p.planPipelineRaw(doc)
+	default:
+		return p.planDashboardRaw(doc)
+	}
+}
+
+// findNamed returns the item of list whose name is name, ignoring case when fold is set
+func findNamed(list []map[string]interface{}, name string, fold bool) map[string]interface{} {
+	for _, item := range list {
+		n, _ := item["name"].(string)
+		if n == name || (fold && strings.EqualFold(n, name)) {
+			return item
+		}
+	}
+	return nil
+}

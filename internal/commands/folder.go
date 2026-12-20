@@ -2,6 +2,7 @@ package commands
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"time"
 
@@ -68,22 +69,78 @@ func newFolderGetCmd() *cobra.Command {
 }
 
 func newFolderCreateCmd() *cobra.Command {
-	var folderType string
-	var description string
+	var folderType, description, file string
+	var crd bool
 
 	cmd := &cobra.Command{
-		Use:   "create <folder-name>",
+		Use:   "create [folder-name]",
 		Short: "Create a new folder",
-		Args:  cobra.ExactArgs(1),
+		Long:  longCreateFolder,
+		Example: `  o2 folder create Production --type dashboards --description "Prod dashboards"
+  o2 folder create -f folder.yaml --crd`,
+		Args: cobra.MaximumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			return runFolderCreate(args[0], folderType, description)
+			return runFolderCreateCmd(args, file, crd, folderType, description)
 		},
 	}
 
-	cmd.Flags().StringVarP(&folderType, "type", "t", "alerts", folderTypeHelp)
-	cmd.Flags().StringVarP(&description, "description", "d", "", "folder description")
+	addFolderCreateFlags(cmd, &folderType, &description, &file, &crd)
 
 	return cmd
+}
+
+// addFolderCreateFlags adds the flags of both folder create forms
+func addFolderCreateFlags(cmd *cobra.Command, folderType, description, file *string, crd *bool) {
+	cmd.Flags().StringVarP(folderType, "type", "t", "alerts", folderTypeHelp)
+	cmd.Flags().StringVarP(description, "description", "d", "", "folder description")
+	cmd.Flags().StringVarP(file, "file", "f", "", "Folder CRD file to create the folders of, instead of a name (needs --crd)")
+	cmd.Flags().BoolVar(crd, "crd", false, "read --file as Kubernetes CRD YAML")
+}
+
+// runFolderCreateCmd creates the named folder, or the folders of a CRD file
+func runFolderCreateCmd(args []string, file string, crd bool, folderType, description string) error {
+	switch {
+	case file != "" && len(args) > 0:
+		return fmt.Errorf("give a folder name or --file, not both")
+	case file != "" && !crd:
+		return fmt.Errorf("a folder file must be a Folder CRD: pass --crd")
+	case file != "":
+		return runFolderCreateFile(file)
+	case len(args) == 0:
+		return fmt.Errorf("give a folder name or --file")
+	}
+	return runFolderCreate(args[0], folderType, description)
+}
+
+// runFolderCreateFile creates every Folder of a CRD file, refusing one that already exists
+func runFolderCreateFile(file string) error {
+	docs, err := loadManifests([]string{file}, true)
+	if err != nil {
+		return err
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	defer cancel()
+	p, err := newPlanner(ctx)
+	if err != nil {
+		return err
+	}
+	for _, doc := range docs {
+		if doc.kind.name != "folder" {
+			return fmt.Errorf("%s is a %s, not a Folder", doc.source, doc.kind.kind)
+		}
+		plan, err := p.plan(doc)
+		if err != nil {
+			return fail(err, fmt.Sprintf("%s: %v", doc.source, err))
+		}
+		if plan.exists {
+			return fail(errors.New("folder exists"), fmt.Sprintf("%s already exists (use 'o2 apply' to update it)", plan.label))
+		}
+		if err := plan.create(ctx); err != nil {
+			return fail(err, fmt.Sprintf("Failed to create %s: %v", plan.label, err))
+		}
+		output.PrintSuccess(fmt.Sprintf("Created %s", plan.label))
+	}
+	return nil
 }
 
 func newFolderUpdateCmd() *cobra.Command {
@@ -163,6 +220,9 @@ func runFolderList(folderType string) error {
 }
 
 func runFolderGet(folderNameOrID string, folderType string, byID bool) error {
+	if outputFormat == "crd" {
+		return runGetCRD("folder", folderNameOrID, "", folderType)
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 

@@ -201,6 +201,9 @@ func newTemplateGetCmd() *cobra.Command {
 }
 
 func runTemplateGet(templateName string) error {
+	if outputFormat == "crd" {
+		return runGetCRD("template", templateName, "", "")
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 

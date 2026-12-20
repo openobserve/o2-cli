@@ -494,6 +494,92 @@ fails "unknown organization" "." "$o2" list template --org "${P}_noorg"
 # A made-up user, so no real account collects a failed login.
 fails "unknown credentials" "401|403|authentication|Unauthorized" env OPENOBSERVE_USERNAME="${P}@example.com" OPENOBSERVE_PASSWORD="${P}-wrong" "$o2" list template
 
+echo "--- export as CRDs (read-only), then apply and diff on the run's objects only"
+crds="${work}/crds"
+# ours FILE: every object an apply or diff printed must belong to the run, or the run stops before writing anything
+ours_only() {
+  local foreign
+  foreign="$(sed -nE 's/^(would create|would update|created|updated|unchanged) [a-z]+\/([^ ]+).*/\2/p; s/^[a-z]+\/([^ :]+)[ :].*/\1/p' "$1" | grep -v "^${P}" || true)"
+  if [[ -n "$foreign" ]]; then echo "SAFETY: apply or diff named objects outside the run: $(head -3 <<<"$foreign" | tr '\n' ' ')" >&2; exit 1; fi
+}
+check "export the run's objects (--name-prefix, read-only)" "$o2" export --kind template,destination,function,folder,alert,pipeline --name-prefix "$P" --dir "$crds" --config-ref e2e
+for want in templates:2 destinations:2 functions:2 alerts:3 pipelines:2 folders:3; do
+  n="$(find "${crds}/${want%%:*}" -name '*.yaml' 2>/dev/null | wc -l | tr -d ' ')"
+  if [[ "$n" -ge "${want##*:}" ]]; then ok "export wrote ${n} ${want%%:*}"; else bad "export wrote ${n} ${want%%:*}, want ${want##*:}"; fi
+done
+dst_file="$(grep -l "name: ${P}_dst_raw" "${crds}"/destinations/*.yaml | head -1)"
+if [[ -n "$dst_file" ]] && grep -q "Content-Type: REDACTED_BY_O2_EXPORT # secret not exported" "$dst_file" && ! grep -q "application/json" "$dst_file"; then
+  ok "the destination header is exported as a placeholder with a comment, never in clear"
+else
+  bad "destination header not redacted in ${dst_file:-<no file>}"
+fi
+rc=0; "$o2" diff -f "$crds" --crd >"${work}/diff.out" 2>"${work}/err" || rc=$?
+ours_only "${work}/diff.out"
+if [[ $rc -eq 0 ]]; then ok "diff of the export: no differences, exit 0"; else bad "diff of the export: rc=${rc} $(grep -v 'no differences' "${work}/diff.out" | head -5) $(tail -n 2 "${work}/err")"; fi
+"$o2" apply -f "$crds" --crd --dry-run >"${work}/plan.out" 2>"${work}/err" || true
+ours_only "${work}/plan.out"
+check "apply of the export (every object is the run's)" "$o2" apply -f "$crds" --crd
+ours_only "${work}/out"
+if grep -qE '^(created|updated)' "${work}/out"; then bad "apply of the export wrote: $(grep -E '^(created|updated)' "${work}/out")"; else ok "apply of the export left every object unchanged"; fi
+
+check "alert get -o crd" "$o2" alert get "${P}_alert_crd" -o crd
+sed -E 's/^  description: .*/  description: o2 e2e apply v3, never fires/' "${work}/out" >"${work}/alert-v3.yaml"
+crd_folder_before="$(jq -r '.folder_name' <<<"$(alert_json "${P}_alert_crd" || echo null)")"
+rc=0; "$o2" diff -f "${work}/alert-v3.yaml" --crd >"${work}/out" 2>"${work}/err" || rc=$?
+ours_only "${work}/out"
+if [[ $rc -eq 1 ]] && grep -q "spec.description: server" "${work}/out"; then ok "diff of a changed description: exit 1, names the field"; else bad "diff: rc=${rc} $(cat "${work}/out")"; fi
+"$o2" apply -f "${work}/alert-v3.yaml" --crd --dry-run >"${work}/out" 2>"${work}/err" || true
+ours_only "${work}/out"
+if grep -q "^would update alert/${P}_alert_crd" "${work}/out"; then ok "apply --dry-run lists the update"; else bad "apply --dry-run: $(cat "${work}/out")"; fi
+check "apply the changed alert" "$o2" apply -f "${work}/alert-v3.yaml" --crd
+ours_only "${work}/out"
+a_v3="$(alert_json "${P}_alert_crd" || true)"
+if jq -e --arg id "$crd_id" --arg f "$crd_folder_before" '.alert_id == $id and .folder_name == $f and .enabled == false and .description == "o2 e2e apply v3, never fires"' <<<"${a_v3:-null}" >/dev/null; then
+  ok "apply updated the alert in place: same ID and folder, still disabled"
+else
+  bad "alert after apply: $(jq -c '{alert_id,folder_name,enabled,description}' <<<"${a_v3:-null}")"
+fi
+check "diff after apply: exit 0" "$o2" diff -f "${work}/alert-v3.yaml" --crd
+check "apply again" "$o2" apply -f "${work}/alert-v3.yaml" --crd
+if grep -q "^unchanged alert/${P}_alert_crd" "${work}/out"; then ok "a second apply changes nothing"; else bad "second apply: $(cat "${work}/out")"; fi
+
+# Round trips on the run's objects: export one, delete it, recreate it from the export, compare.
+roundtrip() {
+  local what="$1" name="$2" file="${work}/rt-${1}.yaml"
+  guard "$name" || exit 1
+  if "$o2" get "$what" "$name" -o crd >"$file" 2>"${work}/err" && "$o2" delete "$what" "$name" >/dev/null 2>>"${work}/err" &&
+    "$o2" create "$what" -f "$file" --crd >/dev/null 2>>"${work}/err" && "$o2" diff -f "$file" --crd >"${work}/out" 2>>"${work}/err"; then
+    ok "${what} ${name}: get -o crd, delete, create --crd, diff: no differences"
+  else
+    bad "${what} ${name} round trip: $(tail -n 3 "${work}/out") $(tail -n 2 "${work}/err")"
+  fi
+}
+roundtrip pipeline "${P}_pipe_crd"
+server "the recreated pipeline is disabled" ".list | map(select(.name == \"${P}_pipe_crd\"))[0].enabled == false" "/api/${org}/pipelines"
+roundtrip alert "${P}_alert_raw"
+a_rt="$(alert_json "${P}_alert_raw" || true)"
+if jq -e --arg f "${P}_alerts_b" '.enabled == false and .folder_name == $f' <<<"${a_rt:-null}" >/dev/null; then ok "the recreated alert is disabled, in ${P}_alerts_b"; else bad "recreated alert: $(jq -c '{enabled,folder_name}' <<<"${a_rt:-null}")"; fi
+fails "create from an export with a header placeholder is refused before any request" "still holds REDACTED_BY_O2_EXPORT" "$o2" create destination -f "$dst_file" --crd
+render dashboard.yaml dash-rt.yaml rt "${P}_dash_a"
+check "dashboard for the export round trip" "$o2" create dashboard -f "${work}/dash-rt.yaml" --crd
+check "export the run's dashboards (--folder)" "$o2" export --kind dashboard --folder "${P}_dash_a" --name-prefix "$P" --dir "${work}/dash-crds"
+dash_file="$(find "${work}/dash-crds/dashboards" -name '*.yaml' | head -1)"
+check "diff of the exported dashboard: exit 0" "$o2" diff -f "${dash_file:-/nonexistent}" --crd
+ours_only "${work}/out"
+rt_id="$("$o2" list dashboard --folder "${P}_dash_a" -o json 2>/dev/null | jq -r --arg t "${P}_dash_crd" '.[]? | select(.title == $t) | .dashboard_id' | head -1)"
+check "dashboard delete (export round trip)" "$o2" delete dashboard "$rt_id"
+check "dashboard create from the export" "$o2" create dashboard -f "$dash_file" --crd
+check "diff of the recreated dashboard: exit 0" "$o2" diff -f "$dash_file" --crd
+rt_id="$("$o2" list dashboard --folder "${P}_dash_a" -o json 2>/dev/null | jq -r --arg t "${P}_dash_crd" '.[]? | select(.title == $t) | .dashboard_id' | head -1)"
+check "dashboard delete (recreated)" "$o2" delete dashboard "$rt_id"
+check "raw apply of the run's function" "$o2" apply -f "${work}/fn.json"
+ours_only "${work}/out"
+check "raw diff after apply: exit 0" "$o2" diff -f "${work}/fn.json"
+rc=0; "$o2" diff -f "${work}/no-such-file.yaml" --crd >/dev/null 2>&1 || rc=$?
+if [[ $rc -eq 2 ]]; then ok "diff of a missing file exits 2"; else bad "diff of a missing file exited ${rc}"; fi
+check "--max-retries 2 still lists" "$o2" list template --max-retries 2
+fails "--max-retries out of range" "from 0 to 100" "$o2" list template --max-retries 101
+
 echo "--- CLI deletes"
 check "delete pipeline (raw)" "$o2" delete pipeline "${P}_pipe_raw"
 check "delete pipeline (by file)" "$o2" delete pipeline -f "${work}/pipe2.yaml"

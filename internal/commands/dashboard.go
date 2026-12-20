@@ -484,6 +484,9 @@ func listAllDashboardsInFolder(ctx context.Context, client *openobserve.Client, 
 }
 
 func runDashboardGet(dashboardID string) error {
+	if outputFormat == "crd" {
+		return runGetCRD("dashboard", dashboardID, "", "")
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 

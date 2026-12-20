@@ -57,7 +57,10 @@ below.
 | `Function 'x' is used by pipelines a, b; remove it from them before deleting` | Function in use | Change or delete those pipelines |
 | `Folder contains alerts, please move/delete alerts from folder` | Non-empty folder | Move or delete its contents |
 | `error[E...]` VRL compiler output | The function does not compile | Fix the VRL; `error[E103]` needs `!` or `, err =` on fallible calls |
-| `(status 429)` | Rate limited | The client retries with backoff; reduce parallelism |
+| `(status 429)` | Rate limited | The client retries with backoff (`--max-retries`, default 5); lower `--max-rps` |
+| `the retry count must be from 0 to 100` | Bad `--max-retries` or `OPENOBSERVE_MAX_RETRIES` | Fix the value |
+| `still holds REDACTED_BY_O2_EXPORT` | Creating a destination from an export | Put the real header, metadata or URL value in the file |
+| `cannot tell which kind of object this is` | `o2 apply`/`diff` on a raw JSON file of no known kind | Use `--crd` for CRD YAML, or the resource's own create command |
 
 ## Exit codes that surprise
 

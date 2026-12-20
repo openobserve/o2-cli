@@ -14,9 +14,11 @@ not read them the same way.
 | `o2 create <resource> -f FILE` | yes, the default | with `--crd` |
 | `o2 update <resource> [name] -f FILE` | yes, the default; replaces the whole object | with `--crd` |
 | `o2 delete <resource> -f FILE` | no | yes, always: only the name (or a dashboard's title) is read |
+| `o2 apply -f FILE_OR_DIR`, `o2 diff -f FILE_OR_DIR` | yes, the default; one object per file | with `--crd`, several documents per file |
+| `o2 export`, `o2 get <resource> NAME -o crd` | no | writes it |
 
-Folders and organizations have no file format: `o2 folder create Team --type dashboards`,
-`o2 organization create team-a`.
+Organizations have no file format: `o2 organization create team-a`. Folders are created by name
+(`o2 folder create Team --type dashboards`), or from a `Folder` CRD with `o2 folder create -f folder.yaml --crd`.
 
 ## Raw API JSON
 
@@ -32,7 +34,7 @@ Good sources for a raw file:
   dashboard (the object under its `v8` key), or `GET /api/{org}/pipelines` for pipelines.
 
 `o2 get <resource> <name> -o json` is not a source: it prints the summary the CLI shows in a table, not the full
-object.
+object. `o2 get <resource> <name> -o crd` prints the full object as CRD YAML.
 
 Each example directory has a raw file that was created with these commands against a live server:
 
@@ -51,8 +53,8 @@ The same files the [OpenObserve Kubernetes operator](https://github.com/openobse
 `apiVersion: openobserve.ai/v1alpha1`, a `kind`, `metadata` and `spec`. The CLI reads `spec` by its camelCase field
 names and converts it with the operator's own code, so a file behaves the same in both. It ignores `metadata`,
 `spec.configRef` and anything the operator does at admission, such as running a function's `test` events; the
-connection comes from your profile or the `OPENOBSERVE_*` variables. Only the first document of a multi-document
-file is read.
+connection comes from your profile or the `OPENOBSERVE_*` variables. `create`, `update` and `delete` read only the
+first document of a multi-document file; `apply` and `diff` read them all.
 
 ```bash
 o2 create alert -f examples/alerts/scheduled-sql-logs-alert.yaml --crd
@@ -99,14 +101,57 @@ Create templates before the destinations that use them, destinations before aler
 destinations before the pipelines that use them. Delete in the reverse order: the server refuses to delete a
 template, destination or function that is still in use, and for a function the error names the pipelines.
 
-## Moving resources between environments
+## Export, apply and diff
 
-Export the full object from the UI or the API of the source environment, remove the server's fields, and create it
-in the target with another profile:
+`o2 export` writes existing objects as CRD YAML, the starting point for keeping them in Git or for the operator.
+It only reads. Settings at their server default are left out, so applying the file keeps whatever the server holds
+for them, and IDs, owners and timestamps are never written.
 
 ```bash
-o2 create dashboard -f dashboard.json --profile prod --folder production
+o2 export --kind alert,template,destination,function,pipeline,dashboard,folder --dir ./crds --config-ref openobserve-prod
+o2 export --kind dashboard --folder Team > team-dashboards.yaml
+o2 get alert high-error-rate -o crd
 ```
 
-For resources kept in Git, CRD YAML works with both this CLI and the operator, so one file can serve ad-hoc
-changes and a GitOps workflow.
+Credentials are never exported. Every destination header value, metadata values that may be keys (all but the
+server's known plain ones, such as `severity`), and passwords, tokens and Slack or Teams webhook paths in URLs are
+replaced by `REDACTED_BY_O2_EXPORT`, with a comment on the field:
+
+```yaml
+headers:
+  Authorization: REDACTED_BY_O2_EXPORT # secret not exported: put the real header value here; ...
+```
+
+`o2 apply` keeps the server's value for a field that still holds the placeholder, so an exported file can be
+changed and applied back. Creating a destination from such a file is refused until the real value is in it.
+Objects no CRD can express, such as composite alerts and Slack app destinations, are skipped with a warning.
+
+`o2 apply` creates what is missing and updates what differs, in dependency order: templates, destinations,
+functions, folders, alerts, pipelines, dashboards. Objects are matched by name (dashboards by title in their folder);
+an update keeps the ID, and an object that already matches is not written, so a second apply changes nothing.
+`--dry-run` lists what would change, field by field.
+
+```bash
+o2 diff -f ./crds --crd                       # exit 0: same, 1: different or missing, 2: error
+o2 apply -f ./crds --crd --dry-run
+o2 apply -f ./crds --crd --profile staging    # the same objects in another environment
+o2 apply -f alert.json -f dashboard.json      # raw API JSON; the kind is told from the fields
+```
+
+`o2 diff` compares the fields an apply would write. A field the file leaves out is not reported when an update keeps
+the server's value for it (an alert's optional settings such as tags or runbook URL, a destination's output format)
+or when the server fills it in (most of a dashboard's or pipeline node's settings). Secret values are never printed.
+
+## Moving resources between environments
+
+Export from the source environment and apply to the target with another profile:
+
+```bash
+o2 export --kind dashboard --folder production --dir ./prod --profile source
+o2 apply -f ./prod --crd --profile target
+```
+
+Raw API JSON works too: take the full object from the UI or the API, remove the server's fields, and create it with
+`o2 create dashboard -f dashboard.json --profile prod --folder production`.
+
+CRD YAML works with both this CLI and the operator, so one file can serve ad-hoc changes and a GitOps workflow.

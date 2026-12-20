@@ -121,13 +121,16 @@ and setting `token` clears `password`.
 |------|---------|-------------|
 | `--profile` | `default` (or `O2_PROFILE`) | Profile to use |
 | `--org` | From `OPENOBSERVE_ORG_ID` or the profile | Organization identifier or name |
-| `-o`, `--output` | `table` | Output format: `table`, `wide`, `json`, `yaml` |
+| `-o`, `--output` | `table` | Output format: `table`, `wide`, `json`, `yaml`; get commands also take `crd` |
 | `--config` | `~/.o2/config.yaml` | Config file |
 | `--max-rps` | `OPENOBSERVE_MAX_REQUESTS_PER_SECOND`, else 10 | Most API requests started per second, 0 to 10000; 0 means no bound |
+| `--max-retries` | `OPENOBSERVE_MAX_RETRIES`, else 5 | Times a request refused by the rate limit is sent again, 0 to 100; 0 means never |
 
-`--max-rps` and `OPENOBSERVE_MAX_REQUESTS_PER_SECOND` match the Terraform provider's `max_requests_per_second`. Set
-them when the server rate limits the organization (HTTP 429 `rate_limit_exceeded`). Requests the server still refuses
-that way are retried up to 5 times with backoff.
+`--max-rps` and `OPENOBSERVE_MAX_REQUESTS_PER_SECOND` match the Terraform provider's `max_requests_per_second`, and
+`--max-retries` and `OPENOBSERVE_MAX_RETRIES` its `max_retries`; the flag wins over the variable. Set them when the
+server rate limits the organization (HTTP 429 `rate_limit_exceeded`). A refused request is sent again after about a
+second, doubling up to 30 seconds, or after the server's `Retry-After` when that is a minute or less. Other 429
+answers, such as a login lockout, are never retried.
 
 ### Checking a profile
 

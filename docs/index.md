@@ -56,12 +56,15 @@ be piped. A failed command prints one `Error:` line on stderr and exits with sta
 | Command | Description |
 |---------|-------------|
 | [`o2 alert`](commands/o2_alert.md) | Manage OpenObserve alerts |
+| [`o2 apply`](commands/o2_apply.md) | Create or update objects from files, leaving unchanged ones alone |
 | [`o2 completion`](commands/o2_completion.md) | Generate the autocompletion script for the specified shell |
 | [`o2 configure`](commands/o2_configure.md) | Configure O2 CLI settings and credentials |
 | [`o2 create`](commands/o2_create.md) | Create OpenObserve resources |
 | [`o2 dashboard`](commands/o2_dashboard.md) | Manage OpenObserve dashboards |
 | [`o2 delete`](commands/o2_delete.md) | Delete OpenObserve resources |
 | [`o2 destination`](commands/o2_destination.md) | Manage OpenObserve destinations |
+| [`o2 diff`](commands/o2_diff.md) | Compare objects in files with the server, field by field |
+| [`o2 export`](commands/o2_export.md) | Export server objects as Kubernetes operator CRDs |
 | [`o2 folder`](commands/o2_folder.md) | Manage OpenObserve folders |
 | [`o2 function`](commands/o2_function.md) | Manage OpenObserve functions |
 | [`o2 get`](commands/o2_get.md) | Get OpenObserve resources |

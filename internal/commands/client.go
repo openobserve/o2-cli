@@ -16,6 +16,9 @@ import (
 // rateOverride replaces the client's default shared limiter when --max-rps or its variable is set
 var rateOverride *rate.Limiter
 
+// retriesOverride is the client's MaxRetries when --max-retries or its variable is set; 0 leaves the default
+var retriesOverride int
+
 // notSupportedPattern matches the 403 OpenObserve open source returns for Enterprise-only APIs
 var notSupportedPattern = regexp.MustCompile(`(?is)status 403\).*not supported`)
 
@@ -34,6 +37,32 @@ type commandError struct {
 func (e *commandError) Error() string { return e.msg }
 
 func (e *commandError) Unwrap() error { return e.err }
+
+// exitError ends the process with code; a silent one adds no error line, because the command's output already says why
+type exitError struct {
+	code   int
+	err    error
+	silent bool
+}
+
+func (e *exitError) Error() string { return e.err.Error() }
+
+func (e *exitError) Unwrap() error { return e.err }
+
+// errorExitCodeAnnotation on a command gives the exit code of its errors when it is not 1
+const errorExitCodeAnnotation = "o2/error-exit-code"
+
+// ExitCode is the process status for an error Execute returned: 0 for none, an exitError's code, else 1
+func ExitCode(err error) int {
+	if err == nil {
+		return 0
+	}
+	var ee *exitError
+	if errors.As(err, &ee) {
+		return ee.code
+	}
+	return 1
+}
 
 // fail returns err with msg as the line Execute prints for it
 func fail(err error, msg string) error {
@@ -58,6 +87,14 @@ func loadProfile() (*config.Profile, error) {
 	if set {
 		rateOverride = requestLimiter(rps)
 	}
+	retries, set, err := config.MaxRetries(maxRetries, rootCmd.PersistentFlags().Changed("max-retries"))
+	if err != nil {
+		return nil, err
+	}
+	retriesOverride = 0
+	if set {
+		retriesOverride = clientRetries(retries)
+	}
 	return config.Resolve(activeProfileName(), config.Overrides{Organization: orgOverride})
 }
 
@@ -69,6 +106,14 @@ func requestLimiter(rps int) *rate.Limiter {
 	return rate.NewLimiter(rate.Limit(rps), rps)
 }
 
+// clientRetries maps a retry count to Client.MaxRetries, where 0 means the default and a negative value none
+func clientRetries(retries int) int {
+	if retries == 0 {
+		return -1
+	}
+	return retries
+}
+
 // newClient builds an API client that never logs through controller-runtime's global logger
 func newClient(prof *config.Profile) *openobserve.Client {
 	client := openobserve.NewClient(prof.Endpoint, prof.Username, prof.Password, prof.Token, prof.TLSVerify)
@@ -76,6 +121,7 @@ func newClient(prof *config.Profile) *openobserve.Client {
 	if rateOverride != nil {
 		client.RateLimiter = rateOverride
 	}
+	client.MaxRetries = retriesOverride
 	return client
 }
 

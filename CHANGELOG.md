@@ -70,6 +70,24 @@ source now lives in this repository.
   function test runs.
 - `o2 alert import-prometheus --disabled` creates the imported alerts disabled,
   so they can be reviewed before they notify anyone.
+- `--max-retries` and `OPENOBSERVE_MAX_RETRIES` set how often a request refused
+  by the rate limiter is sent again, 0 (never) to 100, default 5, as the
+  Terraform provider's `max_retries` does; the flag wins over the variable.
+- **`o2 export`** writes existing alerts, templates, destinations, functions,
+  pipelines, dashboards and folders as Kubernetes operator CRDs, to stdout or
+  one file per object under `--dir`, filtered by `--kind`, `--folder` and
+  `--name-prefix`; `--config-ref` and `--namespace` fill in the references.
+  `o2 <kind> get NAME -o crd` does the same for one object. Credentials are
+  never exported: destination headers, secret metadata and tokens in URLs
+  become `REDACTED_BY_O2_EXPORT` with a comment, an update keeps the server's
+  value while the placeholder is left, and a create refuses it.
+- **`o2 apply -f FILE|DIR [--crd] [--dry-run]`** creates or updates objects in
+  dependency order (templates, destinations, functions, folders, alerts,
+  pipelines, dashboards), matched by name, keeping IDs and leaving objects that
+  already match untouched. **`o2 diff -f ...`** compares files with the server
+  field by field and exits 0 when they match, 1 when they differ and 2 on an
+  error.
+- `o2 folder create -f folder.yaml --crd` creates folders from `Folder` CRDs.
 
 ### Fixed
 

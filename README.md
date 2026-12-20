@@ -68,6 +68,7 @@ export OPENOBSERVE_PASSWORD='...'        # a password, or a service account toke
 export OPENOBSERVE_ORG_ID=default
 export OPENOBSERVE_TLS_VERIFY=true       # false skips certificate checks
 export OPENOBSERVE_MAX_REQUESTS_PER_SECOND=5   # optional; or --max-rps
+export OPENOBSERVE_MAX_RETRIES=5         # optional; 429 retries, 0 to 100; or --max-retries
 ```
 
 The `OPENOBSERVE_*` names are the ones the OpenObserve Terraform provider reads. Settings come from, highest
@@ -113,6 +114,8 @@ Every resource command has two forms, `o2 <verb> <resource>` and `o2 <resource> 
 | `o2 function` | VRL functions, plus `test` against sample events |
 | `o2 folder` | Folders of every type |
 | `o2 organization` | Organizations, and their summary counts |
+| `o2 export` | Existing objects as Kubernetes operator CRDs, with credentials redacted |
+| `o2 apply`, `o2 diff` | Create or update from CRD or raw JSON files in dependency order, or compare them with the server |
 | `o2 promrule render` | Preview the alerts a PrometheusRuleBinding would create, offline |
 | `o2 rum-token get` | The signed-in user's RUM token |
 | `o2 completion` | Shell completion scripts |

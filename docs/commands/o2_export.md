@@ -1,0 +1,69 @@
+---
+page_title: "o2 export"
+description: |-
+  Export server objects as Kubernetes operator CRDs
+---
+
+## o2 export
+
+Export server objects as Kubernetes operator CRDs
+
+### Synopsis
+
+Export server objects as the Kubernetes CRDs the OpenObserve operator
+applies, to adopt existing objects into GitOps. Export only reads.
+
+Every kind is exported unless --kind names some. --folder limits alerts,
+dashboards and folders to one folder; --name-prefix limits every kind to names
+(dashboard titles) that start with it. Without --dir the documents are printed
+to stdout as multi-document YAML; with --dir each object is written to
+DIR/<kind>/<name>.yaml (mode 0600).
+
+Settings at their server default are left out, so applying the file keeps
+whatever the server holds for them. Credentials are never exported: destination
+headers, metadata values that may be keys, and passwords or tokens in URLs are
+replaced by REDACTED_BY_O2_EXPORT, with a comment on the field. 'o2 apply'
+keeps the server's value for a field that still holds the placeholder and
+refuses to create a destination that does. Objects no CRD can express, such as
+composite alerts, are skipped with a warning.
+
+```
+o2 export [flags]
+```
+
+### Examples
+
+```
+  o2 export --kind alert,template,destination --dir ./crds
+  o2 export --kind dashboard,alert --folder Production --dir ./crds --config-ref openobserve-prod
+  o2 export --kind function > functions.yaml
+  o2 export --kind pipeline --name-prefix team_a_ --namespace observability
+```
+
+### Options
+
+```
+      --config-ref string    name of the OpenObserveConfig the CRDs refer to (default "openobserve-account")
+      --dir string           write one file per object under DIR/<kind>/ instead of printing to stdout
+      --folder string        only alerts, dashboards and folders in this folder (name or ID)
+  -h, --help                 help for export
+      --kind strings         kinds to export: template, destination, function, folder, alert, pipeline, dashboard (default [template,destination,function,folder,alert,pipeline,dashboard])
+      --name-prefix string   only objects whose name (dashboards: title) starts with this
+      --namespace string     metadata.namespace of the CRDs (default: none)
+```
+
+### Options inherited from parent commands
+
+```
+      --config string     config file (default is $HOME/.o2/config.yaml)
+      --max-retries int   times a request refused by the server's rate limit (HTTP 429) is sent again, 0 to 100 (env: OPENOBSERVE_MAX_RETRIES) (default 5)
+      --max-rps int       most API requests started per second, 0 for no bound (env: OPENOBSERVE_MAX_REQUESTS_PER_SECOND; default 10)
+      --org string        organization identifier or name (env: OPENOBSERVE_ORG_ID)
+  -o, --output string     output format (table|json|yaml|wide; get commands also take crd, an operator CRD) (default "table")
+      --profile string    use a specific profile (env: O2_PROFILE) (default "default")
+```
+
+### SEE ALSO
+
+* [o2](o2.md)	 - OpenObserve CLI - Manage OpenObserve resources from the command line
+

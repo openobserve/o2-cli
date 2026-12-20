@@ -8,10 +8,11 @@ func newGetCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "get",
 		Short: "Get OpenObserve resources",
-		Long:  `Get details of a specific resource.`,
+		Long:  longGet,
 		Example: `  o2 get template StandardAlert
   o2 get destination slack-webhook
-  o2 get pipeline my-pipeline`,
+  o2 get pipeline my-pipeline
+  o2 get alert high-error-rate -o crd --config-ref openobserve-prod > alert.yaml`,
 	}
 
 	// Add resource-specific get commands

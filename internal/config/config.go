@@ -22,6 +22,9 @@ const (
 	// EnvMaxRPS bounds the requests started per second, with the Terraform provider's name and range.
 	EnvMaxRPS = "OPENOBSERVE_MAX_REQUESTS_PER_SECOND"
 	MaxRPSCap = 10000
+	// EnvMaxRetries is how often a rate-limited request is sent again, with the Terraform provider's name and range.
+	EnvMaxRetries = "OPENOBSERVE_MAX_RETRIES"
+	MaxRetriesCap = 100
 
 	// DefaultProfile is used when neither --profile nor O2_PROFILE names one
 	DefaultProfile = "default"
@@ -170,17 +173,35 @@ func Write(path string) error {
 
 // MaxRPS returns the request rate to enforce: the flag when changed, else the environment; ok is false when neither is set
 func MaxRPS(flagValue int, flagChanged bool) (rps int, ok bool, err error) {
-	if flagChanged {
-		rps, ok = flagValue, true
-	} else if v := strings.TrimSpace(os.Getenv(EnvMaxRPS)); v != "" {
-		n, convErr := strconv.Atoi(v)
-		if convErr != nil {
-			return 0, false, fmt.Errorf("%s must be a whole number, got %q", EnvMaxRPS, v)
-		}
-		rps, ok = n, true
-	}
-	if ok && (rps < 0 || rps > MaxRPSCap) {
+	rps, ok, err = intSetting(flagValue, flagChanged, EnvMaxRPS)
+	if err == nil && ok && (rps < 0 || rps > MaxRPSCap) {
 		return 0, false, fmt.Errorf("the request rate must be from 0 to %d, got %d", MaxRPSCap, rps)
 	}
-	return rps, ok, nil
+	return rps, ok, err
+}
+
+// MaxRetries returns how often a rate-limited request is retried (0 for never): the flag when changed, else the
+// environment; ok is false when neither is set, which keeps the client's default of 5
+func MaxRetries(flagValue int, flagChanged bool) (retries int, ok bool, err error) {
+	retries, ok, err = intSetting(flagValue, flagChanged, EnvMaxRetries)
+	if err == nil && ok && (retries < 0 || retries > MaxRetriesCap) {
+		return 0, false, fmt.Errorf("the retry count must be from 0 to %d, got %d", MaxRetriesCap, retries)
+	}
+	return retries, ok, err
+}
+
+// intSetting returns the flag when changed, else the whole number in env; ok is false when neither is set
+func intSetting(flagValue int, flagChanged bool, env string) (int, bool, error) {
+	if flagChanged {
+		return flagValue, true, nil
+	}
+	v := strings.TrimSpace(os.Getenv(env))
+	if v == "" {
+		return 0, false, nil
+	}
+	n, err := strconv.Atoi(v)
+	if err != nil {
+		return 0, false, fmt.Errorf("%s must be a whole number, got %q", env, v)
+	}
+	return n, true, nil
 }

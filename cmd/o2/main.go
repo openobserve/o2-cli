@@ -18,6 +18,6 @@ func main() {
 	commands.SetVersion(version, gitCommit, buildDate)
 
 	if err := commands.Execute(); err != nil {
-		os.Exit(1)
+		os.Exit(commands.ExitCode(err))
 	}
 }

@@ -88,6 +88,10 @@ that still hold resources cannot be deleted.`
 	longGetFolder = `Show a folder. The argument is tried as a folder ID first, then as a name;
 --by-id limits it to IDs.`
 
+	longCreateFolder = `Create a folder by name, or from a Folder CRD file with -f and --crd (as
+'o2 export' writes it). A file may hold several folders; one that already
+exists is an error, so use 'o2 apply' to create or update.`
+
 	longUpdateFolder = `Rename a folder or change its description. Takes the folder ID; a flag that is
 not given keeps its current value.`
 
@@ -104,4 +108,57 @@ shows.`
 	longOrganizationGet = `Show an organization. With --summary, show its stream, function, dashboard,
 alert and pipeline counts; with -o json or -o yaml, the summary is printed as
 the server returns it.`
+
+	longGet = `Get details of a specific resource.
+
+With -o crd, templates, destinations, functions, pipelines, dashboards, alerts
+and folders are printed as the Kubernetes CRD the OpenObserve operator applies,
+like 'o2 export' does for many objects. --config-ref and --namespace fill in
+spec.configRef and metadata.namespace.`
+
+	longExport = `Export server objects as the Kubernetes CRDs the OpenObserve operator
+applies, to adopt existing objects into GitOps. Export only reads.
+
+Every kind is exported unless --kind names some. --folder limits alerts,
+dashboards and folders to one folder; --name-prefix limits every kind to names
+(dashboard titles) that start with it. Without --dir the documents are printed
+to stdout as multi-document YAML; with --dir each object is written to
+DIR/<kind>/<name>.yaml (mode 0600).
+
+Settings at their server default are left out, so applying the file keeps
+whatever the server holds for them. Credentials are never exported: destination
+headers, metadata values that may be keys, and passwords or tokens in URLs are
+replaced by REDACTED_BY_O2_EXPORT, with a comment on the field. 'o2 apply'
+keeps the server's value for a field that still holds the placeholder and
+refuses to create a destination that does. Objects no CRD can express, such as
+composite alerts, are skipped with a warning.`
+
+	longApply = `Create or update objects from files, so the server matches them.
+
+-f takes files and directories (read recursively for .yaml, .yml and .json),
+and - for stdin. With --crd the files are Kubernetes CRD YAML as 'o2 export'
+writes it, several documents per file allowed; without it every file is one
+raw API JSON object, whose kind is told from its fields.
+
+Objects are applied in dependency order: templates, destinations, functions,
+folders, alerts, pipelines, then dashboards. An object is matched by name
+(dashboards by title in their folder, raw dashboards by dashboardId); a missing
+one is created and an existing one is updated in place, keeping its ID. One
+that already matches is left alone, so applying twice changes nothing. An alert
+whose folder differs is moved, and a missing folder is created.
+
+--dry-run prints what would be created and updated, with the fields that would
+change, and changes nothing. A failed object is reported and the others are
+still applied; the command then exits 1.`
+
+	longDiff = `Compare objects in files with the server, field by field, without changing
+anything. Takes the same files as 'o2 apply'.
+
+A field the file does not set is compared only where an apply would clear it:
+optional settings an update keeps (such as an alert's runbook or tags) and
+server-filled fields of raw files and dashboards are left out. Secret values
+are never printed.
+
+Exits 0 when everything matches, 1 when an object differs or is missing on
+the server, and 2 on an error.`
 )

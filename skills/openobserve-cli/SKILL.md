@@ -60,6 +60,9 @@ Every resource command has two equivalent forms: `o2 <verb> <resource>` and
 | `o2 alert import-prometheus -f rules.yaml --destination D` | Prometheus rules to PromQL alerts (`--dry-run` first) |
 | `o2 alert export-prometheus --prometheus-url URL -f rules.yaml` | Save a live Prometheus's alerting rules |
 | `o2 alert generate-k8s -f rules.yaml --destination D --config-ref C` | Write operator `Alert` manifests |
+| `o2 export --kind alert,dashboard --dir ./crds` | Write existing objects as operator CRDs (read-only) |
+| `o2 apply -f ./crds --crd [--dry-run]` | Create or update from files in dependency order; unchanged objects are left alone |
+| `o2 diff -f ./crds --crd` | Field-level comparison with the server; exit 0 same, 1 different, 2 error |
 | `o2 pipeline pause NAME` / `resume NAME` | Disable or enable a pipeline |
 | `o2 function test NAME --test-file events.json` | Run a saved function on sample events |
 | `o2 organization get ORG --summary` | Stream, function, dashboard, alert and pipeline counts |
@@ -112,6 +115,14 @@ Task-by-task recipes: [commands-by-task](references/commands-by-task.md).
   dashboard. They never touch another organization.
 - `--max-rps N` (or `OPENOBSERVE_MAX_REQUESTS_PER_SECOND`) bounds the request
   rate on a rate-limited organization; 0 means no bound, the default is 10.
+  `--max-retries N` (or `OPENOBSERVE_MAX_RETRIES`, 0 to 100, default 5) is how
+  often a request refused with 429 is retried; 0 turns retries off.
+- `o2 export` and `get ... -o crd` write operator CRDs. Credentials (destination
+  headers, secret metadata, tokens in URLs) become `REDACTED_BY_O2_EXPORT` with a
+  comment; never try to recover them. `o2 apply` keeps the server's value for a
+  field that still holds the placeholder and refuses to create one that does.
+- Run `o2 diff` or `o2 apply --dry-run` before `o2 apply`. `o2 diff` exits 0
+  when everything matches, 1 when something differs or is missing, 2 on error.
 - Composite expressions use brace-wrapped alert IDs and `&&`, `||`, `!`:
   `{3Nd...} && !{3Ne...}`, with 2 to 10 distinct children.
 - An alert on a stream with no data fails: `Stream <name> not found`. Ingest

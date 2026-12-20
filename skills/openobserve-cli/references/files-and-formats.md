@@ -7,8 +7,11 @@
 | `o2 create <kind> -f F` | default | `--crd` | templates, destinations, functions, with `--crd` |
 | `o2 update <kind> [name] -f F` | default (replaces the whole object) | `--crd` | templates, destinations, functions, with `--crd` |
 | `o2 delete <kind> -f F` | no | always (name only) | templates, destinations, functions |
+| `o2 apply -f F_OR_DIR`, `o2 diff -f F_OR_DIR` | default (one object per file, kind told from fields) | `--crd` (all documents) | no |
+| `o2 export`, `o2 get <kind> NAME -o crd` | no | writes it | no |
 
-Folders and organizations take flags, not files.
+Organizations take flags, not files. Folders take a name, or a `Folder` CRD with
+`o2 folder create -f F --crd`.
 
 ## Raw API JSON
 
@@ -53,10 +56,15 @@ also a node (`io_type: input`), and every node is connected by an explicit edge.
 ## CRD YAML
 
 The OpenObserve operator's resources, `apiVersion: openobserve.ai/v1alpha1`:
-`Alert`, `AlertTemplate`, `Destination`, `Function`, `Pipeline`, `Dashboard`.
-The CLI reads `spec` by its camelCase JSON names and converts it with the
-operator's code. Ignored: `metadata`, `spec.configRef`, a function's `test`
-block, and every document after the first.
+`Alert`, `AlertTemplate`, `Destination`, `Function`, `Pipeline`, `Dashboard`,
+`Folder`. The CLI reads `spec` by its camelCase JSON names and converts it with
+the operator's code. Ignored: `metadata`, `spec.configRef`, a function's `test`
+block, and (except in `apply` and `diff`) every document after the first.
+
+- Exports: `REDACTED_BY_O2_EXPORT` marks a credential that was not exported
+  (destination headers, secret metadata, URL tokens). Apply keeps the server's
+  value for it; create refuses it. A scheduled pipeline's query is exported as
+  its first node, of type `query`.
 
 - Name: `spec.name` (dashboards have `spec.title` and are updated by ID).
 - Organization: `spec.org` (not for templates).

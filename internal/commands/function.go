@@ -213,6 +213,9 @@ func newFunctionGetCmd() *cobra.Command {
 }
 
 func runFunctionGet(functionName string) error {
+	if outputFormat == "crd" {
+		return runGetCRD("function", functionName, "", "")
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 

@@ -224,6 +224,9 @@ func newPipelineGetCmd() *cobra.Command {
 }
 
 func runPipelineGet(pipelineName string) error {
+	if outputFormat == "crd" {
+		return runGetCRD("pipeline", pipelineName, "", "")
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 

@@ -1,8 +1,10 @@
 package commands
 
 import (
+	"errors"
 	"fmt"
 	"os"
+	"strconv"
 
 	"github.com/go-logr/logr"
 	"github.com/openobserve/o2-cli/v2/internal/config"
@@ -18,6 +20,7 @@ var (
 	outputFormat string
 	orgOverride  string // Override organization from profile
 	maxRPS       int
+	maxRetries   int
 
 	// Version information (set by main package)
 	version   = "dev"
@@ -62,16 +65,27 @@ func Root() *cobra.Command {
 	return rootCmd
 }
 
-// Execute runs the CLI and prints a failure as one line on stderr
+// Execute runs the CLI and prints a failure as one line on stderr; ExitCode gives the process status for the result
 func Execute() error {
 	cmd, err := rootCmd.ExecuteC()
-	if err != nil {
-		path := rootCmd.CommandPath()
-		if cmd != nil {
-			path = cmd.CommandPath()
-		}
-		output.PrintError(errorMessage(path, err))
+	if err == nil {
+		return nil
 	}
+	var ee *exitError
+	if !errors.As(err, &ee) && cmd != nil {
+		if code, convErr := strconv.Atoi(cmd.Annotations[errorExitCodeAnnotation]); convErr == nil {
+			ee = &exitError{code: code, err: err}
+			err = ee
+		}
+	}
+	if ee != nil && ee.silent {
+		return err
+	}
+	path := rootCmd.CommandPath()
+	if cmd != nil {
+		path = cmd.CommandPath()
+	}
+	output.PrintError(errorMessage(path, err))
 	return err
 }
 
@@ -84,8 +98,9 @@ func init() {
 	rootCmd.PersistentFlags().StringVar(&cfgFile, "config", "", "config file (default is $HOME/.o2/config.yaml)")
 	rootCmd.PersistentFlags().StringVar(&profile, "profile", "default", "use a specific profile (env: O2_PROFILE)")
 	rootCmd.PersistentFlags().StringVar(&orgOverride, "org", "", "organization identifier or name (env: OPENOBSERVE_ORG_ID)")
-	rootCmd.PersistentFlags().StringVarP(&outputFormat, "output", "o", "table", "output format (table|json|yaml|wide)")
+	rootCmd.PersistentFlags().StringVarP(&outputFormat, "output", "o", "table", "output format (table|json|yaml|wide; get commands also take crd, an operator CRD)")
 	rootCmd.PersistentFlags().IntVar(&maxRPS, "max-rps", 0, "most API requests started per second, 0 for no bound (env: OPENOBSERVE_MAX_REQUESTS_PER_SECOND; default 10)")
+	rootCmd.PersistentFlags().IntVar(&maxRetries, "max-retries", 5, "times a request refused by the server's rate limit (HTTP 429) is sent again, 0 to 100 (env: OPENOBSERVE_MAX_RETRIES)")
 
 	// Add subcommands
 	rootCmd.AddCommand(newConfigureCmd())
@@ -109,6 +124,12 @@ func init() {
 	rootCmd.AddCommand(newFolderCmd())
 	rootCmd.AddCommand(newPromRuleCmd())
 	rootCmd.AddCommand(newRumTokenCmd())
+
+	// Operator CRD round trip: export to files, then apply or compare them
+	rootCmd.AddCommand(newExportCmd())
+	rootCmd.AddCommand(newApplyCmd())
+	rootCmd.AddCommand(newDiffCmd())
+	addCRDFlagsToGets(rootCmd)
 }
 
 func initConfig() {

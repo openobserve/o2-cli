@@ -407,6 +407,9 @@ func newAlertGetCmd() *cobra.Command {
 }
 
 func runAlertGet(alertName string, folder string) error {
+	if outputFormat == "crd" {
+		return runGetCRD("alert", alertName, folder, "")
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 

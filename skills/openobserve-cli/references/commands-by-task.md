@@ -116,11 +116,29 @@ o2 configure get endpoint --profile prod
 o2 configure list
 ```
 
+## Export, apply and diff (GitOps)
+
+```bash
+o2 export --kind alert,template,destination --dir ./crds   # read-only; one file per object
+o2 export --kind dashboard --folder Team --config-ref openobserve-prod > team.yaml
+o2 get alert high-error-rate -o crd                        # one object as a CRD
+o2 diff -f ./crds --crd                                    # exit 0 same, 1 different, 2 error
+o2 apply -f ./crds --crd --dry-run                         # what would be created or updated
+o2 apply -f ./crds --crd                                   # templates, destinations, functions, folders, alerts, pipelines, dashboards
+o2 apply -f alert.json -f dashboard.json                   # raw API JSON; the kind is told from the fields
+```
+
+Exported destinations hold `REDACTED_BY_O2_EXPORT` instead of header values,
+secret metadata and URL credentials. Apply keeps the server's value for those
+on update; put real values in the file before creating the destination
+elsewhere.
+
 ## RUM token and request rate
 
 ```bash
 o2 rum-token get                               # prints a credential; keep it out of logs
 o2 list alert --max-rps 2                      # or OPENOBSERVE_MAX_REQUESTS_PER_SECOND=2
+o2 list alert --max-retries 0                  # or OPENOBSERVE_MAX_RETRIES=0: fail on the first 429
 ```
 
 ## Shell completion

@@ -189,6 +189,9 @@ func runDestinationCreate(file string) error {
 	if err != nil {
 		return fail(err, fmt.Sprintf("Failed to parse destination file: %v", err))
 	}
+	if path := placeholderPath(destData.Spec); path != "" {
+		return fmt.Errorf("spec.%s still holds %s from an export; put the real value in the file", path, openobserve.SecretPlaceholder)
+	}
 
 	client := newClient(prof)
 
@@ -227,6 +230,9 @@ func newDestinationGetCmd() *cobra.Command {
 }
 
 func runDestinationGet(destName string) error {
+	if outputFormat == "crd" {
+		return runGetCRD("destination", destName, "", "")
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 
@@ -376,6 +382,12 @@ func runDestinationUpdate(destName, file string) error {
 
 	// Check if organization is changing
 	orgChanging := currentOrg != targetOrg
+	if !orgChanging {
+		keepServerSecrets(&destData.Spec, o2types.OpenObserveDestinationSpec{URL: existingDest.URL, Headers: existingDest.Headers, Metadata: existingDest.Metadata})
+	}
+	if path := placeholderPath(destData.Spec); path != "" {
+		return fmt.Errorf("spec.%s still holds %s from an export; put the real value in the file", path, openobserve.SecretPlaceholder)
+	}
 	if orgChanging {
 		output.PrintInfo(fmt.Sprintf("Destination organization is changing from '%s' to '%s'", currentOrgName, targetOrgName))
 

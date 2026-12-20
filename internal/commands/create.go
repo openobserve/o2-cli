@@ -214,21 +214,21 @@ func newCreateOrganizationCmd() *cobra.Command {
 }
 
 func newCreateFolderCmd() *cobra.Command {
-	var folderType string
-	var description string
+	var folderType, description, file string
+	var crd bool
 
 	cmd := &cobra.Command{
-		Use:     "folder <folder-name>",
+		Use:     "folder [folder-name]",
 		Aliases: []string{"folders"},
 		Short:   "Create a new folder",
-		Args:    cobra.ExactArgs(1),
+		Long:    longCreateFolder,
+		Args:    cobra.MaximumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			return runFolderCreate(args[0], folderType, description)
+			return runFolderCreateCmd(args, file, crd, folderType, description)
 		},
 	}
 
-	cmd.Flags().StringVarP(&folderType, "type", "t", "alerts", folderTypeHelp)
-	cmd.Flags().StringVarP(&description, "description", "d", "", "folder description")
+	addFolderCreateFlags(cmd, &folderType, &description, &file, &crd)
 
 	return cmd
 }

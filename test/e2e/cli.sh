@@ -204,6 +204,80 @@ fails "get never creates a folder" "not found" "$o2" alert get x --folder no_suc
 fails "raw create of a YAML file is refused by the server" "JSON" "$o2" create template -f "${ex}/alerttemplates/http-alert-template.yaml"
 fails "unknown organization" "not found" "$o2" list alert --org no_such_org
 
+echo "--- export as CRDs, apply, diff"
+crds="${work}/crds"
+check "export every kind to a directory" "$o2" export --dir "$crds" --config-ref e2e-config
+for kind in alerts templates destinations functions pipelines folders; do
+  if compgen -G "${crds}/${kind}/*.yaml" >/dev/null; then ok "export wrote ${kind}"; else bad "export wrote no ${kind}"; fi
+done
+if grep -rq "Bearer TOKEN" "$crds"; then bad "a destination header was exported in clear"; else ok "no header value in the export"; fi
+if grep -q "Authorization: REDACTED_BY_O2_EXPORT # secret not exported" "${crds}/destinations/webhook-alert-dest.yaml"; then
+  ok "the header is a placeholder with a comment"
+else
+  bad "no placeholder in $(cat "${crds}/destinations/webhook-alert-dest.yaml")"
+fi
+check "diff of a fresh export: no differences, exit 0" "$o2" diff -f "$crds" --crd
+check "apply of a fresh export changes nothing" "$o2" apply -f "$crds" --crd
+if grep -qE '^(created|updated)' "${work}/out"; then bad "apply of the export wrote: $(grep -E '^(created|updated)' "${work}/out")"; else ok "every object unchanged"; fi
+
+# Round trip: export one object, delete it, recreate it from the export, and compare.
+roundtrip() {
+  local what="$1" getcmd="$2" delcmd="$3" createcmd="$4" file="${work}/rt-$1.yaml"
+  if $getcmd -o crd >"$file" 2>"${work}/err" && $delcmd >/dev/null 2>&1 && $createcmd -f "$file" --crd >/dev/null 2>"${work}/err" &&
+    "$o2" diff -f "$file" --crd >"${work}/out" 2>>"${work}/err"; then
+    ok "${what}: get -o crd, delete, create --crd, diff: no differences"
+  else
+    bad "${what} round trip: $(tail -n 3 "${work}/out") $(tail -n 2 "${work}/err")"
+  fi
+}
+roundtrip raw-alert "$o2 alert get error-count-raw" "$o2 delete alert error-count-raw" "$o2 create alert"
+roundtrip realtime-pipeline "$o2 get pipeline real-time-pipeline2" "$o2 delete pipeline real-time-pipeline2" "$o2 create pipeline"
+roundtrip scheduled-pipeline "$o2 pipeline get sql-query-pipeline1" "$o2 delete pipeline sql-query-pipeline1" "$o2 create pipeline"
+check "dashboard for the round trip" "$o2" create dashboard -f "${ex}/dashboards/dashboard2.yaml" --crd --folder cli_e2e_rt
+rt_dash="$("$o2" list dashboard --folder cli_e2e_rt -o json | jq -r '.[0].dashboard_id')"
+roundtrip dashboard "$o2 get dashboard ${rt_dash}" "$o2 delete dashboard ${rt_dash}" "$o2 create dashboard"
+check "folder for the round trip" "$o2" folder create cli_e2e_rt_folder --type alerts --description "round trip"
+rt_fid="$("$o2" folder list --type alerts -o json | jq -r '.[] | select(.name == "cli_e2e_rt_folder") | .folder_id')"
+roundtrip folder "$o2 get folder cli_e2e_rt_folder --type alerts" "$o2 delete folder ${rt_fid} --type alerts" "$o2 create folder"
+
+sed -e 's/threshold: [0-9]*/threshold: 77/' "${work}/rt-raw-alert.yaml" >"${work}/alert-77.yaml"
+rc=0; "$o2" diff -f "${work}/alert-77.yaml" --crd >"${work}/out" 2>"${work}/err" || rc=$?
+if [[ $rc -eq 1 ]] && grep -q "spec.triggerCondition.threshold: server .*, file 77" "${work}/out"; then ok "diff of a change: exit 1, names the field"; else bad "diff of a change: rc=${rc} $(cat "${work}/out")"; fi
+check "apply --dry-run" "$o2" apply -f "${work}/alert-77.yaml" --crd --dry-run
+if grep -q "^would update alert/error-count-raw" "${work}/out" && ! "$o2" diff -f "${work}/alert-77.yaml" --crd >/dev/null 2>&1; then
+  ok "apply --dry-run lists the update and changes nothing"
+else
+  bad "apply --dry-run: $(cat "${work}/out")"
+fi
+check "apply updates the alert" "$o2" apply -f "${work}/alert-77.yaml" --crd
+if grep -q "^updated alert/error-count-raw (1 field)" "${work}/out"; then ok "apply reports one changed field"; else bad "apply: $(cat "${work}/out")"; fi
+check "diff after apply: exit 0" "$o2" diff -f "${work}/alert-77.yaml" --crd
+rc=0; "$o2" diff -f "${work}/no-such-dir" --crd >/dev/null 2>&1 || rc=$?
+if [[ $rc -eq 2 ]]; then ok "diff of a missing file exits 2"; else bad "diff of a missing file exited ${rc}"; fi
+cp "${ex}/alerttemplates/raw/http-alert-template.json" "${ex}/functions/raw/basic-function.json" "${work}/"
+check "raw apply of existing objects" "$o2" apply -f "${work}/http-alert-template.json" -f "${work}/basic-function.json"
+
+# Another organization: the export recreates everything once the secrets are filled in.
+check "organization for the copy" "$o2" create organization cli_e2e_copy
+copy_org="$("$o2" list organizations -o json | jq -r '.[] | select(.name == "cli_e2e_copy") | .identifier')"
+curl -fsS -u "${user}:${pass}" -H 'Content-Type: application/json' -X POST "http://127.0.0.1:${port}/api/${copy_org}/default/_json" \
+  -d '[{"level":"error","message":"seed","host":"h","service":"s","response_time":1}]' >/dev/null
+rc=0; "$o2" apply -f "$crds" --crd --org cli_e2e_copy >"${work}/out" 2>"${work}/err" || rc=$?
+if [[ $rc -eq 1 ]] && grep -q "still holds REDACTED_BY_O2_EXPORT" "${work}/err"; then ok "apply refuses to create a destination from a placeholder"; else bad "placeholder create: rc=${rc} $(tail -n 3 "${work}/err")"; fi
+grep -rl REDACTED_BY_O2_EXPORT "$crds" | while read -r f; do sed -i.bak -e 's/REDACTED_BY_O2_EXPORT/filled-in/' "$f" && rm -f "${f}.bak"; done
+check "apply into the other organization" "$o2" apply -f "$crds" --crd --org cli_e2e_copy
+check "diff against the other organization: no differences" "$o2" diff -f "$crds" --crd --org cli_e2e_copy
+# Default templates are shared by every organization, so the copies' destinations would block their deletion.
+for a in scheduled-sql-logs-alert error-count-raw; do check "copy cleanup: alert ${a}" "$o2" delete alert "$a" --org cli_e2e_copy; done
+for d in webhook-raw webhook-alert-dest; do check "copy cleanup: destination ${d}" "$o2" delete destination "$d" --org cli_e2e_copy; done
+check "dashboard delete (round trip copy)" "$o2" delete dashboard "$("$o2" list dashboard --folder cli_e2e_rt -o json | jq -r '.[0].dashboard_id')"
+check "folder delete (round trip copy)" "$o2" delete folder "$("$o2" folder list --type alerts -o json | jq -r '.[] | select(.name == "cli_e2e_rt_folder") | .folder_id')" --type alerts
+
+echo "--- rate-limit retries"
+check "--max-retries 3 still lists" "$o2" list template --max-retries 3
+fails "--max-retries out of range" "from 0 to 100" "$o2" list template --max-retries 101
+fails "OPENOBSERVE_MAX_RETRIES must be a number" "whole number" env OPENOBSERVE_MAX_RETRIES=often "$o2" list template
+
 echo "--- cleanup"
 check "delete pipeline (raw)" "$o2" delete pipeline route-errors-raw
 check "delete pipeline (by file)" "$o2" delete pipeline -f "${ex}/pipelines/real-time-pipeline2.yaml"
