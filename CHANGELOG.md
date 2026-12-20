@@ -143,12 +143,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   objects, and any write whose body has a recognised credential, report
   `server reply withheld because the request carried credentials` with only the
   HTTP status, an enumerated error code, the trace ID, a fixed OpenObserve
-  message without its detail, and the request field names the reply mentions;
-  before, a reply quoting the request printed its credentials, and credentials
-  shorter than four characters, or echoed JSON-escaped, URL-encoded or base64,
-  were not removed. `O2_SHOW_SERVER_ERRORS=true` prints the reply, with the
-  credentials removed in those forms too (a server may transform them in other
-  ways). Collector YAML refused by validation is reported as a count of errors;
+  message without its detail, the fixed phrases the CLI acts on (such as
+  `already exists`), and the request field names the reply mentions; before, a
+  reply quoting the request printed its credentials, and credentials shorter
+  than four characters, or echoed JSON-escaped, URL-encoded or base64, were not
+  removed. The reply is replaced as it arrives, before the client reads it, so
+  the error itself never holds it. `O2_SHOW_SERVER_ERRORS=true` prints the
+  reply, with the credentials removed in those forms too (a server may
+  transform them in other ways). Collector YAML refused by validation is reported as a count of errors;
   `o2 fleet config validate` prints the findings with their credentials removed.
   Every message line is also cleared of URL credentials.
 - **The server's credentials are never filled into another endpoint.** `o2

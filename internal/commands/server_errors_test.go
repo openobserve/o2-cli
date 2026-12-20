@@ -94,11 +94,14 @@ func credentialWrites(t *testing.T, fs *fakeServer, secret string) map[string][]
 	synthetic := writeFile(t, "s.json", mustJSON(t, check))
 	collector := writeFile(t, "c.yaml", "exporters:\n  otlphttp:\n    endpoint: https://example.com\n    headers:\n      Authorization: "+string(quoted)+"\n")
 	password := writeFile(t, "pw", secret)
+	key := writeFile(t, "key", secret)
 	return map[string][]string{
 		"POST /api/default/alerts/destinations": {"destination", "create", "-f", dest},
 		"POST /api/default/users":               {"user", "create", "--email", "new@example.com", "--role", "admin", "--password-file", password, "--yes"},
 		"POST /api/default/synthetics":          {"synthetic", "create", "-f", synthetic},
 		"POST /api/default/fleet/configs":       {"fleet", "config", "create", "c2", "-f", collector, "--yes"},
+		"POST /api/default/cipher_keys":         {"cipher-key", "create", "k2", "--key-file", key, "--yes"},
+		"POST /api/default/service_accounts":    {"service-account", "create", "--email", "new@example.com", "--first-name", secret, "--yes"},
 	}
 }
 
@@ -114,7 +117,8 @@ func TestCredentialWriteErrorsNeverEchoTheRequest(t *testing.T) {
 					if len(sent) == 0 || !strings.Contains(sent[len(sent)-1].Body, inBody(sent[len(sent)-1].Body, secret)) {
 						t.Fatalf("%s: the request must carry the credential %q: %v %s", route, secret, err, stderr)
 					}
-					if err == nil || !strings.Contains(stderr, "400") || echoLeaks(stdout+stderr, secret) != nil {
+					if err == nil || !strings.Contains(stderr, "400") || echoLeaks(stdout+stderr+err.Error(), secret) != nil ||
+						strings.Contains(stdout+stderr+err.Error(), "refused:") {
 						t.Errorf("%s with %q echoed as %s (json %t) leaked %v: %v\n%s%s", route, secret, formName, asJSON,
 							echoLeaks(stdout+stderr, secret), err, stdout, stderr)
 					}

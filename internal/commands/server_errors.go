@@ -16,14 +16,23 @@ import (
 	"github.com/openobserve/o2-k8s-operator/v2/pkg/openobserve"
 )
 
-// envShowServerErrors prints the server's reply to a refused credential-bearing write instead of its summary
+// envShowServerErrors hands the client the reply to a refused credential-bearing write, scrubbed, instead of a sanitised one
 const envShowServerErrors = "O2_SHOW_SERVER_ERRORS"
 
-// maxKeptReply bounds the part of a refused reply kept to find it in printed messages
+// maxKeptReply bounds the part of a refused reply read to sanitise it
 const maxKeptReply = 1 << 20
 
-// shortPiece is the length under which a piece of a reply is matched only as a whole word, so it cannot cut into other words
+// shortPiece is the length under which a piece of text is matched only as a whole word, so it cannot cut into other words
 const shortPiece = 4
+
+// withheldValue stands for a value of a refused reply that the client reads but whose content is not allowlisted
+const withheldValue = "withheld"
+
+// withheldIssueText stands for the text of a refused publish's findings, which may quote the YAML
+const withheldIssueText = "finding text withheld because the request carried credentials"
+
+// cipherKeyNotFound keeps the "Key NAME not found" shape by which the client tells a missing cipher key from a missing API
+const cipherKeyNotFound = "Key (name withheld) not found"
 
 // credentialSegments are API path segments of objects that carry credentials, so every write to them is credential-bearing
 var credentialSegments = map[string]bool{
@@ -41,8 +50,35 @@ var fixedServerMessages = []string{
 	"Destination URL blocked by SSRF guard", "SNS destination must have Topic ARN and Region",
 	"Email destination must have at least one email recipient", "Email destination recipients must be part of this org",
 	"Email destination must have SMTP configured", "Alert destination must have a template",
-	"Pipeline destination must have a pipeline id", "Slack app needs Enterprise",
+	"Pipeline destination must have a pipeline id", "Slack app needs Enterprise", "Function already exist",
+	// pkg/openobserve compares these whole: the 500 messages of an Enterprise server without OpenFGA.
+	"Failed to list roles", "Something went wrong", "Failed to get role permissions", "Failed to update role",
+	"Failed to delete role", "Failed to list groups", "Failed to create group", "Failed to update group",
+	"Failed to get group", "Failed to delete group",
 }
+
+// replyMarkers are the phrases pkg/openobserve and the CLI look for in an error reply; a sanitised reply keeps each it held
+var replyMarkers = []string{
+	"rate_limit_exceeded", "already exists", "already started", "already", "unique", "duplicate", "references",
+	"is currently in use", "is in use for", "is being deleted", "does not exist", "associated with streams",
+	"Access to this endpoint is blocked", "No valid field found", "Cannot delete pattern, associated with",
+	"Pattern with id", "corrected SLO slices", "not supported", "unauthorized access",
+	"Alert calibration is disabled", "Anomaly detection is disabled", "Cipher keys are not enabled",
+	"Downtimes are not enabled", "fleet management is disabled", "External alert sources not enabled",
+	"Anomaly config not found", "downtime not found", "integration not found", "report not found",
+	"child_referenced", "child_not_eligible", "child_is_composite", "composite_too_deep", "composite_cycle",
+	"child_not_accessible", "composite_writes_disabled", "composite_super_cluster_unsupported",
+	"composite_graph_lock_unavailable", "(status 400)", "(status 403)", "(status 404)", "(status 409)", "status 403",
+}
+
+// replyMarkerPatterns find each marker in any case, since some checks lower-case the reply and others do not
+var replyMarkerPatterns = func() []*regexp.Regexp {
+	out := make([]*regexp.Regexp, len(replyMarkers))
+	for i, m := range replyMarkers {
+		out[i] = regexp.MustCompile("(?i)" + regexp.QuoteMeta(m))
+	}
+	return out
+}()
 
 // errorCodePattern is an enumerated error code such as rate_limit_exceeded, the only text form of a code shown
 var errorCodePattern = regexp.MustCompile(`^[a-z][a-z0-9_]{2,63}$`)
@@ -53,36 +89,87 @@ var traceIDPattern = regexp.MustCompile(`^[0-9A-Fa-f-]{16,64}$`)
 // fieldNamePattern is a request field name that may be named in a summary; other keys are never shown
 var fieldNamePattern = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_.-]{1,63}$`)
 
+// issueKeyPattern is a pipeline ID, by which fleet validation keys its findings
+var issueKeyPattern = regexp.MustCompile(`^[A-Za-z0-9_./-]{1,128}$`)
+
+// severityPattern is a finding's enumerated severity, by which the client counts errors
+var severityPattern = regexp.MustCompile(`^[a-z]{1,16}$`)
+
 // refusedWrites are the credential-bearing requests the server refused during the running command
 var refusedWrites refusedLog
 
-// refusedWrite is a refused credential-bearing request: its reply, and what of the request may be named in a summary
+// refusedWrite is what is kept of a refused credential-bearing write; the server's reply is never kept
 type refusedWrite struct {
-	status int
-	reply  string
 	// secrets are the request's credential strings, removed from every printed line
 	secrets []string
-	// values are every string the request carried, so no part of the reply equal to one is shown
+	// body is the sanitised reply the client was handed, printed as summary; both are empty when the reply was shown
+	body    string
+	summary string
+}
+
+// credentialRequest is what a sanitised reply must not show of a credential-bearing request, and the field names it may
+type credentialRequest struct {
+	secrets []string
+	// values are every string the request carried, so no reply part equal to one is shown
 	values map[string]bool
-	// fields are the request's field names, the only request text a summary may show
 	fields []string
 }
 
-// summary is the allowlisted account of the reply: status, enumerated code, trace ID, a fixed message and field names
-func (w refusedWrite) summary() string {
-	parts := []string{fmt.Sprintf("HTTP %d %s", w.status, http.StatusText(w.status))}
-	var reply map[string]interface{}
-	_ = json.Unmarshal([]byte(w.reply), &reply)
-	if code := w.shownCode(reply); code != "" {
+// sanitise builds the reply the client is handed: allowlisted parts and every marker it branches on, in the reply's JSON shape
+func (r credentialRequest) sanitise(status int, raw []byte) (body, summary string) {
+	reply, isObject := replyObject(raw)
+	summary = r.summary(status, reply, string(raw), markersIn(scrubSecrets(string(raw), r.secrets)))
+	if !isObject {
+		return summary, summary
+	}
+	out := safeReply{Code: r.safeCode(status, reply), TraceID: r.traceID(reply), Issues: r.safeIssues(reply)}
+	if msg, _ := reply["message"].(string); msg != "" {
+		out.Message = summary
+		if shown, whole := r.fixedMessage(reply); whole {
+			out.Message = shown
+		}
+	}
+	if out.Message != summary {
+		out.Summary = summary
+	}
+	var b bytes.Buffer
+	enc := json.NewEncoder(&b)
+	enc.SetEscapeHTML(false)
+	if enc.Encode(out) != nil {
+		return summary, summary
+	}
+	return strings.TrimSuffix(b.String(), "\n"), summary
+}
+
+// summary is the allowlisted account of the reply: status, enumerated code, fixed message, markers, trace ID and field names
+func (r credentialRequest) summary(status int, reply map[string]interface{}, raw string, markers []string) string {
+	head := fmt.Sprintf("HTTP %d", status)
+	if text := http.StatusText(status); text != "" && len(markersIn(text)) == 0 {
+		head += " " + text
+	}
+	parts := []string{head}
+	shown := ""
+	if code := r.shownCode(status, reply); code != "" {
 		parts = append(parts, "code "+code)
+		shown += code + "\n"
 	}
-	if msg := w.fixedMessage(reply); msg != "" {
+	if msg, _ := r.fixedMessage(reply); msg != "" {
 		parts = append(parts, "message "+strconv.Quote(msg))
+		shown += msg
 	}
-	if trace, ok := reply["trace_id"].(string); ok && traceIDPattern.MatchString(trace) && !w.values[trace] {
+	var mentioned []string
+	for _, m := range markers {
+		if !strings.Contains(shown, m) {
+			mentioned = append(mentioned, `"`+m+`"`)
+		}
+	}
+	if len(mentioned) > 0 {
+		parts = append(parts, "mentions "+strings.Join(mentioned, ", "))
+	}
+	if trace := r.traceID(reply); trace != "" {
 		parts = append(parts, "trace ID "+trace)
 	}
-	if fields := w.namedFields(reply); len(fields) > 0 {
+	if fields := r.namedFields(reply, raw); len(fields) > 0 {
 		parts = append(parts, "fields named: "+strings.Join(fields, ", "))
 	}
 	return fmt.Sprintf("server reply withheld because the request carried credentials (%s; %s=true prints it)",
@@ -90,15 +177,15 @@ func (w refusedWrite) summary() string {
 }
 
 // shownCode is the reply's numeric code when it is not the status, or an enumerated code that holds no request value
-func (w refusedWrite) shownCode(reply map[string]interface{}) string {
+func (r credentialRequest) shownCode(status int, reply map[string]interface{}) string {
 	for _, key := range []string{"code", "error_code", "error"} {
 		switch v := reply[key].(type) {
-		case float64:
-			if int(v) != w.status && v == float64(int(v)) {
-				return strconv.Itoa(int(v))
+		case json.Number:
+			if n, err := v.Int64(); err == nil && n != int64(status) && !r.holdsRequestValue(v.String()) {
+				return strconv.FormatInt(n, 10)
 			}
 		case string:
-			if errorCodePattern.MatchString(v) && !w.holdsRequestValue(v) {
+			if errorCodePattern.MatchString(v) && !r.holdsRequestValue(v) {
 				return v
 			}
 		}
@@ -106,24 +193,96 @@ func (w refusedWrite) shownCode(reply map[string]interface{}) string {
 	return ""
 }
 
-// fixedMessage is the reply's message when it is, or starts with, a message OpenObserve builds from no input
-func (w refusedWrite) fixedMessage(reply map[string]interface{}) string {
-	msg, _ := reply["message"].(string)
-	for _, fixed := range fixedServerMessages {
-		switch {
-		case w.holdsSecret(fixed):
-		case msg == fixed:
-			return fixed
-		case strings.HasPrefix(msg, fixed+":"):
-			return fixed + ": (detail withheld)"
+// safeCode is the reply's code with its JSON type kept, since the client tells a feature's own 404 by the code's presence
+func (r credentialRequest) safeCode(status int, reply map[string]interface{}) json.RawMessage {
+	v, ok := reply["code"]
+	if !ok {
+		return nil
+	}
+	switch c := v.(type) {
+	case nil:
+		return json.RawMessage("null")
+	case json.Number:
+		if r.holdsRequestValue(c.String()) {
+			return json.RawMessage(strconv.Itoa(status))
+		}
+		return json.RawMessage(c.String())
+	case string:
+		if errorCodePattern.MatchString(c) && !r.holdsRequestValue(c) {
+			return json.RawMessage(strconv.Quote(c))
 		}
 	}
-	return ""
+	return json.RawMessage(strconv.Quote(withheldValue))
 }
 
-// namedFields are the request field names the reply's text mentions as whole words
-func (w refusedWrite) namedFields(reply map[string]interface{}) []string {
-	text := strings.ToLower(w.reply)
+// fixedMessage is the shown form of a message OpenObserve builds from no input; whole is true when it is the message itself
+func (r credentialRequest) fixedMessage(reply map[string]interface{}) (shown string, whole bool) {
+	msg, _ := reply["message"].(string)
+	if strings.HasPrefix(msg, "Key ") && strings.HasSuffix(msg, " not found") {
+		return cipherKeyNotFound, true
+	}
+	for _, fixed := range fixedServerMessages {
+		switch {
+		case r.holdsSecret(fixed):
+		case msg == fixed:
+			return fixed, true
+		case strings.HasPrefix(msg, fixed+":"):
+			return fixed + ": (detail withheld)", false
+		}
+	}
+	return "", false
+}
+
+// traceID is the reply's trace ID when it has the form of one and is no request value
+func (r credentialRequest) traceID(reply map[string]interface{}) string {
+	trace, _ := reply["trace_id"].(string)
+	if !traceIDPattern.MatchString(trace) || r.values[trace] || r.holdsSecret(trace) {
+		return ""
+	}
+	return trace
+}
+
+// safeIssues keeps the keys and severities of fleet validation findings, which the client counts, without their text
+func (r credentialRequest) safeIssues(reply map[string]interface{}) json.RawMessage {
+	v, ok := reply["issues"]
+	if !ok || v == nil {
+		return nil
+	}
+	var issues openobserve.FleetConfigIssues
+	data, err := json.Marshal(v)
+	if err != nil || json.Unmarshal(data, &issues) != nil {
+		return json.RawMessage(strconv.Quote(withheldValue))
+	}
+	keys := make([]string, 0, len(issues))
+	for k := range issues {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	out := make(openobserve.FleetConfigIssues, len(issues))
+	for n, k := range keys {
+		key := k
+		if k != "" && (!issueKeyPattern.MatchString(k) || r.holdsSecret(k)) {
+			key = fmt.Sprintf("%s-%d", withheldValue, n+1)
+		}
+		list := out[key]
+		for _, i := range issues[k] {
+			severity := i.Severity
+			if !severityPattern.MatchString(severity) || r.holdsSecret(severity) {
+				severity = withheldValue
+			}
+			list = append(list, openobserve.FleetConfigIssue{Severity: severity, Text: withheldIssueText})
+		}
+		out[key] = list
+	}
+	if data, err = json.Marshal(out); err != nil {
+		return json.RawMessage(strconv.Quote(withheldValue))
+	}
+	return data
+}
+
+// namedFields are the request field names the reply's text mentions as whole words, except those holding a marker
+func (r credentialRequest) namedFields(reply map[string]interface{}, raw string) []string {
+	text := strings.ToLower(raw)
 	if reply != nil {
 		var b strings.Builder
 		for _, key := range []string{"message", "error", "error_detail", "hint"} {
@@ -134,11 +293,12 @@ func (w refusedWrite) namedFields(reply map[string]interface{}) []string {
 		text = strings.ToLower(b.String())
 	}
 	var out []string
-	for _, f := range w.fields {
+	for _, f := range r.fields {
 		if len(out) == 8 {
 			break
 		}
-		if fieldNamePattern.MatchString(f) && !w.values[f] && !w.holdsRequestValue(f) && len(tokenIndexes(text, strings.ToLower(f))) > 0 {
+		if fieldNamePattern.MatchString(f) && !r.values[f] && !r.holdsRequestValue(f) && len(markersIn(f)) == 0 &&
+			len(tokenIndexes(text, strings.ToLower(f))) > 0 {
 			out = append(out, f)
 		}
 	}
@@ -146,8 +306,8 @@ func (w refusedWrite) namedFields(reply map[string]interface{}) []string {
 }
 
 // holdsSecret is true when s contains a credential of the request as a whole word
-func (w refusedWrite) holdsSecret(s string) bool {
-	for _, secret := range w.secrets {
+func (r credentialRequest) holdsSecret(s string) bool {
+	for _, secret := range r.secrets {
 		if secret != "" && len(tokenIndexes(s, secret)) > 0 {
 			return true
 		}
@@ -156,11 +316,11 @@ func (w refusedWrite) holdsSecret(s string) bool {
 }
 
 // holdsRequestValue is true when s contains a credential of the request, or equals or contains another value it carried
-func (w refusedWrite) holdsRequestValue(s string) bool {
-	if w.holdsSecret(s) {
+func (r credentialRequest) holdsRequestValue(s string) bool {
+	if r.holdsSecret(s) {
 		return true
 	}
-	for v := range w.values {
+	for v := range r.values {
 		if v == s || (len(v) >= shortPiece && strings.Contains(s, v)) {
 			return true
 		}
@@ -168,44 +328,27 @@ func (w refusedWrite) holdsRequestValue(s string) bool {
 	return false
 }
 
-// pieces are the forms in which the client or the CLI may have put the reply, or a part of it, into a message
-func (w refusedWrite) pieces() []string {
-	seen := map[string]bool{}
-	var out []string
-	add := func(s string) {
-		for _, form := range []string{s, strings.TrimSpace(s), oneLine(s), quotedInner(s), quotedInner(oneLine(s))} {
-			if form != "" && !seen[form] {
-				seen[form] = true
-				out = append(out, form)
+// scrubbedReply is the reply without the request's credentials; a cut reply loses a tail that could end inside one
+func (r credentialRequest) scrubbedReply(raw []byte, cut bool) string {
+	if cut {
+		tail := 0
+		for _, s := range r.secrets {
+			for _, f := range secretForms(s) {
+				tail = max(tail, len(f))
 			}
 		}
+		raw = raw[:max(0, len(raw)-tail)]
 	}
-	add(w.reply)
-	// A client that shortens the reply still prints its start.
-	const head = 64
-	if len(w.reply) > head {
-		add(w.reply[:head])
-		add(oneLine(w.reply)[:min(head, len(oneLine(w.reply)))])
-	}
-	var reply interface{}
-	if json.Unmarshal([]byte(w.reply), &reply) == nil {
-		for _, leaf := range stringLeaves(reply) {
-			// A leaf equal to a plain request value, such as the object's name, is already in the CLI's own text.
-			if !w.values[leaf] || w.isSecret(leaf) {
-				add(leaf)
-			}
-		}
-	}
-	return out
+	return scrubSecrets(string(raw), r.secrets)
 }
 
-func (w refusedWrite) isSecret(s string) bool {
-	for _, secret := range w.secrets {
-		if s == secret {
-			return true
-		}
-	}
-	return false
+// safeReply is the JSON a refused credential-bearing write's JSON reply is replaced with
+type safeReply struct {
+	Code    json.RawMessage `json:"code,omitempty"`
+	Message string          `json:"message,omitempty"`
+	Summary string          `json:"summary,omitempty"`
+	TraceID string          `json:"trace_id,omitempty"`
+	Issues  json.RawMessage `json:"issues,omitempty"`
 }
 
 // refusedLog collects refused writes; the transport records from the client's goroutines
@@ -232,7 +375,7 @@ func (l *refusedLog) reset() {
 	l.items = nil
 }
 
-// replyGuard records the replies the server sends to credential-bearing writes it refuses, leaving every reply unchanged
+// replyGuard replaces the reply to a refused credential-bearing write with a sanitised one before the client reads it
 type replyGuard struct {
 	base http.RoundTripper
 }
@@ -253,20 +396,30 @@ func (t *replyGuard) RoundTrip(req *http.Request) (*http.Response, error) {
 	if err != nil || resp.StatusCode < http.StatusBadRequest {
 		return resp, err
 	}
-	w, ok := credentialWrite(req, body)
+	r, ok := credentialWrite(req, body)
 	if !ok {
 		return resp, nil
 	}
-	// A failed read still records what arrived, since the client may print that part.
-	kept, _ := io.ReadAll(io.LimitReader(resp.Body, maxKeptReply))
-	// The client reads the same bytes, followed by whatever was not kept, so its own size limit still applies.
-	resp.Body = struct {
-		io.Reader
-		io.Closer
-	}{io.MultiReader(bytes.NewReader(kept), resp.Body), resp.Body}
-	w.status = resp.StatusCode
-	w.reply = string(kept)
+	// A failed read sanitises what arrived; nothing past the limit reaches the client.
+	raw, _ := io.ReadAll(io.LimitReader(resp.Body, maxKeptReply+1))
+	_ = resp.Body.Close()
+	cut := len(raw) > maxKeptReply
+	raw = raw[:min(len(raw), maxKeptReply)]
+	w := refusedWrite{secrets: r.secrets}
+	var reply string
+	if showServerErrors() {
+		reply = r.scrubbedReply(raw, cut)
+	} else {
+		w.body, w.summary = r.sanitise(resp.StatusCode, raw)
+		reply = w.body
+	}
 	refusedWrites.add(w)
+	resp.Body = io.NopCloser(strings.NewReader(reply))
+	resp.ContentLength = int64(len(reply))
+	if resp.Header != nil {
+		resp.Header.Set("Content-Length", strconv.Itoa(len(reply)))
+		resp.Header.Del("Content-Encoding")
+	}
 	return resp, nil
 }
 
@@ -300,28 +453,28 @@ func requestBody(req *http.Request) ([]byte, error) {
 }
 
 // credentialWrite describes a write of any string to a credential-bearing API, or one whose body the export classifiers flag
-func credentialWrite(req *http.Request, body []byte) (refusedWrite, bool) {
-	w := refusedWrite{values: map[string]bool{}}
+func credentialWrite(req *http.Request, body []byte) (credentialRequest, bool) {
+	r := credentialRequest{values: map[string]bool{}}
 	var v interface{}
 	if len(body) > 0 && json.Unmarshal(body, &v) != nil {
 		v = string(body)
 	}
 	leaves := stringLeaves(v)
 	for _, s := range leaves {
-		w.values[s] = true
+		r.values[s] = true
 	}
-	w.fields = fieldNames(v)
-	w.secrets = requestSecrets(req.URL.Path, v)
+	r.fields = fieldNames(v)
+	r.secrets = requestSecrets(req.URL.Path, v)
 	for _, vals := range req.URL.Query() {
 		for _, val := range vals {
-			w.values[val] = true
+			r.values[val] = true
 		}
 	}
 	segment := false
 	for _, s := range strings.Split(req.URL.Path, "/") {
 		segment = segment || credentialSegments[s]
 	}
-	return w, (segment && len(leaves) > 0) || len(w.secrets) > 0
+	return r, (segment && len(leaves) > 0) || len(r.secrets) > 0
 }
 
 // requestSecrets lists the credential strings of a request body by the export classifiers, and those of its kind
@@ -340,39 +493,54 @@ func requestSecrets(path string, v interface{}) []string {
 	return out
 }
 
-// guardMessage replaces in a printed line every refused credential-bearing reply with its summary, then scrubs credentials
+// replyObject decodes a reply that is exactly one JSON object, keeping numbers as written
+func replyObject(raw []byte) (map[string]interface{}, bool) {
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.UseNumber()
+	var m map[string]interface{}
+	if dec.Decode(&m) != nil || m == nil {
+		return nil, false
+	}
+	if _, err := dec.Token(); err != io.EOF {
+		return nil, false
+	}
+	return m, true
+}
+
+// markersIn lists, cased as in text, the reply markers text holds, leaving out any that another one found contains
+func markersIn(text string) []string {
+	seen := map[string]bool{}
+	var found []string
+	for _, p := range replyMarkerPatterns {
+		for _, m := range p.FindAllString(text, -1) {
+			if !seen[m] {
+				seen[m] = true
+				found = append(found, m)
+			}
+		}
+	}
+	var out []string
+	for i, m := range found {
+		inner := false
+		for j, other := range found {
+			inner = inner || (i != j && len(other) > len(m) && strings.Contains(other, m))
+		}
+		if !inner {
+			out = append(out, m)
+		}
+	}
+	return out
+}
+
+// guardMessage prints each sanitised reply as its summary and removes every refused write's credentials from a line
 func guardMessage(line string) string {
-	writes := refusedWrites.all()
-	show := showServerErrors()
-	for _, w := range writes {
-		if !show {
-			line = withholdReply(line, w)
+	for _, w := range refusedWrites.all() {
+		if w.body != "" && w.body != w.summary {
+			line = strings.ReplaceAll(line, w.body, w.summary)
 		}
 		line = scrubSecrets(line, w.secrets)
 	}
 	return redactURLs(line)
-}
-
-// withholdReply replaces the span of line holding w's reply, from its first to its last piece, with w's summary
-func withholdReply(line string, w refusedWrite) string {
-	start, end := -1, -1
-	for _, piece := range w.pieces() {
-		for _, at := range pieceIndexes(line, piece) {
-			if start < 0 || at < start {
-				start = at
-			}
-			end = max(end, at+len(piece))
-		}
-	}
-	if start < 0 {
-		return line
-	}
-	// Reply text the client changed beyond recognition sits between the status and the first piece found.
-	marker := regexp.MustCompile(fmt.Sprintf(`status(?: code)? %d\)?(?:, body)?: ?`, w.status))
-	for _, m := range marker.FindAllStringIndex(line[:start], -1) {
-		start = m[1]
-	}
-	return line[:start] + w.summary() + line[end:]
 }
 
 // pieceIndexes finds piece in line, short pieces only as whole words
