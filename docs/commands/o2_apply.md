@@ -17,10 +17,13 @@ and - for stdin. With --crd the files are Kubernetes CRD YAML as 'o2 export'
 writes it, several documents per file allowed; without it every file is one
 raw API JSON object, whose kind is told from its fields.
 
-Objects are applied in dependency order: templates, destinations, functions,
-folders, alerts, pipelines, then dashboards. An object is matched by name
-(dashboards by title in their folder, raw dashboards by dashboardId); a missing
-one is created and an existing one is updated in place, keeping its ID. One
+Objects are applied in dependency order: streams, templates, destinations,
+functions, folders, alerts, pipelines, dashboards, then saved views. An object
+is matched by name (streams by name and type, dashboards by title in their
+folder, raw dashboards by dashboardId); a missing one is created and an
+existing one is updated in place, keeping its ID. A stream's settings that the
+file leaves out keep their value, and its lists are changed by adding and
+removing entries, as the operator does. One
 that already matches is left alone, so applying twice changes nothing. An alert
 whose folder differs is moved, and a missing folder is created.
 

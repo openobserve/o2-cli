@@ -226,6 +226,10 @@ func plural(n int, word string) string {
 func (p *planner) plan(doc manifestDoc) (*objectPlan, error) {
 	if doc.crd {
 		switch doc.kind.name {
+		case "stream":
+			return p.planStream(doc)
+		case "saved-view":
+			return p.planSavedView(doc)
 		case "template":
 			return p.planTemplate(doc)
 		case "destination":

@@ -116,6 +116,23 @@ o2 configure get endpoint --profile prod
 o2 configure list
 ```
 
+## Streams, saved views and reports
+
+```bash
+o2 stream list --type logs                                 # name, type, docs, size, retention
+o2 stream get app_logs -o json                             # settings in the server's form
+o2 stream create app_logs -f settings.json                 # empty stream, then the file's settings
+o2 stream update-settings app_logs -f settings.json        # only the keys in the file; lists are the whole list
+o2 stream update-settings -f stream.yaml --crd             # from a Stream CRD
+o2 stream delete old_logs --yes                            # deletes the data too; refused without --yes
+o2 saved-view list --type traces
+o2 saved-view create -f view.json                          # {"view_name", "view_type", "data"}
+o2 saved-view update "Errors last hour" -f view.json       # keeps the ID and type
+o2 report list --folder weekly
+o2 report get weekly-errors -o json
+o2 report create -f report.json --folder weekly            # raw /api/v2 report JSON
+```
+
 ## Export, apply and diff (GitOps)
 
 ```bash
@@ -124,7 +141,7 @@ o2 export --kind dashboard --folder Team --config-ref openobserve-prod > team.ya
 o2 get alert high-error-rate -o crd                        # one object as a CRD
 o2 diff -f ./crds --crd                                    # exit 0 same, 1 different, 2 error
 o2 apply -f ./crds --crd --dry-run                         # what would be created or updated
-o2 apply -f ./crds --crd                                   # templates, destinations, functions, folders, alerts, pipelines, dashboards
+o2 apply -f ./crds --crd                                   # streams, templates, destinations, functions, folders, alerts, pipelines, dashboards, saved views
 o2 apply -f alert.json -f dashboard.json                   # raw API JSON; the kind is told from the fields
 ```
 

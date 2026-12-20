@@ -94,6 +94,7 @@ snapshot() {
     list_names alert "/api/v2/${org}/alerts" '.list[]?.name'
     list_names folder_alerts "/api/v2/${org}/folders/alerts" '.list[]?.name'
     list_names folder_dashboards "/api/v2/${org}/folders/dashboards" '.list[]?.name'
+    list_names folder_reports "/api/v2/${org}/folders/reports" '.list[]?.name'
     local fid
     for fid in $(api GET "/api/v2/${org}/folders/dashboards" | jq -r '.list[]?.folderId'); do
       list_names dashboard "/api/${org}/dashboards?folder=${fid}" '.dashboards[]?.title'
@@ -103,6 +104,8 @@ snapshot() {
     list_names destination "/api/${org}/alerts/destinations" 'if type == "array" then .[].name else .list[]?.name end'
     list_names destination_pipeline "/api/${org}/alerts/destinations?module=pipeline" 'if type == "array" then .[].name else .list[]?.name end'
     list_names pipeline "/api/${org}/pipelines" '.list[]?.name'
+    list_names saved_view "/api/${org}/savedviews" '.views[]?.view_name'
+    list_names report "/api/v2/${org}/reports" '.[]?.name'
     local t
     for t in logs metrics traces; do
       list_names "stream_${t}" "/api/${org}/streams?type=${t}&fetchSchema=false" '.list[]?.name'
@@ -126,6 +129,9 @@ teardown() {
     for f in "${P}_fn_raw" "${P}_fn_crd"; do "$o2" delete function "$f" >/dev/null 2>&1; done
     for d in "${P}_dst_raw" "${P}_dst_crd"; do "$o2" delete destination "$d" >/dev/null 2>&1; done
     for t in "${P}_tpl_raw" "${P}_tpl_crd"; do "$o2" delete template "$t" >/dev/null 2>&1; done
+    for v in "${P}_view_raw" "${P}_view_crd"; do "$o2" saved-view delete "$v" >/dev/null 2>&1; done
+    "$o2" report delete "${P}_report" >/dev/null 2>&1
+    for s in "${P}_stream_cli" "${P}_stream_crd"; do "$o2" stream delete "$s" --yes >/dev/null 2>&1; done
   fi
   sweep
   local after="${work}/after.tsv" leftovers
@@ -171,6 +177,12 @@ sweep() {
   body="$(api GET "/api/v2/${org}/alerts")" && while IFS=$'\t' read -r id name folder; do
     [[ "$name" == "${P}"* ]] && del "$name" "/api/v2/${org}/alerts/${id}?folder=${folder}"
   done < <(jq -r '.list[]? | [.alert_id, .name, .folder_id] | @tsv' <<<"$body")
+  body="$(api GET "/api/v2/${org}/reports")" && while IFS=$'\t' read -r id name; do
+    [[ "$name" == "${P}"* ]] && del "$name" "/api/v2/${org}/reports/${id}"
+  done < <(jq -r '.[]? | [.report_id, .name] | @tsv' <<<"$body")
+  body="$(api GET "/api/${org}/savedviews")" && while IFS=$'\t' read -r id name; do
+    [[ "$name" == "${P}"* ]] && del "$name" "/api/${org}/savedviews/${id}"
+  done < <(jq -r '.views[]? | [.view_id, .view_name] | @tsv' <<<"$body")
   body="$(api GET "/api/v2/${org}/folders/dashboards")" && for folder in $(jq -r '.list[]?.folderId' <<<"$body"); do
     local dash
     dash="$(api GET "/api/${org}/dashboards?folder=${folder}")" || continue
@@ -187,7 +199,7 @@ sweep() {
   body="$(api GET "/api/${org}/alerts/templates")" && for name in $(jq -r 'if type == "array" then .[].name else .list[]?.name end' <<<"$body"); do
     [[ "$name" == "${P}"* ]] && del "$name" "/api/${org}/alerts/templates/${name}"
   done
-  for t in alerts dashboards; do
+  for t in alerts dashboards reports; do
     body="$(api GET "/api/v2/${org}/folders/${t}")" && while IFS=$'\t' read -r id name; do
       [[ "$name" == "${P}"* ]] && del "$name" "/api/v2/${org}/folders/${t}/${id}"
     done < <(jq -r '.list[]? | [.folderId, .name] | @tsv' <<<"$body")
@@ -211,12 +223,13 @@ export OPENOBSERVE_ENDPOINT="$O2_E2E_ENDPOINT" OPENOBSERVE_USERNAME="$O2_E2E_USE
 export OPENOBSERVE_PASSWORD="$O2_E2E_PASSWORD" OPENOBSERVE_ORG_ID="$org"
 unset O2_PROFILE OPENOBSERVE_TLS_VERIFY
 
+# render SRC DST [VERSION] [FOLDER] [SED-EXPR]: the fixture with the run's names; SED-EXPR fills in other placeholders
 render() {
-  local src="$1" dst="$2" v="${3:-v1}" folder="${4:-${P}_alerts_a}"
-  sed -e "s/__P__/${P}/g" -e "s/__V__/${v}/g" -e "s/__FOLDER__/${folder}/g" -e "s/__ORG__/${org}/g" "${fixtures}/${src}" >"${work}/${dst}"
+  local src="$1" dst="$2" v="${3:-v1}" folder="${4:-${P}_alerts_a}" extra="${5:-s/^\$//}"
+  sed -e "s/__P__/${P}/g" -e "s/__V__/${v}/g" -e "s/__FOLDER__/${folder}/g" -e "s/__ORG__/${org}/g" -e "$extra" "${fixtures}/${src}" >"${work}/${dst}"
   local names
   if [[ "$dst" == *.json ]]; then
-    names="$(jq -r '(.name // .title), (.. | objects | .stream_name? // empty), (.destinations[]? // empty)' "${work}/${dst}")"
+    names="$(jq -r '(.name // .title // .view_name), (.. | objects | .stream_name? // empty), (.destinations[]? | if type == "string" then . else tostring end)' "${work}/${dst}")"
   else
     names="$(sed -n -E 's/^  (name|title): *"?([^"]*)"?.*/\2/p; s/^ +(stream_name|streamName|function): *"([^"]*)"/\2/p; s/^    - "(.*)"$/\1/p; s/^ +- (alert|record): *(.*)$/\2/p' "${work}/${dst}" | grep -v '^o2e2e-' || true)"
   fi
@@ -494,16 +507,118 @@ fails "unknown organization" "." "$o2" list template --org "${P}_noorg"
 # A made-up user, so no real account collects a failed login.
 fails "unknown credentials" "401|403|authentication|Unauthorized" env OPENOBSERVE_USERNAME="${P}@example.com" OPENOBSERVE_PASSWORD="${P}-wrong" "$o2" list template
 
-echo "--- export as CRDs (read-only), then apply and diff on the run's objects only"
-crds="${work}/crds"
 # ours FILE: every object an apply or diff printed must belong to the run, or the run stops before writing anything
 ours_only() {
   local foreign
-  foreign="$(sed -nE 's/^(would create|would update|created|updated|unchanged) [a-z]+\/([^ ]+).*/\2/p; s/^[a-z]+\/([^ :]+)[ :].*/\1/p' "$1" | grep -v "^${P}" || true)"
+  foreign="$(sed -nE 's/^(would create|would update|created|updated|unchanged) [a-z-]+\/([^ ]+).*/\2/p; s/^[a-z-]+\/([^ :]+)[ :].*/\1/p' "$1" | grep -v "^${P}" || true)"
   if [[ -n "$foreign" ]]; then echo "SAFETY: apply or diff named objects outside the run: $(head -3 <<<"$foreign" | tr '\n' ' ')" >&2; exit 1; fi
 }
-check "export the run's objects (--name-prefix, read-only)" "$o2" export --kind template,destination,function,folder,alert,pipeline --name-prefix "$P" --dir "$crds" --config-ref e2e
-for want in templates:2 destinations:2 functions:2 alerts:3 pipelines:2 folders:3; do
+
+echo "--- streams (only the run's; no existing stream is updated or deleted)"
+check "stream list --type logs --name-prefix (read-only)" "$o2" stream list --type logs --name-prefix "$P" -o json
+if jq -e --arg n "${P}_logs" '[.[].name] | index($n)' "${work}/out" >/dev/null; then ok "stream list shows the run's ${P}_logs"; else bad "stream list: $(head -c 200 "${work}/out")"; fi
+check "stream get (the run's stream)" "$o2" stream get "${P}_logs" -o json
+sname="${P}_stream_cli"
+guard "$sname" || exit 1
+check "stream create ${sname}" "$o2" stream create "$sname"
+server "the stream exists, with default settings" '.name == ($p + "_stream_cli") and (.settings.full_text_search_keys | length) == 0' "/api/${org}/streams/${sname}/schema?type=logs"
+fails "stream create of an existing stream changes nothing" "already exists" "$o2" stream create "$sname"
+# Newer servers refuse a partition key that is also a full-text search field.
+printf '{"data_retention": 3, "full_text_search_keys": ["message", "log"], "partition_keys": [{"field": "level"}]}' >"${work}/settings.json"
+check "stream update-settings" "$o2" stream update-settings "$sname" -f "${work}/settings.json"
+server "settings reached the server" '.settings.data_retention == 3 and (.settings.full_text_search_keys | sort) == ["log", "message"] and (.settings.partition_keys | tostring | contains("level"))' "/api/${org}/streams/${sname}/schema?type=logs"
+printf '{"full_text_search_keys": ["message"]}' >"${work}/settings2.json"
+check "stream update-settings removes one key and keeps the rest" "$o2" stream update-settings "$sname" -f "${work}/settings2.json"
+server "only the delta changed: one key left, retention kept" '.settings.data_retention == 3 and .settings.full_text_search_keys == ["message"]' "/api/${org}/streams/${sname}/schema?type=logs"
+check "stream update-settings with the same file changes nothing" "$o2" stream update-settings "$sname" -f "${work}/settings2.json"
+if grep -q "already has these settings" "${work}/err"; then ok "a second update sends nothing"; else bad "second update-settings: $(cat "${work}/err")"; fi
+check "stream get -o crd" "$o2" stream get "$sname" -o crd
+cp "${work}/out" "${work}/stream.yaml"
+check "diff of the stream CRD: exit 0" "$o2" diff -f "${work}/stream.yaml" --crd
+ours_only "${work}/out"
+sed -e 's/dataRetentionDays: 3/dataRetentionDays: 5/' "${work}/stream.yaml" >"${work}/stream5.yaml"
+rc=0; "$o2" diff -f "${work}/stream5.yaml" --crd >"${work}/out" 2>"${work}/err" || rc=$?
+ours_only "${work}/out"
+if [[ $rc -eq 1 ]] && grep -q "spec.dataRetentionDays: server 3, file 5" "${work}/out"; then ok "diff of a changed retention: exit 1, names the field"; else bad "stream diff: rc=${rc} $(cat "${work}/out")"; fi
+check "apply the changed stream" "$o2" apply -f "${work}/stream5.yaml" --crd
+ours_only "${work}/out"
+server "apply changed the retention only" '.settings.data_retention == 5 and .settings.full_text_search_keys == ["message"]' "/api/${org}/streams/${sname}/schema?type=logs"
+check "apply again" "$o2" apply -f "${work}/stream5.yaml" --crd
+if grep -q "^unchanged stream/${sname} (logs)" "${work}/out"; then ok "a second stream apply changes nothing"; else bad "second stream apply: $(cat "${work}/out")"; fi
+fails "stream delete without --yes is refused before any request" "pass --yes" "$o2" stream delete "$sname"
+server "the stream still exists" '.name == ($p + "_stream_cli")' "/api/${org}/streams/${sname}/schema?type=logs"
+guard "${P}_stream_crd" || exit 1
+sed -e "s/${sname}/${P}_stream_crd/" -e 's/name: logs-o2e2e-.*/name: o2e2e-stream-crd/' "${work}/stream5.yaml" >"${work}/stream-crd.yaml"
+check "stream create from a Stream CRD" "$o2" stream create -f "${work}/stream-crd.yaml" --crd
+server "the CRD stream has the file's settings" '.settings.data_retention == 5 and .settings.full_text_search_keys == ["message"]' "/api/${org}/streams/${P}_stream_crd/schema?type=logs"
+fails "stream get of a missing stream" "not found" "$o2" stream get "${P}_nostream"
+
+echo "--- saved views (only the run's)"
+render savedview.json view.json v1; render savedview.json view2.json v2; render savedview.yaml view1.yaml v1; render savedview.yaml view2.yaml v2
+check "saved-view create (raw)" "$o2" saved-view create -f "${work}/view.json"
+check "saved-view create (CRD, traces)" "$o2" saved-view create -f "${work}/view1.yaml" --crd
+fails "saved-view create of a taken name" "already exists" "$o2" saved-view create -f "${work}/view.json"
+view_id="$(api GET "/api/${org}/savedviews" | jq -r --arg n "${P}_view_raw" '.views[]? | select(.view_name == $n) | .view_id')"
+[[ -n "$view_id" ]] && ok "raw view has ID ${view_id}" || bad "raw view not listed"
+check "saved-view list --type traces" "$o2" saved-view list --type traces -o json
+if jq -e --arg n "${P}_view_crd" '[.[].view_name] | index($n)' "${work}/out" >/dev/null; then ok "the CRD view is a traces view"; else bad "saved-view list: $(head -c 200 "${work}/out")"; fi
+check "saved-view get" "$o2" saved-view get "${P}_view_raw" -o json
+check "saved-view update (raw)" "$o2" saved-view update "${P}_view_raw" -f "${work}/view2.json"
+server "the view kept its ID and took the new data" ".view_id == \"${view_id}\" and .data.version == \"v2\"" "/api/${org}/savedviews/${view_id}"
+check "saved-view get -o crd" "$o2" saved-view get "${P}_view_crd" -o crd
+cp "${work}/out" "${work}/view-crd.yaml"
+check "diff of the view CRD: exit 0" "$o2" diff -f "${work}/view-crd.yaml" --crd
+ours_only "${work}/out"
+check "apply of a changed view CRD" "$o2" apply -f "${work}/view2.yaml" --crd
+ours_only "${work}/out"
+if grep -q "^updated saved-view/${P}_view_crd" "${work}/out"; then ok "apply updated the view in place"; else bad "view apply: $(cat "${work}/out")"; fi
+
+echo "--- reports (read-only on existing ones; writes only to a disabled report of the run without recipients)"
+rc=0; "$o2" report list -o json >"${work}/out" 2>"${work}/err" || rc=$?
+if [[ $rc -eq 0 ]]; then
+  n="$( [[ -s "${work}/out" ]] && jq 'length' "${work}/out" || echo 0)"
+  ok "report list: ${n} reports"
+  first="$( [[ -s "${work}/out" ]] && jq -r '.[0].report_id // empty' "${work}/out" || true)"
+  if [[ -n "$first" ]]; then
+    if "$o2" report get "$first" -o json >"${work}/out" 2>"${work}/err" && jq -e '.name' "${work}/out" >/dev/null; then
+      ok "report get of an existing report (read-only): $(jq -r '[.enabled, (.dashboards | length), (.destinations | length)] | "enabled=\(.[0]) dashboards=\(.[1]) recipients=\(.[2])"' "${work}/out")"
+    else
+      bad "report get: $(tail -n 1 "${work}/err")"
+    fi
+  fi
+else
+  ok "report list is refused here: $(cut -c1-160 "${work}/err")"
+fi
+rm -f "${work}/out"
+jq --arg t "${P}_dash_rep" '.title = $t' "${work}/dash.json" >"${work}/dash-rep.json"
+check "dashboard for the report" "$o2" dashboard create -f "${work}/dash-rep.json" --folder "${P}_dash_a"
+rep_dash="$("$o2" list dashboard --folder "${P}_dash_a" -o json 2>/dev/null | jq -r --arg t "${P}_dash_rep" '.[]? | select(.title == $t) | .dashboard_id' | head -1)"
+rep_dfolder="$(api GET "/api/v2/${org}/folders/dashboards" | jq -r --arg n "${P}_dash_a" '.list[]? | select(.name == $n) | .folderId')"
+render report.json report.json v1 "" "s/__START__/$(($(date +%s) * 1000000 + 86400000000))/; s/__DASH__/${rep_dash}/; s/__DFOLDER__/${rep_dfolder}/"
+check "reports folder of the run" "$o2" folder create "${P}_reports" --type reports
+rc=0; "$o2" report create -f "${work}/report.json" --folder "${P}_reports" >"${work}/out" 2>"${work}/err" || rc=$?
+if [[ $rc -ne 0 ]] && grep -qE "Chrome|report user|SMTP|ENVs not set|blocked" "${work}/err"; then
+  ok "the server refuses to save reports without its report setup: $(cut -c1-200 "${work}/err")"
+elif [[ $rc -ne 0 ]]; then
+  bad "report create: $(tail -n 2 "${work}/err")"
+else
+  ok "report create: $(cut -c1-120 "${work}/err")"
+  rep="$(api GET "/api/v2/${org}/reports" | jq -c --arg n "${P}_report" '[.[]? | select(.name == $n)] | first // empty')"
+  rep_id="$(jq -r '.report_id // empty' <<<"${rep:-null}")"
+  if jq -e --arg f "${P}_reports" '.enabled == false and .folder_name == $f' <<<"${rep:-null}" >/dev/null; then ok "the report is disabled, in ${P}_reports"; else bad "report on the server: $(jq -c '{enabled,folder_name}' <<<"${rep:-null}")"; fi
+  check "report get" "$o2" report get "${P}_report" -o json
+  jq '.description = "o2 e2e v2, disabled, no recipients"' "${work}/out" >"${work}/report2.json"
+  check "report update (raw)" "$o2" report update "${P}_report" -f "${work}/report2.json"
+  server "the report kept its ID, took the new description, stayed disabled" '.description == "o2 e2e v2, disabled, no recipients" and .enabled == false and (.destinations | length) == 0' "/api/v2/${org}/reports/${rep_id}"
+  check "report delete" "$o2" report delete "${P}_report"
+  fails "report get after delete" "not found" "$o2" report get "${P}_report"
+fi
+check "dashboard delete (report)" "$o2" delete dashboard "$rep_dash"
+
+echo "--- export as CRDs (read-only), then apply and diff on the run's objects only"
+crds="${work}/crds"
+check "export the run's objects (--name-prefix, read-only)" "$o2" export --kind template,destination,function,folder,alert,pipeline,stream,saved-view --name-prefix "$P" --dir "$crds" --config-ref e2e
+for want in templates:2 destinations:2 functions:2 alerts:3 pipelines:2 folders:3 streams:5 saved-views:2; do
   n="$(find "${crds}/${want%%:*}" -name '*.yaml' 2>/dev/null | wc -l | tr -d ' ')"
   if [[ "$n" -ge "${want##*:}" ]]; then ok "export wrote ${n} ${want%%:*}"; else bad "export wrote ${n} ${want%%:*}, want ${want##*:}"; fi
 done
@@ -592,3 +707,9 @@ check "delete destination (raw)" "$o2" delete destination "${P}_dst_raw"
 check "delete destination (by file)" "$o2" delete destination -f "${work}/dst2.yaml"
 check "delete template (raw)" "$o2" delete template "${P}_tpl_raw"
 check "delete template (CRD)" "$o2" template delete "${P}_tpl_crd"
+check "delete saved view (by name)" "$o2" saved-view delete "${P}_view_raw"
+check "delete saved view (by ID)" "$o2" saved-view delete "$(api GET "/api/${org}/savedviews" | jq -r --arg n "${P}_view_crd" '.views[]? | select(.view_name == $n) | .view_id')"
+for s in "${P}_stream_cli" "${P}_stream_crd"; do
+  guard "$s" || exit 1
+  check "stream delete --yes (${s})" "$o2" stream delete "$s" --yes
+done

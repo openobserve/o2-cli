@@ -1,0 +1,9 @@
+{
+  "view_name": "__P___view_raw",
+  "view_type": "logs",
+  "data": {
+    "query": "SELECT * FROM \"__P___logs\"",
+    "stream": "__P___logs",
+    "version": "__V__"
+  }
+}

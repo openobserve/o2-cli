@@ -110,8 +110,13 @@ for them, and IDs, owners and timestamps are never written.
 ```bash
 o2 export --kind alert,template,destination,function,pipeline,dashboard,folder --dir ./crds --config-ref openobserve-prod
 o2 export --kind dashboard --folder Team > team-dashboards.yaml
+o2 export --kind stream,saved-view --name-prefix team_a_ --dir ./crds
 o2 get alert high-error-rate -o crd
+o2 stream get app_logs -o crd
 ```
+
+Streams are exported with their settings: every switch, and the retention, query range, partition keys and field
+lists that are set. A retention of 0 (the server's default) is left out, so applying the file keeps the target's.
 
 Credentials are never exported. Every destination header value, metadata values that may be keys (all but the
 server's known plain ones, such as `severity`), and passwords, tokens and Slack or Teams webhook paths in URLs are
@@ -126,9 +131,11 @@ headers:
 changed and applied back. Creating a destination from such a file is refused until the real value is in it.
 Objects no CRD can express, such as composite alerts and Slack app destinations, are skipped with a warning.
 
-`o2 apply` creates what is missing and updates what differs, in dependency order: templates, destinations,
-functions, folders, alerts, pipelines, dashboards. Objects are matched by name (dashboards by title in their folder);
-an update keeps the ID, and an object that already matches is not written, so a second apply changes nothing.
+`o2 apply` creates what is missing and updates what differs, in dependency order: streams, templates,
+destinations, functions, folders, alerts, pipelines, dashboards, saved views. Objects are matched by name (streams by
+name and type, dashboards by title in their folder); an update keeps the ID, and an object that already matches is
+not written, so a second apply changes nothing. A stream's settings that the file leaves out keep their value, and
+its lists are changed by adding and removing entries, as the operator does.
 `--dry-run` lists what would change, field by field.
 
 ```bash

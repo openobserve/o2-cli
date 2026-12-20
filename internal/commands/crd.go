@@ -36,6 +36,7 @@ type crdKind struct {
 
 // crdKinds lists the kinds in apply order: what an object refers to is applied before it
 var crdKinds = []crdKind{
+	{kind: "Stream", name: "stream", plural: "streams"},
 	{kind: "AlertTemplate", name: "template", plural: "templates"},
 	{kind: "Destination", name: "destination", plural: "destinations"},
 	{kind: "Function", name: "function", plural: "functions"},
@@ -43,6 +44,7 @@ var crdKinds = []crdKind{
 	{kind: "Alert", name: "alert", plural: "alerts"},
 	{kind: "Pipeline", name: "pipeline", plural: "pipelines"},
 	{kind: "Dashboard", name: "dashboard", plural: "dashboards"},
+	{kind: "SavedView", name: "saved-view", plural: "saved-views"},
 }
 
 // exportedObject is one server object mapped to a CRD spec, with remarks to render as comments

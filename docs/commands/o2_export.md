@@ -13,9 +13,10 @@ Export server objects as Kubernetes operator CRDs
 Export server objects as the Kubernetes CRDs the OpenObserve operator
 applies, to adopt existing objects into GitOps. Export only reads.
 
-Every kind is exported unless --kind names some. --folder limits alerts,
-dashboards and folders to one folder; --name-prefix limits every kind to names
-(dashboard titles) that start with it. Without --dir the documents are printed
+Every kind is exported unless --kind names some; streams are the logs, metrics
+and traces streams, with their settings. --folder limits alerts, dashboards and
+folders to one folder; --name-prefix limits every kind to names (dashboard
+titles) that start with it. Without --dir the documents are printed
 to stdout as multi-document YAML; with --dir each object is written to
 DIR/<kind>/<name>.yaml (mode 0600).
 
@@ -47,7 +48,7 @@ o2 export [flags]
       --dir string           write one file per object under DIR/<kind>/ instead of printing to stdout
       --folder string        only alerts, dashboards and folders in this folder (name or ID)
   -h, --help                 help for export
-      --kind strings         kinds to export: template, destination, function, folder, alert, pipeline, dashboard (default [template,destination,function,folder,alert,pipeline,dashboard])
+      --kind strings         kinds to export: stream, template, destination, function, folder, alert, pipeline, dashboard, saved-view (default [stream,template,destination,function,folder,alert,pipeline,dashboard,saved-view])
       --name-prefix string   only objects whose name (dashboards: title) starts with this
       --namespace string     metadata.namespace of the CRDs (default: none)
 ```

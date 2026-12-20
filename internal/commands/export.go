@@ -211,6 +211,10 @@ func (e *exporter) configRef() o2types.ConfigReference {
 // collect exports every object of kind that passes the filters
 func (e *exporter) collect(k crdKind) ([]exportedObject, error) {
 	switch k.name {
+	case "stream":
+		return e.streams("", "")
+	case "saved-view":
+		return e.savedViews("", "")
 	case "template":
 		return e.templates("")
 	case "destination":

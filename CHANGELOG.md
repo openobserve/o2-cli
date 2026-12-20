@@ -88,6 +88,22 @@ source now lives in this repository.
   field by field and exits 0 when they match, 1 when they differ and 2 on an
   error.
 - `o2 folder create -f folder.yaml --crd` creates folders from `Folder` CRDs.
+- **`o2 stream list|get|create|update-settings|delete`** lists streams with
+  their size and retention and manages their settings (retention, partition
+  keys, full-text search keys, index and bloom filter fields and the per-stream
+  switches) from settings JSON or a `Stream` CRD. Only the settings a file has
+  are changed, and lists are changed by adding and removing entries, as the
+  operator does. `delete` also deletes the stream's data and refuses to run
+  without `--yes`.
+- **`o2 saved-view list|get|create|update|delete`** manages saved views of the
+  logs, traces and metrics explorers, from raw API JSON or `SavedView` CRDs; an
+  update keeps the view's ID and type.
+- **`o2 report list|get|create|update|delete`** manages scheduled dashboard
+  reports as raw API JSON (`/api/v2` reports). Saving a report needs no report
+  server; running one does.
+- `o2 export`, `o2 apply` and `o2 diff` handle `Stream` and `SavedView` CRDs:
+  streams are applied first and saved views last, and a stream's settings that
+  a file leaves out keep their value.
 
 ### Fixed
 

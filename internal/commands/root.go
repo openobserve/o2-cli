@@ -124,6 +124,9 @@ func init() {
 	rootCmd.AddCommand(newFolderCmd())
 	rootCmd.AddCommand(newPromRuleCmd())
 	rootCmd.AddCommand(newRumTokenCmd())
+	rootCmd.AddCommand(newStreamCmd())
+	rootCmd.AddCommand(newSavedViewCmd())
+	rootCmd.AddCommand(newReportCmd())
 
 	// Operator CRD round trip: export to files, then apply or compare them
 	rootCmd.AddCommand(newExportCmd())

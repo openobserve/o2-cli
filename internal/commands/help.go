@@ -119,9 +119,10 @@ spec.configRef and metadata.namespace.`
 	longExport = `Export server objects as the Kubernetes CRDs the OpenObserve operator
 applies, to adopt existing objects into GitOps. Export only reads.
 
-Every kind is exported unless --kind names some. --folder limits alerts,
-dashboards and folders to one folder; --name-prefix limits every kind to names
-(dashboard titles) that start with it. Without --dir the documents are printed
+Every kind is exported unless --kind names some; streams are the logs, metrics
+and traces streams, with their settings. --folder limits alerts, dashboards and
+folders to one folder; --name-prefix limits every kind to names (dashboard
+titles) that start with it. Without --dir the documents are printed
 to stdout as multi-document YAML; with --dir each object is written to
 DIR/<kind>/<name>.yaml (mode 0600).
 
@@ -140,16 +141,72 @@ and - for stdin. With --crd the files are Kubernetes CRD YAML as 'o2 export'
 writes it, several documents per file allowed; without it every file is one
 raw API JSON object, whose kind is told from its fields.
 
-Objects are applied in dependency order: templates, destinations, functions,
-folders, alerts, pipelines, then dashboards. An object is matched by name
-(dashboards by title in their folder, raw dashboards by dashboardId); a missing
-one is created and an existing one is updated in place, keeping its ID. One
+Objects are applied in dependency order: streams, templates, destinations,
+functions, folders, alerts, pipelines, dashboards, then saved views. An object
+is matched by name (streams by name and type, dashboards by title in their
+folder, raw dashboards by dashboardId); a missing one is created and an
+existing one is updated in place, keeping its ID. A stream's settings that the
+file leaves out keep their value, and its lists are changed by adding and
+removing entries, as the operator does. One
 that already matches is left alone, so applying twice changes nothing. An alert
 whose folder differs is moved, and a missing folder is created.
 
 --dry-run prints what would be created and updated, with the fields that would
 change, and changes nothing. A failed object is reported and the others are
 still applied; the command then exits 1.`
+
+	longStream = `List streams and manage their settings: retention, partition keys, full-text
+search keys, index and bloom filter fields, and the other per-stream switches.
+
+Streams are addressed by name and type (--type, logs by default). A setting a
+file leaves out keeps its value. Lists, such as full_text_search_keys, are the
+whole desired list: the CLI sends the server only the entries to add and to
+remove, the way the Kubernetes operator does. Deleting a stream deletes its
+data, so 'o2 stream delete' needs --yes.`
+
+	longStreamCreate = `Create an empty stream, as the OpenObserve UI does, so that settings can be
+given before any data arrives. Ingestion also creates streams.
+
+Stream names may only hold letters, digits, _ and :, which OpenObserve stores
+unchanged. -f gives settings to set right after the stream is created: settings
+JSON (see 'o2 stream update-settings'), or a Stream CRD with --crd, whose name
+and streamType are then used. A stream that already exists is an error and is
+left unchanged.`
+
+	longStreamUpdateSettings = `Change a stream's settings to match a file.
+
+The file is settings JSON in the server's form, for example
+{"data_retention": 30, "full_text_search_keys": ["message", "log"]}, or the
+whole output of 'o2 stream get NAME -o json'; with --crd it is a Stream CRD as
+'o2 stream get NAME -o crd' prints it. Only the settings the file has are
+changed. A list is the whole desired list, so an empty one removes every entry;
+the server receives only the entries to add and to remove. Settings the server
+maintains (index_updated_at and the like) are ignored; any other unknown key is
+an error.`
+
+	longSavedView = `Create, update, delete, and show saved views of the logs, traces and metrics
+explorers.
+
+A view is given by its ID or by its name. The server keeps view names unique in
+an organization ignoring case, and keeps a view's type (logs, traces or
+metrics_explorer) once it is created. Files are raw API JSON
+({"view_name", "view_type", "data"}) or, with --crd, SavedView CRD YAML.`
+
+	longReport = `Create, update, delete, and show scheduled dashboard reports.
+
+Reports are raw API JSON (the /api/v2 reports API) and live in reports folders;
+there is no operator CRD for them. Saving a report needs no report server, but
+running one does: the server renders it through the report server named by
+ZO_REPORT_SERVER_URL. A server with that setting empty renders reports itself
+and refuses to save one unless headless Chrome and the report user are set up,
+and SMTP when the report has recipients; the error names what is missing.`
+
+	longReportCreate = `Create a report from raw API JSON, as 'o2 report get -o json' prints it. The
+server checks that every dashboard and tab it names exists. orgId is set to the
+target organization, and the owner becomes the CLI's user. A report without
+destinations only renders its dashboards; create it with "enabled": false to
+keep it from running until it is ready. A name already used in the folder is an
+error.`
 
 	longDiff = `Compare objects in files with the server, field by field, without changing
 anything. Takes the same files as 'o2 apply'.

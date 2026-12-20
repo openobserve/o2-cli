@@ -204,10 +204,33 @@ fails "get never creates a folder" "not found" "$o2" alert get x --folder no_suc
 fails "raw create of a YAML file is refused by the server" "JSON" "$o2" create template -f "${ex}/alerttemplates/http-alert-template.yaml"
 fails "unknown organization" "not found" "$o2" list alert --org no_such_org
 
+echo "--- saved views"
+printf '{"view_name":"cli_e2e_view","view_type":"logs","data":{"query":"SELECT * FROM \\"default\\"","version":"v1"}}' >"${work}/view.json"
+check "saved-view create (raw)" "$o2" saved-view create -f "${work}/view.json"
+fails "saved-view create of a taken name (ignoring case)" "already exists" "$o2" saved-view create -f <(jq '.view_name = "CLI_E2E_VIEW"' "${work}/view.json")
+view_id="$(api /api/default/savedviews | jq -r '.views[] | select(.view_name == "cli_e2e_view") | .view_id')"
+expect "saved-view list --type logs" '[.[].view_id] | index("'"${view_id}"'")' "$o2" saved-view list --type logs
+expect "saved-view get by name returns the data" '.data.version == "v1"' "$o2" saved-view get CLI_E2E_VIEW
+jq '.data.version = "v2"' "${work}/view.json" >"${work}/view2.json"
+check "saved-view update keeps the ID" "$o2" saved-view update cli_e2e_view -f "${work}/view2.json"
+if api "/api/default/savedviews/${view_id}" | jq -e '.data.version == "v2"' >/dev/null; then ok "the view ${view_id} took the new data"; else bad "saved-view update not on the server"; fi
+check "saved-view get -o crd" "$o2" saved-view get cli_e2e_view -o crd
+sed -e 's/name: cli_e2e_view/name: cli_e2e_view_crd/' -e 's/viewType: logs/viewType: traces/' "${work}/out" >"${work}/view-crd.yaml"
+check "saved-view create (CRD, traces)" "$o2" saved-view create -f "${work}/view-crd.yaml" --crd
+check "diff of the view CRD: exit 0" "$o2" diff -f "${work}/view-crd.yaml" --crd
+sed -e 's/version: v2/version: v3/' "${work}/view-crd.yaml" >"${work}/view-crd3.yaml"
+rc=0; "$o2" diff -f "${work}/view-crd3.yaml" --crd >"${work}/out" 2>&1 || rc=$?
+if [[ $rc -eq 1 ]] && grep -q 'spec.data.version: server "v2", file "v3"' "${work}/out"; then ok "diff of a changed view: exit 1, names the field"; else bad "view diff: rc=${rc} $(cat "${work}/out")"; fi
+check "apply of the changed view" "$o2" apply -f "${work}/view-crd3.yaml" --crd
+if grep -q "^updated saved-view/cli_e2e_view_crd" "${work}/out"; then ok "apply updated the view in place"; else bad "view apply: $(cat "${work}/out")"; fi
+fails "saved-view update cannot change the type" "keeps a view's type" "$o2" saved-view update cli_e2e_view_crd -f "${work}/view2.json"
+check "saved-view delete (CRD view)" "$o2" saved-view delete cli_e2e_view_crd
+fails "saved-view get after delete" "not found" "$o2" saved-view get cli_e2e_view_crd
+
 echo "--- export as CRDs, apply, diff"
 crds="${work}/crds"
 check "export every kind to a directory" "$o2" export --dir "$crds" --config-ref e2e-config
-for kind in alerts templates destinations functions pipelines folders; do
+for kind in alerts templates destinations functions pipelines folders streams saved-views; do
   if compgen -G "${crds}/${kind}/*.yaml" >/dev/null; then ok "export wrote ${kind}"; else bad "export wrote no ${kind}"; fi
 done
 if grep -rq "Bearer TOKEN" "$crds"; then bad "a destination header was exported in clear"; else ok "no header value in the export"; fi
@@ -273,6 +296,65 @@ for d in webhook-raw webhook-alert-dest; do check "copy cleanup: destination ${d
 check "dashboard delete (round trip copy)" "$o2" delete dashboard "$("$o2" list dashboard --folder cli_e2e_rt -o json | jq -r '.[0].dashboard_id')"
 check "folder delete (round trip copy)" "$o2" delete folder "$("$o2" folder list --type alerts -o json | jq -r '.[] | select(.name == "cli_e2e_rt_folder") | .folder_id')" --type alerts
 
+echo "--- streams"
+expect "stream list has the seeded stream" '[.[].name] | index("default")' "$o2" stream list --type logs
+check "stream create" "$o2" stream create cli_e2e_stream
+fails "stream create of an existing stream" "already exists" "$o2" stream create cli_e2e_stream
+fails "stream create of a name the server would rewrite" "letters, digits" "$o2" stream create cli-e2e-stream
+printf '{"data_retention": 3, "full_text_search_keys": ["message", "log"], "partition_keys": [{"field": "level"}]}' >"${work}/settings.json"
+check "stream update-settings" "$o2" stream update-settings cli_e2e_stream -f "${work}/settings.json"
+if api "/api/default/streams/cli_e2e_stream/schema?type=logs" | jq -e '.settings.data_retention == 3 and (.settings.full_text_search_keys | sort) == ["log", "message"] and (.settings.partition_keys | tostring | contains("level"))' >/dev/null; then
+  ok "settings reached the server"
+else
+  bad "stream settings: $(api "/api/default/streams/cli_e2e_stream/schema?type=logs" | jq -c .settings)"
+fi
+printf '{"full_text_search_keys": ["log"]}' >"${work}/settings2.json"
+check "stream update-settings removes a key" "$o2" stream update-settings cli_e2e_stream -f "${work}/settings2.json"
+if api "/api/default/streams/cli_e2e_stream/schema?type=logs" | jq -e '.settings.full_text_search_keys == ["log"] and .settings.data_retention == 3' >/dev/null; then ok "only the delta was applied"; else bad "after removing a key: $(api "/api/default/streams/cli_e2e_stream/schema?type=logs" | jq -c .settings)"; fi
+check "stream update-settings again" "$o2" stream update-settings cli_e2e_stream -f "${work}/settings2.json"
+if grep -q "already has these settings" "${work}/err"; then ok "an unchanged update sends nothing"; else bad "second update: $(cat "${work}/err")"; fi
+fails "a misspelt setting is refused" "data_retension" "$o2" stream update-settings cli_e2e_stream -f <(echo '{"data_retension": 1}')
+expect "stream get -o json" '.name == "cli_e2e_stream" and .settings.data_retention == 3' "$o2" stream get cli_e2e_stream
+"$o2" stream get cli_e2e_stream -o crd >"${work}/stream.yaml" 2>"${work}/err" && ok "stream get -o crd" || bad "stream get -o crd: $(cat "${work}/err")"
+check "diff of the stream CRD: exit 0" "$o2" diff -f "${work}/stream.yaml" --crd
+sed -e 's/dataRetentionDays: 3/dataRetentionDays: 5/' "${work}/stream.yaml" >"${work}/stream5.yaml"
+rc=0; "$o2" diff -f "${work}/stream5.yaml" --crd >"${work}/out" 2>&1 || rc=$?
+if [[ $rc -eq 1 ]] && grep -q "spec.dataRetentionDays: server 3, file 5" "${work}/out"; then ok "diff of a stream change: exit 1, names the field"; else bad "stream diff: rc=${rc} $(cat "${work}/out")"; fi
+check "apply the stream change" "$o2" apply -f "${work}/stream5.yaml" --crd
+if grep -q "^updated stream/cli_e2e_stream (logs) (1 field)" "${work}/out"; then ok "apply updated one stream setting"; else bad "stream apply: $(cat "${work}/out")"; fi
+sed -e 's/cli_e2e_stream/cli_e2e_stream_crd/' "${work}/stream5.yaml" >"${work}/stream-crd.yaml"
+check "stream create from a Stream CRD" "$o2" stream create -f "${work}/stream-crd.yaml" --crd
+check "diff of the created CRD stream: exit 0" "$o2" diff -f "${work}/stream-crd.yaml" --crd
+fails "stream delete without --yes" "pass --yes" "$o2" stream delete cli_e2e_stream
+if api "/api/default/streams/cli_e2e_stream/schema?type=logs" | jq -e '.name == "cli_e2e_stream"' >/dev/null; then ok "the stream is still there"; else bad "the stream is gone"; fi
+check "stream delete --yes" "$o2" stream delete cli_e2e_stream --yes
+check "stream delete --yes (CRD stream)" "$o2" stream delete cli_e2e_stream_crd --yes
+fails "stream get of a missing stream" "not found" "$o2" stream get no_such_stream
+
+echo "--- reports (saved without a report server)"
+check "dashboard for the report" "$o2" create dashboard -f "${ex}/dashboards/raw/dashboard.json" --folder cli_e2e_rep
+rep_dash="$("$o2" list dashboard --folder cli_e2e_rep -o json | jq -r '.[0].dashboard_id')"
+rep_dfolder="$("$o2" folder list --type dashboards -o json | jq -r '.[] | select(.name == "cli_e2e_rep") | .folder_id')"
+rep_tab="$(api "/api/default/dashboards/${rep_dash}?folder=${rep_dfolder}" | jq -r '[.. | objects | .tabId? // empty][0]')"
+jq -n --arg d "$rep_dash" --arg f "$rep_dfolder" --arg t "$rep_tab" --argjson s "$(($(date +%s) * 1000000 + 86400000000))" '{
+  name: "cli_e2e_report", title: "e2e", description: "v1", enabled: false, start: $s,
+  frequency: {interval: 1, type: "weeks", cron: "", align_time: false},
+  dashboards: [{dashboard: $d, folder: $f, tabs: [$t], variables: [], report_type: "pdf", email_attachment_type: "standard",
+    timerange: {type: "relative", period: "15m", from: 0, to: 0}}],
+  destinations: [], message: "", imagePreview: false, timezone: "UTC", timezoneOffset: 0}' >"${work}/report.json"
+check "report create into a new reports folder" "$o2" report create -f "${work}/report.json" --folder cli_e2e_reports
+expect "report list --folder" '.[0].name == "cli_e2e_report" and .[0].enabled == false and .[0].folder_name == "cli_e2e_reports"' "$o2" report list --folder cli_e2e_reports
+rep_id="$("$o2" report list -o json | jq -r '.[] | select(.name == "cli_e2e_report") | .report_id')"
+fails "report create of a taken name" "already exists" "$o2" report create -f "${work}/report.json" --folder cli_e2e_reports
+"$o2" report get cli_e2e_report -o json | jq '.description = "v2"' >"${work}/report2.json"
+check "reports folder (move target)" "$o2" folder create cli_e2e_reports2 --type reports
+check "report update keeps the ID and moves it" "$o2" report update cli_e2e_report -f "${work}/report2.json" --to-folder cli_e2e_reports2
+expect "report get by ID" '.name == "cli_e2e_report"' "$o2" report get "$rep_id"
+expect "report has the new description and folder" "[.[] | select(.report_id == \"${rep_id}\")][0] | .description == \"v2\" and .folder_name == \"cli_e2e_reports2\"" "$o2" report list
+check "report delete" "$o2" report delete "$rep_id"
+fails "report get after delete" "not found" "$o2" report get cli_e2e_report
+check "dashboard delete (report)" "$o2" delete dashboard "$rep_dash"
+
 echo "--- rate-limit retries"
 check "--max-retries 3 still lists" "$o2" list template --max-retries 3
 fails "--max-retries out of range" "from 0 to 100" "$o2" list template --max-retries 101
@@ -290,6 +372,7 @@ check "delete destination (raw)" "$o2" delete destination webhook-raw
 check "delete destination (by file)" "$o2" delete destination -f "${ex}/destinations/http-alert-destination.yaml"
 check "delete template (raw)" "$o2" delete template http-alert-raw
 check "delete template (CRD)" "$o2" template delete http-critical-alert
+check "delete saved view" "$o2" saved-view delete "$view_id"
 none "no alerts left" "$o2" list alert
 none "no pipelines left" "$o2" list pipeline
 none "no functions left" "$o2" list function

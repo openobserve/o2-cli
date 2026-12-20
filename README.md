@@ -5,7 +5,7 @@
 [![License](https://img.shields.io/badge/License-Apache%202.0-blue.svg)](LICENSE)
 
 Manage [OpenObserve](https://openobserve.ai) from the command line: dashboards, alerts, alert templates,
-destinations, pipelines, functions, folders and organizations. `o2` talks to the OpenObserve HTTP API directly, so
+destinations, pipelines, functions, folders, streams, saved views, reports and organizations. `o2` talks to the OpenObserve HTTP API directly, so
 it suits ad-hoc work, scripts and CI jobs. For the same resources managed declaratively in Kubernetes, see the
 [OpenObserve Kubernetes operator](https://github.com/openobserve/o2-k8s-operator); `o2 create <resource> --crd` reads its
 resource files too.
