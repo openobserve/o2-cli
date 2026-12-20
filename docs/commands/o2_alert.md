@@ -44,6 +44,7 @@ Create, update, delete, and query OpenObserve alerts.
 ### SEE ALSO
 
 * [o2](o2.md)	 - OpenObserve CLI - Manage OpenObserve resources from the command line
+* [o2 alert calibration](o2_alert_calibration.md)	 - Show and change the organization's alert calibration config (Enterprise)
 * [o2 alert composite](o2_alert_composite.md)	 - Create, update, show and delete composite alerts
 * [o2 alert create](o2_alert_create.md)	 - Create a new alert
 * [o2 alert delete](o2_alert_delete.md)	 - Delete an alert (by name or from file)

@@ -68,6 +68,45 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   never with a token, and apply creates or changes them only with `--yes`.
   Group `roleRefs` resolve from OpenObserveRole documents in the files; apply
   refuses the CLI's own service account. Every get takes `-o crd`.
+### Organization and platform commands
+
+- **`o2 organization rename <new-name>`** changes the organization's display
+  name; the identifier stays.
+- **`o2 org-settings`** get and set (`--set KEY=VALUE` or `-f`); set sends only
+  the keys given, so every other setting is kept.
+- **`o2 password-policy`** get and set (Enterprise). The policy is one per
+  instance: the commands always use `_meta`, set warns that the change is
+  instance-wide, lays the file over the current policy, and shows the policy
+  read back with the number of users flagged for a reset.
+- **`o2 alert calibration`** get and set (Enterprise); fields not given keep
+  their values.
+- **`o2 cipher-key`** list, get, create, update and delete (Enterprise). Key
+  material comes only from `--key-file`, `--key-stdin` or a `--definition`
+  file; list and get show every secret field as `[redacted]`, and errors never
+  quote the material.
+- **`o2 fleet`** (Enterprise): fleets (list, get, create, update, delete),
+  `config` (list, get, create, validate, publish, versions, delete), `token`
+  (list, create, revoke; the value only through `--show-token` or
+  `--token-file`, and never in a list) and `settings` (get, set). Credentials
+  in collector YAML (keys naming a password, token, secret, API key or
+  credential, Datadog `api.key`, inline TLS keys, and Authorization or
+  `-key`/`-token` headers) are shown and
+  exported as `REDACTED_BY_O2_EXPORT` with a comment, unless
+  `fleet config get --show-secrets`; `${env:...}` and `${file:...}` references
+  stay. `o2 apply` and `o2 diff` fill placeholders in from the server's current
+  version and compare YAML by content; `fleet config create` and `publish`
+  refuse YAML that still holds one.
+- **`o2 oncall routing`** get and set (`--team`, `--team-id` or `--clear`).
+- **`o2 ratelimit`** modules, list, roles and update (Enterprise), on the
+  organization's rules, a role's (`--role`) or the instance defaults
+  (`--global`).
+- Every write of these commands needs `--yes`. `o2 export`, `o2 apply --crd`
+  and `o2 diff --crd` handle OrgSettings, AlertCalibrationConfig,
+  OncallRoutingConfig, FleetSettings, FleetConfig and Fleet, exported only when
+  `--kind` names them and applied only with `--yes`. Exported singletons have
+  `managementPolicy: Observe`, under which apply only compares; switch to
+  `Enforce` to write. Enrollment tokens, the password policy, cipher keys,
+  organizations and rate limit rules are never exported.
 
 ### Extension points
 

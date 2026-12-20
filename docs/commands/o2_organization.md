@@ -44,4 +44,5 @@ Manage organizations - list, create, and get summary.
 * [o2 organization create](o2_organization_create.md)	 - Create a new organization
 * [o2 organization get](o2_organization_get.md)	 - Get organization details or summary
 * [o2 organization list](o2_organization_list.md)	 - List all organizations
+* [o2 organization rename](o2_organization_rename.md)	 - Change the display name of the organization
 

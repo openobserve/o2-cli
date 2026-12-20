@@ -193,3 +193,27 @@ o2 alert disable "$id"
 
 Use a service account with the narrowest role that works; its token goes in
 `OPENOBSERVE_PASSWORD`.
+
+## Organization and platform admin
+
+- Every write of `organization rename`, `org-settings`, `password-policy`,
+  `alert calibration`, `cipher-key`, `fleet`, `oncall routing` and `ratelimit`
+  needs `--yes`; pass it only when the user asked for that change.
+- `o2 password-policy` is one policy for the whole instance on `_meta`, managed
+  by root or an admin of `_meta` (anyone else gets 401 or 403). A stricter
+  policy flags every native user but root for a password reset.
+- `o2 org-settings set` sends only the keys given. `o2 password-policy set`
+  and `o2 fleet settings set` lay the file over the current values.
+- Cipher key material goes in a file or stdin (`--key-file`, `--key-stdin`);
+  list and get show `[redacted]`. Fleet enrollment tokens are shown only at
+  create, with `--show-token` or `--token-file`.
+- Collector YAML credentials show as `REDACTED_BY_O2_EXPORT` in
+  `fleet config get` and exports; `--show-secrets` prints them. `o2 apply`
+  keeps the server's value for a placeholder, but `fleet config create` and
+  `publish` refuse a file that still holds one.
+- `o2 export --kind org-settings` (and the other org kinds) writes
+  `managementPolicy: Observe`; apply then only compares. Change it to `Enforce`
+  to write, and apply with `--yes`.
+- `fleet list` makes the server create the built-in `default` fleet, and
+  `alert calibration get` creates the config with defaults, on first use.
+

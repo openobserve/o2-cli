@@ -59,6 +59,7 @@ be piped. A failed command prints one `Error:` line on stderr and exits with sta
 | [`o2 alert`](commands/o2_alert.md) | Manage OpenObserve alerts |
 | [`o2 anomaly-alert`](commands/o2_anomaly-alert.md) | Manage anomaly alerts (Enterprise) |
 | [`o2 apply`](commands/o2_apply.md) | Create or update objects from files, leaving unchanged ones alone |
+| [`o2 cipher-key`](commands/o2_cipher-key.md) | Manage the keys encryption functions use (Enterprise) |
 | [`o2 completion`](commands/o2_completion.md) | Generate the autocompletion script for the specified shell |
 | [`o2 configure`](commands/o2_configure.md) | Configure O2 CLI settings and credentials |
 | [`o2 create`](commands/o2_create.md) | Create OpenObserve resources |
@@ -68,6 +69,7 @@ be piped. A failed command prints one `Error:` line on stderr and exits with sta
 | [`o2 diff`](commands/o2_diff.md) | Compare objects in files with the server, field by field |
 | [`o2 downtime`](commands/o2_downtime.md) | Manage downtimes, which mute alerts for a window (Enterprise) |
 | [`o2 export`](commands/o2_export.md) | Export server objects as Kubernetes operator CRDs |
+| [`o2 fleet`](commands/o2_fleet.md) | Manage collector fleets, their configurations and enrollment tokens (Enterprise) |
 | [`o2 folder`](commands/o2_folder.md) | Manage OpenObserve folders |
 | [`o2 function`](commands/o2_function.md) | Manage OpenObserve functions |
 | [`o2 get`](commands/o2_get.md) | Get OpenObserve resources |
@@ -76,9 +78,12 @@ be piped. A failed command prints one `Error:` line on stderr and exits with sta
 | [`o2 ingestion-token`](commands/o2_ingestion-token.md) | Manage ingestion tokens, the credentials data is sent with |
 | [`o2 list`](commands/o2_list.md) | List OpenObserve resources |
 | [`o2 oncall`](commands/o2_oncall.md) | Manage on-call teams, their members, schedules, escalation and ownership (Enterprise) |
+| [`o2 org-settings`](commands/o2_org-settings.md) | Show and change the organization's settings |
 | [`o2 organization`](commands/o2_organization.md) | Manage OpenObserve organizations |
+| [`o2 password-policy`](commands/o2_password-policy.md) | Show and change the instance-wide password policy (Enterprise) |
 | [`o2 pipeline`](commands/o2_pipeline.md) | Manage OpenObserve pipelines |
 | [`o2 promrule`](commands/o2_promrule.md) | Work with Prometheus alerting rules and PrometheusRuleBindings |
+| [`o2 ratelimit`](commands/o2_ratelimit.md) | Show and change the server's API rate limit rules (Enterprise) |
 | [`o2 regex-pattern`](commands/o2_regex-pattern.md) | Manage regex patterns and the stream fields they apply to (Enterprise) |
 | [`o2 report`](commands/o2_report.md) | Manage scheduled dashboard reports |
 | [`o2 resources`](commands/o2_resources.md) | List the resource types custom role permissions name (Enterprise) |
