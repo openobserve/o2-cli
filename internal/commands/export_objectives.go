@@ -183,15 +183,18 @@ func skipFeatureOff(k crdKind, err error, explicit bool) error {
 	return err
 }
 
-// explicitKinds reports whether --kind was given, rather than every kind by default
+// explicitKinds reports whether --kind was given, rather than the default kinds
 func explicitKinds(kinds []string) bool {
-	return len(kinds) != len(crdKinds) || strings.Join(kinds, ",") != strings.Join(allKindNames(), ",")
+	return strings.Join(kinds, ",") != strings.Join(allKindNames(), ",")
 }
 
+// allKindNames are the kinds a plain export writes: every kind but those exported only when named
 func allKindNames() []string {
 	out := make([]string, 0, len(crdKinds))
 	for _, k := range crdKinds {
-		out = append(out, k.name)
+		if k.defaultExport {
+			out = append(out, k.name)
+		}
 	}
 	return out
 }

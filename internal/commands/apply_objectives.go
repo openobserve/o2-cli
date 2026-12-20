@@ -33,22 +33,25 @@ var syntheticServerKeys = map[string]bool{
 type manifestRefs struct {
 	alerts  map[string]o2types.OpenObserveAlertSpec
 	secrets map[string]map[string]string
+	// named holds every CRD document by kind name and metadata.name, for references such as patternRef and teamRef
+	named map[string]map[string]manifestDoc
 }
 
 // collectRefs indexes the Alert and Secret documents and returns the documents without the Secrets, which are never applied
 func collectRefs(docs []manifestDoc) (*manifestRefs, []manifestDoc, error) {
-	refs := &manifestRefs{alerts: map[string]o2types.OpenObserveAlertSpec{}, secrets: map[string]map[string]string{}}
+	refs := &manifestRefs{alerts: map[string]o2types.OpenObserveAlertSpec{}, secrets: map[string]map[string]string{}, named: map[string]map[string]manifestDoc{}}
 	var rest []manifestDoc
 	for _, doc := range docs {
-		switch doc.kind {
-		case secretKind:
+		refs.index(doc)
+		switch doc.kind.kind {
+		case secretKind.kind:
 			name, values, err := decodeSecret(doc)
 			if err != nil {
 				return nil, nil, err
 			}
 			refs.secrets[name] = values
 			continue
-		case kindOf("alert"):
+		case kindOf("alert").kind:
 			if doc.crd {
 				var obj o2types.OpenObserveAlert
 				if err := decodeCRD(doc, &obj); err == nil && obj.Name != "" {

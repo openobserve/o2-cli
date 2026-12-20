@@ -43,6 +43,8 @@ type exporter struct {
 	opts   exportOptions
 	// withComposites is set when composite alerts are exported as their own kind, so the alert export passes them silently
 	withComposites bool
+	// kinds are the kinds being exported, so one kind can refer to another exported with it
+	kinds []crdKind
 }
 
 func newExportCmd() *cobra.Command {
@@ -60,11 +62,19 @@ func newExportCmd() *cobra.Command {
 			return runExport(opts)
 		},
 	}
-	all := make([]string, 0, len(crdKinds))
+	every := make([]string, 0, len(crdKinds))
+	var explicitOnly []string
 	for _, k := range crdKinds {
-		all = append(all, k.name)
+		every = append(every, k.name)
+		if !k.defaultExport {
+			explicitOnly = append(explicitOnly, k.name)
+		}
 	}
-	cmd.Flags().StringSliceVar(&opts.kinds, "kind", all, "kinds to export: "+strings.Join(all, ", "))
+	usage := "kinds to export: " + strings.Join(every, ", ")
+	if len(explicitOnly) > 0 {
+		usage += "; " + strings.Join(explicitOnly, ", ") + " only when named"
+	}
+	cmd.Flags().StringSliceVar(&opts.kinds, "kind", allKindNames(), usage)
 	cmd.Flags().StringVar(&opts.folder, "folder", "", "only alerts, dashboards and folders in this folder (name or ID)")
 	cmd.Flags().StringVar(&opts.dir, "dir", "", "write one file per object under DIR/<kind>/ instead of printing to stdout")
 	cmd.Flags().StringVar(&opts.configRef, "config-ref", defaultConfigRef, "name of the OpenObserveConfig the CRDs refer to")
@@ -117,6 +127,7 @@ func runExport(opts exportOptions) error {
 		return err
 	}
 	e.withComposites = containsKind(kinds, kindOf("composite-alert"))
+	e.kinds = kinds
 	var objs []exportedObject
 	for _, k := range crdKinds {
 		if !containsKind(kinds, k) {
@@ -237,6 +248,9 @@ func (e *exporter) collect(k crdKind) ([]exportedObject, error) {
 	case "pipeline":
 		return e.pipelines("")
 	default:
+		if k.collect != nil {
+			return k.collect(e)
+		}
 		return e.dashboards("")
 	}
 }

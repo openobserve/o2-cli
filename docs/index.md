@@ -57,6 +57,7 @@ be piped. A failed command prints one `Error:` line on stderr and exits with sta
 | Command | Description |
 |---------|-------------|
 | [`o2 alert`](commands/o2_alert.md) | Manage OpenObserve alerts |
+| [`o2 anomaly-alert`](commands/o2_anomaly-alert.md) | Manage anomaly alerts (Enterprise) |
 | [`o2 apply`](commands/o2_apply.md) | Create or update objects from files, leaving unchanged ones alone |
 | [`o2 completion`](commands/o2_completion.md) | Generate the autocompletion script for the specified shell |
 | [`o2 configure`](commands/o2_configure.md) | Configure O2 CLI settings and credentials |
@@ -65,14 +66,18 @@ be piped. A failed command prints one `Error:` line on stderr and exits with sta
 | [`o2 delete`](commands/o2_delete.md) | Delete OpenObserve resources |
 | [`o2 destination`](commands/o2_destination.md) | Manage OpenObserve destinations |
 | [`o2 diff`](commands/o2_diff.md) | Compare objects in files with the server, field by field |
+| [`o2 downtime`](commands/o2_downtime.md) | Manage downtimes, which mute alerts for a window (Enterprise) |
 | [`o2 export`](commands/o2_export.md) | Export server objects as Kubernetes operator CRDs |
 | [`o2 folder`](commands/o2_folder.md) | Manage OpenObserve folders |
 | [`o2 function`](commands/o2_function.md) | Manage OpenObserve functions |
 | [`o2 get`](commands/o2_get.md) | Get OpenObserve resources |
+| [`o2 incident-integration`](commands/o2_incident-integration.md) | Manage incident integrations, the endpoints external alert sources post to (Enterprise) |
 | [`o2 list`](commands/o2_list.md) | List OpenObserve resources |
+| [`o2 oncall`](commands/o2_oncall.md) | Manage on-call teams, their members, schedules, escalation and ownership (Enterprise) |
 | [`o2 organization`](commands/o2_organization.md) | Manage OpenObserve organizations |
 | [`o2 pipeline`](commands/o2_pipeline.md) | Manage OpenObserve pipelines |
 | [`o2 promrule`](commands/o2_promrule.md) | Work with Prometheus alerting rules and PrometheusRuleBindings |
+| [`o2 regex-pattern`](commands/o2_regex-pattern.md) | Manage regex patterns and the stream fields they apply to (Enterprise) |
 | [`o2 report`](commands/o2_report.md) | Manage scheduled dashboard reports |
 | [`o2 rum-token`](commands/o2_rum-token.md) | Read the RUM token of the signed-in user |
 | [`o2 saved-view`](commands/o2_saved-view.md) | Manage saved views of the logs, traces and metrics explorers |

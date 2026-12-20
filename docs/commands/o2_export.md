@@ -53,7 +53,7 @@ o2 export [flags]
       --dir string           write one file per object under DIR/<kind>/ instead of printing to stdout
       --folder string        only alerts, dashboards and folders in this folder (name or ID)
   -h, --help                 help for export
-      --kind strings         kinds to export: stream, template, destination, function, folder, alert, composite-alert, slo, pipeline, dashboard, saved-view, synthetic (default [stream,template,destination,function,folder,alert,composite-alert,slo,pipeline,dashboard,saved-view,synthetic])
+      --kind strings         kinds to export: stream, regex-pattern, stream-pattern-association, template, destination, function, folder, oncall-team, oncall-ownership-rule, incident-integration, alert, composite-alert, slo, anomaly-alert, pipeline, dashboard, saved-view, synthetic, downtime; incident-integration only when named (default [stream,regex-pattern,stream-pattern-association,template,destination,function,folder,oncall-team,oncall-ownership-rule,alert,composite-alert,slo,anomaly-alert,pipeline,dashboard,saved-view,synthetic,downtime])
       --name-prefix string   only objects whose name (dashboards: title) starts with this
       --namespace string     metadata.namespace of the CRDs (default: none)
 ```
@@ -67,6 +67,7 @@ o2 export [flags]
       --org string        organization identifier or name (env: OPENOBSERVE_ORG_ID)
   -o, --output string     output format (table|json|yaml|wide; get commands also take crd, an operator CRD) (default "table")
       --profile string    use a specific profile (env: O2_PROFILE) (default "default")
+      --read-only         send only GET and HEAD requests; any other fails before it is sent, including POST-based reads such as function test (env: OPENOBSERVE_READ_ONLY)
 ```
 
 ### SEE ALSO

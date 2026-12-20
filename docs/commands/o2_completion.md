@@ -29,6 +29,7 @@ See each sub-command's help for details on how to use the generated script.
       --org string        organization identifier or name (env: OPENOBSERVE_ORG_ID)
   -o, --output string     output format (table|json|yaml|wide; get commands also take crd, an operator CRD) (default "table")
       --profile string    use a specific profile (env: O2_PROFILE) (default "default")
+      --read-only         send only GET and HEAD requests; any other fails before it is sent, including POST-based reads such as function test (env: OPENOBSERVE_READ_ONLY)
 ```
 
 ### SEE ALSO

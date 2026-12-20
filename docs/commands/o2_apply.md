@@ -38,7 +38,8 @@ when the server returns it, and fails a create.
 
 --dry-run prints what would be created and updated, with the fields that would
 change, and changes nothing. A failed object is reported and the others are
-still applied; the command then exits 1.
+still applied; the command then exits 1. A kind that changes the whole
+organization is created or updated only with --yes; without it nothing is sent.
 
 ```
 o2 apply [flags]
@@ -60,6 +61,7 @@ o2 apply [flags]
       --dry-run        only print what would be created and updated, and the fields that would change
   -f, --file strings   file or directory to apply, repeatable; - reads stdin (required)
   -h, --help           help for apply
+      --yes            confirm creating or updating kinds that change the whole organization
 ```
 
 ### Options inherited from parent commands
@@ -71,6 +73,7 @@ o2 apply [flags]
       --org string        organization identifier or name (env: OPENOBSERVE_ORG_ID)
   -o, --output string     output format (table|json|yaml|wide; get commands also take crd, an operator CRD) (default "table")
       --profile string    use a specific profile (env: O2_PROFILE) (default "default")
+      --read-only         send only GET and HEAD requests; any other fails before it is sent, including POST-based reads such as function test (env: OPENOBSERVE_READ_ONLY)
 ```
 
 ### SEE ALSO

@@ -597,6 +597,41 @@ none "no pipelines left" "$o2" list pipeline
 none "no functions left" "$o2" list function
 none "no destinations left" "$o2" list destination
 
+echo "--- Enterprise kinds on open source: each fails with one line naming the edition, and creates nothing"
+printf '{"name": "cli_anomaly", "stream_name": "default", "detection_function": "count", "histogram_interval": "5m", "schedule_interval": "1h", "detection_window_seconds": 3900, "enabled": false}' >"${work}/oss-anomaly.json"
+printf '{"name": "cli_downtime", "targets": [{"module": "alerts", "folders": {"kind": "some", "folder_ids": ["cli_oss_dt"]}}], "schedule": {"repeat": "none", "starts_at": 1900000000000000, "ends_at": 1900003600000000}}' >"${work}/oss-downtime.json"
+printf '{"name": "cli_pattern", "pattern": "[0-9]+"}' >"${work}/oss-pattern.json"
+folders_before="$(api /api/v2/default/folders/alerts | jq -c '[.list[].name] | sort')"
+fails "anomaly-alert list" "requires OpenObserve Enterprise" "$o2" anomaly-alert list
+fails "anomaly-alert create" "requires OpenObserve Enterprise" "$o2" anomaly-alert create -f "${work}/oss-anomaly.json" --folder cli_oss_anomaly
+fails "downtime list" "requires OpenObserve Enterprise" "$o2" downtime list
+fails "downtime create" "requires OpenObserve Enterprise" "$o2" downtime create -f "${work}/oss-downtime.json" --folder cli_oss_dt
+fails "regex-pattern list" "requires OpenObserve Enterprise" "$o2" regex-pattern list
+fails "regex-pattern create" "requires OpenObserve Enterprise" "$o2" regex-pattern create -f "${work}/oss-pattern.json"
+fails "regex-pattern associations" "requires OpenObserve Enterprise" "$o2" regex-pattern associations --stream default
+fails "regex-pattern associate" "requires OpenObserve Enterprise" "$o2" regex-pattern associate cli_pattern --stream default --field message --policy Redact
+fails "oncall team list" "requires OpenObserve Enterprise" "$o2" oncall team list
+fails "oncall team create" "requires OpenObserve Enterprise" "$o2" oncall team create cli_team --member "$user"
+fails "oncall ownership list" "requires OpenObserve Enterprise" "$o2" oncall ownership list
+fails "oncall schedule get" "requires OpenObserve Enterprise" "$o2" oncall schedule get --team cli_team
+fails "incident-integration senders" "requires OpenObserve Enterprise" "$o2" incident-integration senders 3NjP7ba46dp6qjYfICGO2ZOLAGv
+fails "incident-integration create" "requires OpenObserve Enterprise" "$o2" incident-integration create --name cli_ii --token-file "${work}/oss.token"
+if [[ ! -e "${work}/oss.token" ]]; then ok "no token file was written"; else bad "a token file was written on open source"; fi
+if [[ "$(api /api/v2/default/folders/alerts | jq -c '[.list[].name] | sort')" == "$folders_before" ]] && ! api /api/v2/default/folders/downtimes 2>/dev/null | grep -q cli_oss_dt; then
+  ok "no folder was created for the refused anomaly alert or downtime"
+else
+  bad "a refused Enterprise create left a folder behind"
+fi
+check "a plain export skips the Enterprise kinds" "$o2" export --dir "${work}/oss-crds"
+if grep -q "skipping anomaly-alerts" "${work}/err" && [[ ! -d "${work}/oss-crds/anomaly-alerts" ]]; then ok "the export says it skipped them"; else bad "export on open source: $(grep -i anomal "${work}/err")"; fi
+
+for hook in "$(dirname "$0")"/cli.d/*.sh; do
+  [[ -e "$hook" ]] || continue
+  echo "--- hook $(basename "$hook")"
+  # shellcheck source=/dev/null
+  source "$hook"
+done
+
 echo
 if [[ $failed -eq 0 ]]; then
   echo "PASSED: ${passed} checks"

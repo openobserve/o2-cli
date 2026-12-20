@@ -7,6 +7,52 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Enterprise kinds
+
+- **`o2 anomaly-alert`** (alias `anomaly`): list, get, create, update (keeps
+  the ID), delete, enable and disable, from raw API JSON or an AnomalyAlert
+  CRD; `--folder` takes a folder name or ID.
+- **`o2 downtime`**: list, get, create, update, delete, cancel and
+  `move --to-folder`. A target without folders or IDs mutes alerts across the
+  organization, and the help says so.
+- **`o2 regex-pattern`**: list, get, create, update and delete, plus
+  `associations`, `associate` and `dissociate` for the stream fields a pattern
+  applies to.
+- **`o2 oncall`**: `team` (list, get, create, update, delete), `member` (list,
+  add, remove), `schedule`, `policy` and `channel` (get and set), and
+  `ownership` (list, create, update, delete).
+- **`o2 incident-integration`**: create, update, enable, disable, delete,
+  `rotate` and `senders` by ID; `list` and `get` read the list, which makes the
+  server create the organization's built-in `default` integration, and say so
+  on stderr. Tokens are printed only with `--show-token`, or written with mode
+  0600 by `--token-file` (never over an existing file without `--force`).
+- `o2 export`, `o2 apply --crd` and `o2 diff --crd` handle RegexPattern,
+  StreamPatternAssociation, OncallTeam, OncallOwnershipRule,
+  IncidentIntegration, AnomalyAlert and Downtime. Associations name an exported
+  pattern by `patternRef` and rules an exported team by `teamRef`; Downtime
+  `alertRefs` and `folderNames`, and on-call `emailFrom` Secrets in the files,
+  are resolved. Incident integrations are exported only with
+  `--kind incident-integration`, never with their token. Every get takes
+  `-o crd`.
+- On a server without the feature, each command fails with one line naming the
+  edition (`... requires OpenObserve Enterprise`) or the server setting that
+  switches it off, and changes nothing; a full export skips the kind.
+
+### Extension points
+
+- **`--read-only`** (or `OPENOBSERVE_READ_ONLY=true`) sends only GET and HEAD
+  requests; any other request fails before it is sent, naming the method and
+  path. POST-based reads such as `o2 function test` fail too.
+- `o2 apply` creates or updates a kind that changes the whole organization only
+  with `--yes`.
+- For contributors: commands and CRD kinds register themselves
+  (`registerCommand`, `registerCRDKind` with an apply order, whether a plain
+  export includes the kind, and whether it is org-wide), and helpers confirm
+  with `--yes`, emit tokens and read secrets from files or stdin. The e2e
+  harness sources hook scripts from `test/e2e/cli.d`, `enterprise.d` and
+  `remote.d`; `make e2e` also runs the Enterprise kinds against
+  OpenObserve Enterprise in Docker.
+
 ## [2.0.0] - UNRELEASED
 
 The `o2` CLI is open source under the Apache License 2.0, works with the

@@ -172,6 +172,40 @@ Synthetic credentials are never given as flags. Exported checks name their
 Secrets as `REDACTED_BY_O2_EXPORT`; give the real Secret names (and the Secret
 documents, for `o2 apply`) before creating the check elsewhere.
 
+## Enterprise kinds: anomaly alerts, downtimes, regex patterns, on-call, incident integrations
+
+```bash
+o2 anomaly-alert create -f anomaly.json --folder Production   # raw API JSON; --crd for AnomalyAlert CRDs
+o2 anomaly-alert disable checkout-latency                      # stop training and evaluating, keep the settings
+o2 anomaly-alert get checkout-latency -o crd
+o2 downtime create -f downtime.yaml --crd                      # targets by folderNames and alertRefs
+o2 downtime cancel db-upgrade                                  # end it now, or call off a scheduled one
+o2 downtime move db-upgrade --to-folder Maintenance
+o2 regex-pattern create -f pattern.json
+o2 regex-pattern associate emails --stream app_logs --field message --policy Redact
+o2 regex-pattern associations --stream app_logs
+o2 regex-pattern dissociate emails --stream app_logs --field message
+o2 oncall team create payments --member alice@example.com
+o2 oncall schedule set --team payments -f schedule.json        # raw API JSON body, also policy and channel
+o2 oncall ownership create --team payments --dimension service=checkout
+o2 incident-integration create --name grafana-prod --source-type grafana --token-file ./grafana.token
+o2 incident-integration rotate 3NjP7ba46dp6qjYfICGO2ZOLAGv --token-file ./grafana.token --force
+o2 incident-integration senders 3NjP7ba46dp6qjYfICGO2ZOLAGv    # no side effect, unlike list and get
+o2 export --kind anomaly-alert,downtime,regex-pattern,oncall-team --dir ./crds
+o2 export --kind incident-integration --dir ./crds             # only when named; never with a token
+```
+
+Every get takes `-o crd`. `o2 export` writes stream pattern associations and
+on-call ownership rules too, naming an exported pattern or team by
+`patternRef` or `teamRef`; `o2 apply` and `o2 diff` read these kinds only with
+`--crd`. A finished (ended or cancelled) downtime is not exported.
+
+## Read-only mode
+
+```bash
+o2 export --dir ./crds --read-only                             # or OPENOBSERVE_READ_ONLY=true
+```
+
 ## RUM token and request rate
 
 ```bash

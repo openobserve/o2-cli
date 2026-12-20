@@ -109,6 +109,17 @@ snapshot() {
     list_names slo "/api/${org}/slos" '.list[]?.name'
     list_names folder_synthetics "/api/v2/${org}/folders/synthetics" '.list[]?.name'
     list_names synthetic "/api/${org}/synthetics?page=0&page_size=1000" '.checks[]?.name'
+    # Enterprise kinds count as empty on open source, which has no such routes; incident integrations are never listed.
+    if [[ "${has_ent:-}" == 1 ]]; then
+      list_names anomaly "/api/${org}/anomaly_detection" '.[]?.name'
+      list_names downtime "/api/v2/${org}/downtimes" '.items[]?.name'
+      # The server creates the default downtimes folder on first use; it is nobody's to delete.
+      list_names folder_downtimes "/api/v2/${org}/folders/downtimes" '.list[]? | select(.folderId != "default") | .name'
+      list_names regex_pattern "/api/${org}/re_patterns" '.patterns[]?.name'
+      list_names oncall_team "/api/${org}/oncall/teams" '.[]?.name'
+      # A rule has no name; its sorted dimension values stand in for one, and this run's rules claim service=<P>_...
+      list_names ownership_rule "/api/${org}/oncall/ownership" '.[]? | .dimensions | [.[]] | sort | join(",")'
+    fi
     local t
     for t in logs metrics traces; do
       list_names "stream_${t}" "/api/${org}/streams?type=${t}&fetchSchema=false" '.list[]?.name'
@@ -138,6 +149,7 @@ teardown() {
     for v in "${P}_view_raw" "${P}_view_crd"; do "$o2" saved-view delete "$v" >/dev/null 2>&1; done
     "$o2" report delete "${P}_report" >/dev/null 2>&1
     for s in "${P}_stream_cli" "${P}_stream_crd"; do "$o2" stream delete "$s" --yes >/dev/null 2>&1; done
+    if declare -F ent_cli_cleanup >/dev/null; then ent_cli_cleanup; fi
   fi
   sweep
   local after="${work}/after.tsv" leftovers
@@ -217,7 +229,8 @@ sweep() {
   body="$(api GET "/api/${org}/alerts/templates")" && for name in $(jq -r 'if type == "array" then .[].name else .list[]?.name end' <<<"$body"); do
     [[ "$name" == "${P}"* ]] && del "$name" "/api/${org}/alerts/templates/${name}"
   done
-  for t in alerts dashboards reports synthetics; do
+  sweep_enterprise
+  for t in alerts dashboards reports synthetics downtimes; do
     body="$(api GET "/api/v2/${org}/folders/${t}")" && while IFS=$'\t' read -r id name; do
       [[ "$name" == "${P}"* ]] && del "$name" "/api/v2/${org}/folders/${t}/${id}"
     done < <(jq -r '.list[]? | [.folderId, .name] | @tsv' <<<"$body")
@@ -227,6 +240,49 @@ sweep() {
       [[ "$name" == "${P}"* ]] && del "$name" "/api/${org}/streams/${name}?type=${t}"
     done
   done
+  return 0
+}
+
+# sweep_enterprise deletes this run's Enterprise objects, prefix-guarded; integrations only by the IDs the run recorded.
+sweep_enterprise() {
+  local body id name status t assoc
+  [[ "${has_ent:-}" == 1 ]] || return 0
+  # Associations live only on the run's streams; removing them lets the run's patterns be deleted.
+  for t in logs metrics traces; do
+    body="$(api GET "/api/${org}/streams?type=${t}&fetchSchema=false")" || continue
+    while IFS=$'\t' read -r name assoc; do
+      guard "$name" || continue
+      printf '{"pattern_associations":{"add":[],"remove":%s}}' "$assoc" >"${work}/sweep-assoc.json"
+      if api PUT "/api/${org}/streams/${name}/settings?type=${t}" "${work}/sweep-assoc.json" >/dev/null; then echo "        swept the pattern associations of ${name}"; fi
+    done < <(jq -r --arg p "$P" '.list[]? | select((.name | startswith($p)) and ((.pattern_associations // []) | length > 0)) | [.name, (.pattern_associations | tojson)] | @tsv' <<<"$body")
+  done
+  body="$(api GET "/api/${org}/re_patterns")" && while IFS=$'\t' read -r id name; do
+    [[ "$name" == "${P}"* ]] && del "$name" "/api/${org}/re_patterns/${id}"
+  done < <(jq -r '.patterns[]? | [.id, .name] | @tsv' <<<"$body")
+  # Rules go before teams; a rule of the run claims a value that starts with the prefix.
+  body="$(api GET "/api/${org}/oncall/ownership")" && while IFS=$'\t' read -r id name; do
+    [[ "$name" == "${P}"* ]] && del "$name" "/api/${org}/oncall/ownership/${id}"
+  done < <(jq -r '.[]? | [.id, (.dimensions | [.[]] | sort | join(","))] | @tsv' <<<"$body")
+  body="$(api GET "/api/${org}/oncall/teams")" && while IFS=$'\t' read -r id name; do
+    [[ "$name" == "${P}"* ]] && del "$name" "/api/${org}/oncall/teams/${id}"
+  done < <(jq -r '.[]? | [.id, .name] | @tsv' <<<"$body")
+  body="$(api GET "/api/v2/${org}/downtimes")" && while IFS=$'\t' read -r id name status; do
+    [[ "$name" == "${P}"* ]] || continue
+    guard "$name" || continue
+    if [[ "$status" == active || "$status" == scheduled ]]; then api POST "/api/v2/${org}/downtimes/${id}/cancel" >/dev/null; fi
+    del "$name" "/api/v2/${org}/downtimes/${id}"
+  done < <(jq -r '.items[]? | [.id, .name, .status] | @tsv' <<<"$body")
+  body="$(api GET "/api/${org}/anomaly_detection")" && while IFS=$'\t' read -r id name; do
+    [[ "$name" == "${P}"* ]] && del "$name" "/api/${org}/anomaly_detection/${id}"
+  done < <(jq -r '.[]? | [.anomaly_id, .name] | @tsv' <<<"$body")
+  if [[ -s "${work}/incident_ids" ]]; then
+    while IFS=$'\t' read -r name id; do
+      guard "$name" || continue
+      api GET "/api/v2/${org}/incidents/integrations/${id}/senders" >/dev/null
+      [[ "$api_status" == 404 ]] && continue
+      del "$name" "/api/v2/${org}/incidents/integrations/${id}"
+    done <"${work}/incident_ids"
+  fi
   return 0
 }
 
@@ -285,6 +341,10 @@ server() {
 }
 alert_json() { api GET "/api/v2/${org}/alerts" | jq --arg n "$1" '[.list[]? | select(.name == $n)] | first // empty'; }
 pipeline_json() { api GET "/api/${org}/pipelines" | jq --arg n "$1" '[.list[]? | select(.name == $n)] | first // empty'; }
+
+# The public /config tells which edition the server is before anything else is read.
+has_ent=0
+case "$(api GET /config | jq -r '.build_type // empty' 2>/dev/null)" in enterprise | cloud) has_ent=1 ;; esac
 
 echo "--- preflight"
 snapshot >"${work}/before.all.tsv"
@@ -888,4 +948,15 @@ check "delete saved view (by ID)" "$o2" saved-view delete "$(api GET "/api/${org
 for s in "${P}_stream_cli" "${P}_stream_crd"; do
   guard "$s" || exit 1
   check "stream delete --yes (${s})" "$o2" stream delete "$s" --yes
+done
+
+# Enterprise kinds: the full lifecycle on Cloud and Enterprise, the EnterpriseRequired refusal on open source.
+# shellcheck source=test/e2e/remote-enterprise.sh
+source "${here}/remote-enterprise.sh"
+
+for hook in "${here}"/remote.d/*.sh; do
+  [[ -e "$hook" ]] || continue
+  echo "--- hook $(basename "$hook")"
+  # shellcheck source=/dev/null
+  source "$hook"
 done

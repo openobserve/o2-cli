@@ -101,6 +101,7 @@ func init() {
 	rootCmd.PersistentFlags().StringVarP(&outputFormat, "output", "o", "table", "output format (table|json|yaml|wide; get commands also take crd, an operator CRD)")
 	rootCmd.PersistentFlags().IntVar(&maxRPS, "max-rps", 0, "most API requests started per second, 0 for no bound (env: OPENOBSERVE_MAX_REQUESTS_PER_SECOND; default 10)")
 	rootCmd.PersistentFlags().IntVar(&maxRetries, "max-retries", 5, "times a request refused by the server's rate limit (HTTP 429) is sent again, 0 to 100 (env: OPENOBSERVE_MAX_RETRIES)")
+	rootCmd.PersistentFlags().BoolVar(&readOnly, "read-only", false, "send only GET and HEAD requests; any other fails before it is sent, including POST-based reads such as function test (env: OPENOBSERVE_READ_ONLY)")
 
 	// Add subcommands
 	rootCmd.AddCommand(newConfigureCmd())
@@ -134,6 +135,7 @@ func init() {
 	rootCmd.AddCommand(newExportCmd())
 	rootCmd.AddCommand(newApplyCmd())
 	rootCmd.AddCommand(newDiffCmd())
+	addRegisteredCommands(rootCmd)
 	addCRDFlagsToGets(rootCmd)
 }
 

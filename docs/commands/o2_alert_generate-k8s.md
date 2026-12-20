@@ -54,6 +54,7 @@ o2 alert generate-k8s [flags]
       --max-rps int       most API requests started per second, 0 for no bound (env: OPENOBSERVE_MAX_REQUESTS_PER_SECOND; default 10)
   -o, --output string     output format (table|json|yaml|wide; get commands also take crd, an operator CRD) (default "table")
       --profile string    use a specific profile (env: O2_PROFILE) (default "default")
+      --read-only         send only GET and HEAD requests; any other fails before it is sent, including POST-based reads such as function test (env: OPENOBSERVE_READ_ONLY)
 ```
 
 ### SEE ALSO

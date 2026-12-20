@@ -41,7 +41,7 @@ type planner struct {
 
 func newApplyCmd() *cobra.Command {
 	var files []string
-	var crd, dryRun bool
+	var crd, dryRun, yes bool
 	cmd := &cobra.Command{
 		Use:   "apply",
 		Short: "Create or update objects from files, leaving unchanged ones alone",
@@ -52,12 +52,13 @@ func newApplyCmd() *cobra.Command {
   o2 export --kind alert | o2 apply -f - --crd --org staging`,
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
-			return runApply(files, crd, dryRun)
+			return runApply(files, crd, dryRun, yes)
 		},
 	}
 	cmd.Flags().StringSliceVarP(&files, "file", "f", nil, "file or directory to apply, repeatable; - reads stdin (required)")
 	cmd.Flags().BoolVar(&crd, "crd", false, "read Kubernetes CRD YAML (multi-document) instead of raw API JSON")
 	cmd.Flags().BoolVar(&dryRun, "dry-run", false, "only print what would be created and updated, and the fields that would change")
+	addYesFlag(cmd, &yes, "creating or updating kinds that change the whole organization")
 	_ = cmd.MarkFlagRequired("file")
 	return cmd
 }
@@ -123,7 +124,7 @@ func (p *planner) org(docOrg string) (string, error) {
 	return id, nil
 }
 
-func runApply(files []string, crd, dryRun bool) error {
+func runApply(files []string, crd, dryRun, yes bool) error {
 	docs, refs, err := loadApplyDocs(files, crd)
 	if err != nil {
 		return err
@@ -135,6 +136,11 @@ func runApply(files []string, crd, dryRun bool) error {
 		return err
 	}
 	p.refs = refs
+	if !dryRun && !yes {
+		if err := confirmOrgWide(p, docs); err != nil {
+			return err
+		}
+	}
 	failed := 0
 	for _, doc := range docs {
 		if err := applyOne(ctx, p, doc, dryRun); err != nil {
@@ -174,6 +180,27 @@ func applyOne(ctx context.Context, p *planner, doc manifestDoc, dryRun bool) err
 		fmt.Fprintf(output.Stdout, "updated %s (%s)\n", plan.label, plural(len(plan.diffs), "field"))
 	}
 	return nil
+}
+
+// confirmOrgWide plans the org-wide documents and refuses, before any write, when one would be created or updated
+func confirmOrgWide(p *planner, docs []manifestDoc) error {
+	var changes []string
+	for _, doc := range docs {
+		if !doc.kind.orgWide {
+			continue
+		}
+		plan, err := p.plan(doc)
+		if err != nil {
+			return fmt.Errorf("%s: %w", doc.source, err)
+		}
+		if !plan.exists || len(plan.diffs) > 0 {
+			changes = append(changes, plan.label)
+		}
+	}
+	if len(changes) == 0 {
+		return nil
+	}
+	return requireYes(false, fmt.Sprintf("applying %s changes the whole organization", strings.Join(changes, ", ")))
 }
 
 // runDiff prints the differences of every document and reports whether any differs or is missing
@@ -269,6 +296,9 @@ func (p *planner) plan(doc manifestDoc) (*objectPlan, error) {
 		case "pipeline":
 			return p.planPipeline(doc)
 		default:
+			if doc.kind.plan != nil {
+				return doc.kind.plan(p, doc)
+			}
 			return p.planDashboard(doc)
 		}
 	}
@@ -290,6 +320,12 @@ func (p *planner) plan(doc manifestDoc) (*objectPlan, error) {
 	case "pipeline":
 		return p.planPipelineRaw(doc)
 	default:
+		if doc.kind.planRaw != nil {
+			return doc.kind.planRaw(p, doc)
+		}
+		if doc.kind.plan != nil {
+			return nil, fmt.Errorf("%s files are applied only as CRDs; pass --crd", doc.kind.name)
+		}
 		return p.planDashboardRaw(doc)
 	}
 }

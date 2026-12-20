@@ -167,7 +167,8 @@ when the server returns it, and fails a create.
 
 --dry-run prints what would be created and updated, with the fields that would
 change, and changes nothing. A failed object is reported and the others are
-still applied; the command then exits 1.`
+still applied; the command then exits 1. A kind that changes the whole
+organization is created or updated only with --yes; without it nothing is sent.`
 
 	longStream = `List streams and manage their settings: retention, partition keys, full-text
 search keys, index and bloom filter fields, and the other per-stream switches.

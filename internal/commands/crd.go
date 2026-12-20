@@ -32,22 +32,33 @@ type crdKind struct {
 	name string
 	// plural is the export directory for the kind
 	plural string
+	// order places the kind in apply order; lower goes first
+	order int
+	// defaultExport is false for a kind exported only when --kind names it
+	defaultExport bool
+	// orgWide kinds change the whole organization, so apply creates or updates them only with --yes
+	orgWide bool
+	// collect, plan, planRaw and rawMatch handle a registered kind that the built-in switches do not know
+	collect  func(e *exporter) ([]exportedObject, error)
+	plan     func(p *planner, doc manifestDoc) (*objectPlan, error)
+	planRaw  func(p *planner, doc manifestDoc) (*objectPlan, error)
+	rawMatch func(obj map[string]interface{}) bool
 }
 
 // crdKinds lists the kinds in apply order: what an object refers to is applied before it
 var crdKinds = []crdKind{
-	{kind: "Stream", name: "stream", plural: "streams"},
-	{kind: "AlertTemplate", name: "template", plural: "templates"},
-	{kind: "Destination", name: "destination", plural: "destinations"},
-	{kind: "Function", name: "function", plural: "functions"},
-	{kind: "Folder", name: "folder", plural: "folders"},
-	{kind: "Alert", name: "alert", plural: "alerts"},
-	{kind: "CompositeAlert", name: "composite-alert", plural: "composite-alerts"},
-	{kind: "SLO", name: "slo", plural: "slos"},
-	{kind: "Pipeline", name: "pipeline", plural: "pipelines"},
-	{kind: "Dashboard", name: "dashboard", plural: "dashboards"},
-	{kind: "SavedView", name: "saved-view", plural: "saved-views"},
-	{kind: "Synthetic", name: "synthetic", plural: "synthetics"},
+	{kind: "Stream", name: "stream", plural: "streams", order: 100, defaultExport: true},
+	{kind: "AlertTemplate", name: "template", plural: "templates", order: 200, defaultExport: true},
+	{kind: "Destination", name: "destination", plural: "destinations", order: 300, defaultExport: true},
+	{kind: "Function", name: "function", plural: "functions", order: 400, defaultExport: true},
+	{kind: "Folder", name: "folder", plural: "folders", order: 500, defaultExport: true},
+	{kind: "Alert", name: "alert", plural: "alerts", order: 600, defaultExport: true},
+	{kind: "CompositeAlert", name: "composite-alert", plural: "composite-alerts", order: 700, defaultExport: true},
+	{kind: "SLO", name: "slo", plural: "slos", order: 800, defaultExport: true},
+	{kind: "Pipeline", name: "pipeline", plural: "pipelines", order: 900, defaultExport: true},
+	{kind: "Dashboard", name: "dashboard", plural: "dashboards", order: 1000, defaultExport: true},
+	{kind: "SavedView", name: "saved-view", plural: "saved-views", order: 1100, defaultExport: true},
+	{kind: "Synthetic", name: "synthetic", plural: "synthetics", order: 1200, defaultExport: true},
 }
 
 // secretKind marks a Kubernetes Secret read only to resolve the credentials a Synthetic names; it is never applied
@@ -90,14 +101,16 @@ func kindOf(name string) crdKind {
 	return k
 }
 
-// kindOrder is the position of a kind in apply order
+// kindOrder is the position of a kind in apply order; a kind the CLI does not manage goes last
 func kindOrder(k crdKind) int {
-	for i, c := range crdKinds {
+	last := 0
+	for _, c := range crdKinds {
 		if c.kind == k.kind {
-			return i
+			return c.order
 		}
+		last = max(last, c.order)
 	}
-	return len(crdKinds)
+	return last + 1
 }
 
 // crdResourceName turns an object name into a Kubernetes resource name, falling back to a hash when nothing is left
@@ -367,6 +380,11 @@ func rawKind(obj map[string]interface{}) (crdKind, error) {
 	case has("url", "emails", "sns_topic_arn", "destination_type_name"):
 		name = "destination"
 	default:
+		for _, k := range crdKinds {
+			if k.rawMatch != nil && k.rawMatch(obj) {
+				return k, nil
+			}
+		}
 		return crdKind{}, errors.New("cannot tell which kind of object this is; raw API files must be a pipeline, alert, composite alert, SLO, synthetic, dashboard, function, template or destination body")
 	}
 	k, _ := kindByName(name)

@@ -148,6 +148,19 @@ Task-by-task recipes: [commands-by-task](references/commands-by-task.md).
   Check with `get` first when it matters.
 - `<command> requires OpenObserve Enterprise` means the server is open source
   and refused an Enterprise-only feature. Do not retry.
+- Anomaly alerts, downtimes, regex patterns, on-call and incident integrations
+  are Enterprise and Cloud only. `... is switched off on this OpenObserve
+  server (SETTING)` names the server setting that turns the feature off.
+- A downtime target with no folders and no IDs mutes every alert of its module
+  in the organization; name the folders or alerts it covers.
+- Incident integration tokens are credentials: `create` and `rotate` withhold
+  them unless `--show-token` or `--token-file` (mode 0600) is given, and
+  `rotate` refuses to run without one. `incident-integration list` and `get`
+  make the server create its built-in `default` integration when the
+  organization has none; `senders <id>` reads one without that side effect.
+- `--read-only` (or `OPENOBSERVE_READ_ONLY=true`) sends only GET and HEAD
+  requests; anything else fails before it is sent, including POST-based reads
+  such as `o2 function test`.
 
 Error strings, with causes and fixes: [errors](references/errors.md).
 
