@@ -58,11 +58,18 @@ api() {
   local method="$1" path="$2" body="${3:-}" out="${work}/api.out" tries=0
   local args=(-sS -X "$method" -o "$out" -w '%{http_code}' -K - "${base}${path}")
   [[ -n "$body" ]] && args+=(-H 'Content-Type: application/json' --data-binary "@${body}")
+  local rc
   while :; do
-    api_status="$(curl_cfg | curl "${args[@]}")" || api_status=000
+    rc=0
+    api_status="$(curl_cfg | curl "${args[@]}")" || rc=$?
     if [[ "$api_status" == 429 && $tries -lt 5 ]]; then
       tries=$((tries + 1)); echo "        (HTTP 429 on ${method} ${path%%\?*}, retrying in 2s)" >&2; sleep 2; continue
     fi
+    # A read cut off by the network (connection reset, empty reply) is safe to repeat; a write is not.
+    if [[ $rc -ne 0 && "$method" == GET && $tries -lt 3 ]]; then
+      tries=$((tries + 1)); echo "        (curl error ${rc} on GET ${path%%\?*}, retrying in 2s)" >&2; sleep 2; continue
+    fi
+    [[ $rc -ne 0 ]] && api_status=000
     break
   done
   cat "$out"
