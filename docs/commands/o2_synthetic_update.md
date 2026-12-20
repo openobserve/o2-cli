@@ -14,7 +14,8 @@ Replace a synthetic check from a file in the same forms as create; the check
 keeps its ID. A credential that holds REDACTED_BY_O2_EXPORT (as 'o2 synthetic
 get -o json' prints it), or names a Secret the file does not have, keeps the
 server's value when the server returns it; a server that never returns
-credentials refuses the update, naming the field. A raw file keeps the check in
+credentials, or a target, port, step URL or cookie domain that differs from the
+server's, refuses the update, naming the field. A raw file keeps the check in
 its folder; a CRD with a different folder moves it there.
 
 ```

@@ -34,7 +34,7 @@ document of the same files (by metadata.name); alertId names a server alert.
 Kubernetes Secret documents in the files are never applied: they only give the
 credentials a Synthetic's secretRef and valueFrom name. A Secret that is not
 in the files, or REDACTED_BY_O2_EXPORT, keeps the server's value on an update
-when the server returns it, and fails a create.
+when the server returns it and the endpoint is the server's, and fails a create.
 
 --dry-run prints what would be created and updated, with the fields that would
 change (secret values hidden as in 'o2 diff'), and changes nothing. A failed

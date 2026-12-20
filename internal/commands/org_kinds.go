@@ -5,12 +5,14 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"sort"
 	"strings"
 
 	"github.com/openobserve/o2-cli/v2/internal/output"
 	o2types "github.com/openobserve/o2-k8s-operator/v2/api/v1"
 	"github.com/openobserve/o2-k8s-operator/v2/pkg/openobserve"
+	"gopkg.in/yaml.v3"
 	k8syaml "sigs.k8s.io/yaml"
 )
 
@@ -408,13 +410,40 @@ func redactedYAML(text string) (interface{}, bool) {
 	return v, err == nil
 }
 
+// yamlValue is YAML as JSON values; a stream of several documents is the list of them, so no later document goes uncompared.
 func yamlValue(text string) (interface{}, error) {
-	raw, err := k8syaml.YAMLToJSON([]byte(text))
-	if err != nil {
-		return nil, err
+	dec := yaml.NewDecoder(strings.NewReader(text))
+	var docs []interface{}
+	for {
+		var node yaml.Node
+		err := dec.Decode(&node)
+		if errors.Is(err, io.EOF) {
+			break
+		}
+		if err != nil {
+			return nil, err
+		}
+		doc, err := yaml.Marshal(&node)
+		if err != nil {
+			return nil, err
+		}
+		raw, err := k8syaml.YAMLToJSON(doc)
+		if err != nil {
+			return nil, err
+		}
+		var v interface{}
+		if err := json.Unmarshal(raw, &v); err != nil {
+			return nil, err
+		}
+		docs = append(docs, v)
 	}
-	var out interface{}
-	return out, json.Unmarshal(raw, &out)
+	switch len(docs) {
+	case 0:
+		return nil, nil
+	case 1:
+		return docs[0], nil
+	}
+	return docs, nil
 }
 
 func (p *planner) planFleet(doc manifestDoc) (*objectPlan, error) {

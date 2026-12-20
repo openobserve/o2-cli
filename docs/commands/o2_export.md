@@ -25,7 +25,10 @@ whatever the server holds for them. Credentials are never exported: destination
 headers, metadata values that may be keys, and passwords or tokens in URLs are
 replaced by REDACTED_BY_O2_EXPORT, with a comment on the field. 'o2 apply'
 keeps the server's value for a field that still holds the placeholder and
-refuses to create a destination that does. Synthetic checks name the Secrets
+refuses to create a destination that does. It also refuses to keep one when
+the object's endpoint changed (a URL's scheme, host, port or user name; a
+synthetic's target, port, step URLs or cookie domain; any endpoint of collector
+YAML), so a credential never goes to another host. Synthetic checks name the Secrets
 of their credentials (auth, cookies, variables) as REDACTED_BY_O2_EXPORT, and
 header values in their config are replaced by it. Composite alerts are
 exported as CompositeAlert, their children named by alert ID; SLOs as SLO.

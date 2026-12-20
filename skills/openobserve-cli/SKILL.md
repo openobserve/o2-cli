@@ -125,7 +125,10 @@ Task-by-task recipes: [commands-by-task](references/commands-by-task.md).
 - `o2 export` and `get ... -o crd` write operator CRDs. Credentials (destination
   headers, secret metadata, tokens in URLs) become `REDACTED_BY_O2_EXPORT` with a
   comment; never try to recover them. `o2 apply` keeps the server's value for a
-  field that still holds the placeholder and refuses to create one that does.
+  field that still holds the placeholder and refuses to create one that does. It
+  refuses to keep it when the URL's scheme, host, port or user name changed (or a
+  synthetic's target, port, step URL or cookie domain, or any collector
+  endpoint); then put the real credential in the file.
 - Run `o2 diff` or `o2 apply --dry-run` before `o2 apply`. `o2 diff` exits 0
   when everything matches, 1 when something differs or is missing, 2 on error.
 - Composite expressions use brace-wrapped alert IDs and `&&`, `||`, `!`:

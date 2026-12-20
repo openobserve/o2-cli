@@ -148,7 +148,9 @@ func (p *planner) planDestination(doc manifestDoc) (*objectPlan, error) {
 	}
 	plan.exists = true
 	plan.update = func(ctx context.Context) error {
-		keepServerSecrets(&obj.Spec, server)
+		if err := openobserve.KeepDestinationSecrets(&obj.Spec, server); err != nil {
+			return err
+		}
 		return p.client.UpdateDestination(ctx, org, name, &obj)
 	}
 	want := obj.Spec
@@ -222,23 +224,6 @@ func placeholderPath(spec o2types.OpenObserveDestinationSpec) string {
 		}
 	}
 	return ""
-}
-
-// keepServerSecrets puts the server's value back wherever the spec still holds the export placeholder
-func keepServerSecrets(spec *o2types.OpenObserveDestinationSpec, server o2types.OpenObserveDestinationSpec) {
-	if openobserve.IsSecretPlaceholder(spec.URL) {
-		spec.URL = server.URL
-	}
-	for k, v := range spec.Headers {
-		if openobserve.IsSecretPlaceholder(v) {
-			spec.Headers[k] = server.Headers[k]
-		}
-	}
-	for k, v := range spec.Metadata {
-		if openobserve.IsSecretPlaceholder(v) {
-			spec.Metadata[k] = server.Metadata[k]
-		}
-	}
 }
 
 func (p *planner) planFunction(doc manifestDoc) (*objectPlan, error) {

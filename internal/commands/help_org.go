@@ -98,7 +98,8 @@ what the fleet runs, and the server starts a rollout to it.`
 (the draft when none is published). Credentials in the YAML, such as values of
 keys naming a password, token, secret or API key, Datadog api.key, inline TLS
 keys, and Authorization or -key headers, are shown as REDACTED_BY_O2_EXPORT unless --show-secrets is given;
-${env:...} and ${file:...} references are shown as they are.`
+${env:...} and ${file:...} references are shown as they are. Every document of multi-document YAML is
+redacted.`
 
 	longFleetConfigCreate = `Create a collector configuration. The file becomes its draft, which the
 server validates first; 'o2 fleet config publish' then makes it version 1. The

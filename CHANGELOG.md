@@ -139,6 +139,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - When the server refuses a write, `o2 apply` removes the credentials it sent,
   including those it filled in from the server for `REDACTED_BY_O2_EXPORT`,
   from the error it prints.
+- **The server's credentials are never filled into another endpoint.** `o2
+  apply`, `o2 destination update` and `o2 synthetic update` keep the server's
+  value for `REDACTED_BY_O2_EXPORT` only while the endpoint is the server's: a
+  destination URL with the same scheme, host, port and user name (and SNS topic
+  and region), a synthetic with the same target, `config.port`,
+  `config.username`, basic-auth user name, step URL origins and cookie domain,
+  and collector YAML whose endpoint values and authenticators all keep their
+  origin. Otherwise the command fails naming the placeholder fields and the
+  changed endpoint, and nothing is sent; before, an edited host received the
+  server's header, token or password. A destination header or metadata value the
+  server does not have is now refused instead of sent empty, and a destination
+  URL keeps its edited path and query while its withheld parts are filled in.
+  `o2 diff` and `--dry-run` show a URL around a placeholder as changed when its
+  non-secret parts differ.
+- **Every document of multi-document collector YAML is redacted and compared.**
+  `fleet config get`, exports and diffs read only the first document, so a
+  credential in a later one was printed, and a redacted first document dropped
+  the others.
 
 ## [2.0.0] - UNRELEASED
 

@@ -383,7 +383,11 @@ func runDestinationUpdate(destName, file string) error {
 	// Check if organization is changing
 	orgChanging := currentOrg != targetOrg
 	if !orgChanging {
-		keepServerSecrets(&destData.Spec, o2types.OpenObserveDestinationSpec{URL: existingDest.URL, Headers: existingDest.Headers, Metadata: existingDest.Metadata})
+		server := o2types.OpenObserveDestinationSpec{URL: existingDest.URL, Headers: existingDest.Headers, Metadata: existingDest.Metadata,
+			SNSTopicArn: existingDest.SNSTopicArn, AWSRegion: existingDest.AWSRegion}
+		if err := openobserve.KeepDestinationSecrets(&destData.Spec, server); err != nil {
+			return err
+		}
 	}
 	if path := placeholderPath(destData.Spec); path != "" {
 		return fmt.Errorf("spec.%s still holds %s from an export; put the real value in the file", path, openobserve.SecretPlaceholder)

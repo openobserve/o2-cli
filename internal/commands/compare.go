@@ -49,8 +49,10 @@ func compareValues(file, server interface{}, rules compareRules) []fieldDiff {
 
 func compareAt(path []string, file, server interface{}, rules compareRules, out *[]fieldDiff) {
 	if s, ok := file.(string); ok && openobserve.IsSecretPlaceholder(s) {
-		// A placeholder stands for the server's secret, which an apply keeps.
-		return
+		// A placeholder stands for the server's secret, which an apply keeps; a URL around one is still compared, as its endpoint may have moved.
+		if sv, _ := server.(string); !strings.Contains(s, "://") || s == redactURLs(sv) {
+			return
+		}
 	}
 	fm, fIsMap := file.(map[string]interface{})
 	sm, sIsMap := server.(map[string]interface{})

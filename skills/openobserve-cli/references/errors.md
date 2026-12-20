@@ -60,6 +60,7 @@ below.
 | `(status 429)` | Rate limited | The client retries with backoff (`--max-retries`, default 5); lower `--max-rps` |
 | `the retry count must be from 0 to 100` | Bad `--max-retries` or `OPENOBSERVE_MAX_RETRIES` | Fix the value |
 | `still holds REDACTED_BY_O2_EXPORT` | Creating a destination from an export | Put the real header, metadata or URL value in the file |
+| `... differs from the server's endpoint (scheme, host, port or user name)` | An exported file's URL, target or collector endpoint was edited while a placeholder was left | Put the real credential in the file; the server's is never sent to another endpoint |
 | `cannot tell which kind of object this is` | `o2 apply`/`diff` on a raw JSON file of no known kind | Use `--crd` for CRD YAML, or the resource's own create command |
 
 ## Exit codes that surprise
