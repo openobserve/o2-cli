@@ -412,9 +412,11 @@ func (r *manifestRefs) repeatsAlertName(name, org string) bool {
 		return false
 	}
 	n := 0
-	for _, spec := range r.alerts {
-		if spec.Name == name && spec.Org == org {
-			n++
+	for _, byNS := range r.alerts {
+		for _, spec := range byNS {
+			if spec.Name == name && spec.Org == org {
+				n++
+			}
 		}
 	}
 	return n > 1
