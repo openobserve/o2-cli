@@ -299,7 +299,7 @@ if api /api/default/oncall/ownership | jq -e '[.[]? | select(.dimensions.service
 echo "--- incident integrations (local only: list, get, export, apply and diff read the list)"
 check "incident-integration create --token-file" "$o2" incident-integration create --name ent_ii --source-type grafana --token-file "${work}/ii.token"
 ii_id="$(sed -n 's/.*created with ID \([^;]*\);.*/\1/p' "${work}/err")"
-if [[ -s "${work}/ii.token" && "$(stat -f %Lp "${work}/ii.token" 2>/dev/null || stat -c %a "${work}/ii.token")" == 600 ]]; then ok "the token file is non-empty, mode 0600"; else bad "token file"; fi
+if [[ -s "${work}/ii.token" && -n "$(find "${work}/ii.token" -perm 600)" ]]; then ok "the token file is non-empty, mode 0600"; else bad "token file"; fi
 if grep -q "$(cat "${work}/ii.token")" "${work}/out" "${work}/err"; then bad "create printed the token"; else ok "create printed no token"; fi
 if grep -q "/incidents/events/<token>" "${work}/err"; then ok "create printed the events path without the token"; else bad "events path: $(cat "${work}/err")"; fi
 fails "create refuses to overwrite a token file" "pass --force" "$o2" incident-integration create --name ent_ii2 --token-file "${work}/ii.token"

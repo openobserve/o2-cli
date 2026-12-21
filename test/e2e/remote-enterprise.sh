@@ -245,7 +245,7 @@ rm -f "${work}/probe.token"
 if [[ "$incidents" == on ]]; then
   check "incident-integration create --disabled --token-file" "$o2" incident-integration create --name "${P}_ii" --source-type grafana --disabled --token-file "${work}/ii.token"
   ii_id="$(record_incident "${P}_ii")"
-  if [[ -s "${work}/ii.token" && "$(stat -f %Lp "${work}/ii.token" 2>/dev/null || stat -c %a "${work}/ii.token")" == 600 ]]; then ok "the token file is non-empty, mode 0600 (not printed)"; else bad "token file"; fi
+  if [[ -s "${work}/ii.token" && -n "$(find "${work}/ii.token" -perm 600)" ]]; then ok "the token file is non-empty, mode 0600 (not printed)"; else bad "token file"; fi
   if grep -qF "$(cat "${work}/ii.token")" "${work}/out" "${work}/err"; then bad "create printed the token"; else ok "create printed no token, and the events path without it"; fi
   check "incident-integration update" "$o2" incident-integration update "$ii_id" --name "${P}_ii" --destination "${P}_ent_dst"
   check "incident-integration enable" "$o2" incident-integration enable "$ii_id"
