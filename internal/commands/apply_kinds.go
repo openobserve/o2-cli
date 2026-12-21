@@ -318,7 +318,7 @@ func (p *planner) planAlert(doc manifestDoc) (*objectPlan, error) {
 		_, err = p.client.CreateAlert(ctx, org, &obj)
 		return err
 	}}
-	existing, err := p.lookupManifestAlert(org, name, folderRef, obj.Spec.Org)
+	existing, err := p.lookupManifestAlert(org, name, folderRef)
 	if err != nil || existing == nil {
 		return plan, err
 	}
@@ -355,8 +355,8 @@ func (p *planner) planAlert(doc manifestDoc) (*objectPlan, error) {
 }
 
 // lookupManifestAlert finds the alert a document updates; a name the files repeat matches only in the document's folder
-func (p *planner) lookupManifestAlert(org, name, folderRef, docOrg string) (*openobserve.AlertListItem, error) {
-	if p.refs.repeatsAlertName(name, docOrg) {
+func (p *planner) lookupManifestAlert(org, name, folderRef string) (*openobserve.AlertListItem, error) {
+	if p.repeatsName("alert", name, org) {
 		// Another document of the name may already sit in a different folder, which must not be moved here.
 		folder, err := findFolder(p.ctx, p.client, org, "alerts", folderRef)
 		if err != nil || folder == nil {
@@ -406,17 +406,19 @@ func (p *planner) folderName(org, folderType, ref, known string) (string, error)
 	return folder.Name, nil
 }
 
-// repeatsAlertName reports whether the files hold more than one Alert resource of this name and organization
-func (r *manifestRefs) repeatsAlertName(name, org string) bool {
-	if r == nil {
+// repeatsName reports whether the files hold more than one document of kind and name going to org once --org and the profile apply
+func (p *planner) repeatsName(kind, name, org string) bool {
+	if p.refs == nil {
 		return false
 	}
 	n := 0
-	for _, byNS := range r.alerts {
-		for _, spec := range byNS {
-			if spec.Name == name && spec.Org == org {
-				n++
-			}
+	for _, s := range p.refs.specNames[kind] {
+		if s.name != name {
+			continue
+		}
+		// An organization that does not resolve counts, so a doubt keeps the lookup to the document's folder.
+		if specOrg, err := p.org(s.org); err != nil || specOrg == org {
+			n++
 		}
 	}
 	return n > 1

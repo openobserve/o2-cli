@@ -329,29 +329,20 @@ func newFunctionDeleteCmd() *cobra.Command {
 		Long:  longDeleteFunction,
 		Args:  cobra.MaximumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			var functionName string
-			if len(args) > 0 {
-				functionName = args[0]
-			} else if file != "" {
-				functionData, err := parseFunctionFile(file)
-				if err != nil {
-					return fmt.Errorf("failed to parse function file: %w", err)
-				}
-				functionName = functionData.Spec.Name
-			} else {
-				return fmt.Errorf("either function name or --file must be provided")
+			target, err := functionDeleteTarget(args, file)
+			if err != nil {
+				return err
 			}
-
-			return runFunctionDelete(functionName)
+			return runFunctionDelete(target)
 		},
 	}
 
-	cmd.Flags().StringVarP(&file, "file", "f", "", "extract function name from file")
+	cmd.Flags().StringVarP(&file, "file", "f", "", "extract function name and organization from file")
 
 	return cmd
 }
 
-func runFunctionDelete(functionName string) error {
+func runFunctionDelete(target deleteTarget) error {
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 
@@ -362,14 +353,11 @@ func runFunctionDelete(functionName string) error {
 
 	client := newClient(prof)
 
-	orgName := prof.Organization
-	if orgOverride != "" {
-		orgName = orgOverride
-	}
-	org, err := resolveOrg(ctx, client, orgName)
+	org, err := resolveOrg(ctx, client, target.orgName(prof))
 	if err != nil {
 		return fail(err, fmt.Sprintf("Failed to resolve organization: %v", err))
 	}
+	functionName := target.name
 
 	err = client.DeleteFunction(ctx, org, functionName)
 	if err != nil {

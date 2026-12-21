@@ -20,7 +20,7 @@ o2 delete function [function-name] [flags]
 ### Options
 
 ```
-  -f, --file string   extract function name from file
+  -f, --file string   extract function name and organization from file
   -h, --help          help for function
 ```
 

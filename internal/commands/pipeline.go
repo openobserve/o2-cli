@@ -375,29 +375,20 @@ func newPipelineDeleteCmd() *cobra.Command {
 		Short: "Delete a pipeline (by name or from file)",
 		Args:  cobra.MaximumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			var pipelineName string
-			if len(args) > 0 {
-				pipelineName = args[0]
-			} else if file != "" {
-				pipelineData, err := parsePipelineFile(file)
-				if err != nil {
-					return fmt.Errorf("failed to parse pipeline file: %w", err)
-				}
-				pipelineName = pipelineData.Spec.Name
-			} else {
-				return fmt.Errorf("either pipeline name or --file must be provided")
+			target, err := pipelineDeleteTarget(args, file)
+			if err != nil {
+				return err
 			}
-
-			return runPipelineDelete(pipelineName)
+			return runPipelineDelete(target)
 		},
 	}
 
-	cmd.Flags().StringVarP(&file, "file", "f", "", "extract pipeline name from file")
+	cmd.Flags().StringVarP(&file, "file", "f", "", "extract pipeline name and organization from file")
 
 	return cmd
 }
 
-func runPipelineDelete(pipelineName string) error {
+func runPipelineDelete(target deleteTarget) error {
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 
@@ -408,14 +399,11 @@ func runPipelineDelete(pipelineName string) error {
 
 	client := newClient(prof)
 
-	orgName := prof.Organization
-	if orgOverride != "" {
-		orgName = orgOverride
-	}
-	org, err := resolveOrg(ctx, client, orgName)
+	org, err := resolveOrg(ctx, client, target.orgName(prof))
 	if err != nil {
 		return fail(err, fmt.Sprintf("Failed to resolve organization: %v", err))
 	}
+	pipelineName := target.name
 
 	// Get pipeline to get the ID
 	pipelinesResp, err := client.ListPipelines(ctx, org)

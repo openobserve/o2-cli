@@ -496,15 +496,15 @@ func newAlertDeleteCmd() *cobra.Command {
 		Long:  longAlertLookup,
 		Args:  cobra.MaximumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			alertName, fileFolders, err := alertDeleteTarget(args, file)
+			target, err := alertDeleteTarget(args, file)
 			if err != nil {
 				return err
 			}
-			return runAlertDeleteWithFolder(alertName, folder, fileFolders...)
+			return runAlertDeleteWithFolder(target, folder)
 		},
 	}
 
-	cmd.Flags().StringVarP(&file, "file", "f", "", "extract alert name from file")
+	cmd.Flags().StringVarP(&file, "file", "f", "", "extract alert name, organization and folder from file")
 	cmd.Flags().StringVar(&folder, "folder", "", "folder to search for the alert (service accounts may need this; with --file, default the file's folderName or folderId, and another folder is refused)")
 
 	return cmd
@@ -1358,8 +1358,8 @@ func parsePrometheusDuration(s string) time.Duration {
 	return total
 }
 
-// runAlertDeleteWithFolder deletes an alert by name or ID, confined to folderFlag or else the file's folder when either is set
-func runAlertDeleteWithFolder(alertName, folderFlag string, fileFolders ...string) error {
+// runAlertDeleteWithFolder deletes the target alert by name or ID, confined to folderFlag or else the file's folder when either is set
+func runAlertDeleteWithFolder(target deleteTarget, folderFlag string) error {
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 
@@ -1370,11 +1370,12 @@ func runAlertDeleteWithFolder(alertName, folderFlag string, fileFolders ...strin
 
 	client := newClient(prof)
 
-	org, err := resolveOrg(ctx, client, prof.Organization)
+	org, err := resolveOrg(ctx, client, target.orgName(prof))
 	if err != nil {
 		return fail(err, fmt.Sprintf("Failed to resolve organization: %v", err))
 	}
-	folderName, err := fileFolderRef(ctx, client, org, "alerts", folderFlag, fileFolders...)
+	alertName := target.name
+	folderName, err := fileFolderRef(ctx, client, org, "alerts", folderFlag, target.folders...)
 	if err != nil {
 		return fail(err, err.Error())
 	}

@@ -15,7 +15,7 @@ o2 destination delete [destination-name] [flags]
 ### Options
 
 ```
-  -f, --file string   extract destination name from file
+  -f, --file string   extract destination name and organization from file
   -h, --help          help for delete
 ```
 

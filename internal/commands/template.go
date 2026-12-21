@@ -318,22 +318,11 @@ func newTemplateDeleteCmd() *cobra.Command {
 		Short: "Delete a template (by name or from file)",
 		Args:  cobra.MaximumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			// Template name can be provided as arg OR extracted from file
-			var templateName string
-			if len(args) > 0 {
-				templateName = args[0]
-			} else if file != "" {
-				// Extract name from file
-				templateData, err := parseTemplateFile(file)
-				if err != nil {
-					return fmt.Errorf("failed to parse template file: %w", err)
-				}
-				templateName = templateData.Spec.Name
-			} else {
-				return fmt.Errorf("either template name or --file must be provided")
+			target, err := templateDeleteTarget(args, file)
+			if err != nil {
+				return err
 			}
-
-			return runTemplateDelete(templateName)
+			return runTemplateDelete(target.name)
 		},
 	}
 

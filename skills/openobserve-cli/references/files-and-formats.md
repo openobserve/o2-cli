@@ -6,7 +6,7 @@
 |---|---|---|---|
 | `o2 create <kind> -f F` | default | `--crd` | templates, destinations, functions, with `--crd` |
 | `o2 update <kind> [name] -f F` | default (replaces the whole object) | `--crd` | templates, destinations, functions, with `--crd` |
-| `o2 delete <kind> -f F` | no | always (name only) | templates, destinations, functions |
+| `o2 delete <kind> -f F` | no | always (name, `spec.org`, and an alert's or dashboard's folder; not with a name too) | templates, destinations, functions |
 | `o2 apply -f F_OR_DIR`, `o2 diff -f F_OR_DIR` | default (one object per file, kind told from fields) | `--crd` (all documents) | no |
 | `o2 export`, `o2 get <kind> NAME -o crd` | no | writes it | no |
 
@@ -122,3 +122,5 @@ function: |
 - Folder on `create alert|dashboard`: `--folder` (created if missing), then the
   file's, then `default`. A raw alert's `folder_id` is rewritten to match
   `--folder`.
+- Folder on `apply` of a raw dashboard without `dashboardId`: its `folder_id`,
+  else `default`; the title is looked up only there, and the folder must exist.

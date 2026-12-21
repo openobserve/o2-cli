@@ -535,7 +535,7 @@ func runDashboardGet(dashboardID string) error {
 	return output.PrintDashboards(items, outputFormat)
 }
 
-func runDashboardDeleteByTitle(title, specFolder, flagFolder string) error {
+func runDashboardDeleteByTitle(target deleteTarget, flagFolder string) error {
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 
@@ -546,16 +546,13 @@ func runDashboardDeleteByTitle(title, specFolder, flagFolder string) error {
 
 	client := newClient(prof)
 
-	orgName := prof.Organization
-	if orgOverride != "" {
-		orgName = orgOverride
-	}
-	org, err := resolveOrg(ctx, client, orgName)
+	org, err := resolveOrg(ctx, client, target.orgName(prof))
 	if err != nil {
 		return fail(err, fmt.Sprintf("Failed to resolve organization: %v", err))
 	}
 
-	folderName, err := fileFolderRef(ctx, client, org, "dashboards", flagFolder, specFolder)
+	title := target.name
+	folderName, err := fileFolderRef(ctx, client, org, "dashboards", flagFolder, target.folders...)
 	if err != nil {
 		return fail(err, err.Error())
 	}

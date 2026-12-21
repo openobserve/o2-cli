@@ -273,7 +273,9 @@ func TestCompareValuesRules(t *testing.T) {
 
 // alertStore is a stateful alerts API: folders by name, and alerts that create, move and update change
 type alertStore struct {
-	mu      sync.Mutex
+	mu sync.Mutex
+	// org is the organization the store answers for, "default" when empty
+	org     string
 	folders map[string]string
 	alerts  []map[string]interface{}
 	events  []string
@@ -285,7 +287,11 @@ func (st *alertStore) serve(w http.ResponseWriter, r *http.Request) {
 	raw, _ := io.ReadAll(r.Body)
 	folder := r.URL.Query().Get("folder")
 	reply := func(v interface{}) { _ = json.NewEncoder(w).Encode(v) }
-	const folders, alerts = "/api/v2/default/folders/alerts", "/api/v2/default/alerts"
+	org := st.org
+	if org == "" {
+		org = "default"
+	}
+	folders, alerts := "/api/v2/"+org+"/folders/alerts", "/api/v2/"+org+"/alerts"
 	switch {
 	case r.Method == "GET" && r.URL.Path == folders:
 		list := []map[string]string{}
@@ -357,6 +363,22 @@ func TestApplySameNameAlertsInTwoFoldersCreatesBoth(t *testing.T) {
 	}
 	if out, stderr, err := runCLI(t, srv.URL, "diff", "-f", file, "--crd"); err != nil || strings.Contains(out, "not on the server") {
 		t.Fatalf("a second pass must find each alert in its own folder: %v %q (%s)", err, out, stderr)
+	}
+}
+
+func TestApplySameNameAlertsWithOrgOverrideCreatesBoth(t *testing.T) {
+	st := &alertStore{org: "stage", folders: map[string]string{}}
+	srv := httptest.NewServer(http.HandlerFunc(st.serve))
+	t.Cleanup(srv.Close)
+	doc := func(meta, org, folder string) string {
+		return "apiVersion: openobserve.ai/v1alpha1\nkind: Alert\nmetadata:\n  name: " + meta + "\nspec:\n  org: " + org + "\n  name: cpu\n  streamName: k8s\n  streamType: logs\n  folderName: " + folder + "\n"
+	}
+	file := writeFile(t, "alerts.yaml", doc("cpu", "source1", "frontend")+"---\n"+doc("cpu-2", "source2", "backend"))
+	if _, stderr, err := runCLI(t, srv.URL, "apply", "-f", file, "--crd", "--org", "stage"); err != nil {
+		t.Fatalf("apply: %v (%s)", err, stderr)
+	}
+	if got := strings.Join(st.events, ", "); got != "create F-frontend/cpu, create F-backend/cpu" {
+		t.Fatalf("--org stage puts both documents in one organization, so each keeps its folder; got %s", got)
 	}
 }
 
