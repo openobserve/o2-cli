@@ -24,7 +24,7 @@ Re-run the script; it replaces the binary in `/usr/local/bin` (or `INSTALL_DIR`)
 curl -fsSL https://raw.githubusercontent.com/openobserve/o2-cli/main/install.sh | sh
 
 # A specific release
-curl -fsSL https://raw.githubusercontent.com/openobserve/o2-cli/main/install.sh | VERSION=v2.0.2 sh
+curl -fsSL https://raw.githubusercontent.com/openobserve/o2-cli/main/install.sh | VERSION=v2.0.3 sh
 ```
 
 ### Homebrew
@@ -51,7 +51,7 @@ Archive names changed from `o2-<os>-<arch>.tar.gz` (v1.x) to `o2_<os>_<arch>.tar
 Windows). Scripts that download a release by name need the new name. Each release also has `checksums.txt`:
 
 ```bash
-VERSION=v2.0.2
+VERSION=v2.0.3
 curl -fsSLO "https://github.com/openobserve/o2-cli/releases/download/${VERSION}/o2_linux_amd64.tar.gz"
 curl -fsSLO "https://github.com/openobserve/o2-cli/releases/download/${VERSION}/checksums.txt"
 grep ' o2_linux_amd64.tar.gz$' checksums.txt | sha256sum -c -
@@ -64,13 +64,13 @@ On macOS, use `shasum -a 256 -c` instead of `sha256sum -c`.
 ### Pinning a version in CI
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/openobserve/o2-cli/main/install.sh | VERSION=v2.0.2 INSTALL_DIR="$HOME/bin" sh
+curl -fsSL https://raw.githubusercontent.com/openobserve/o2-cli/main/install.sh | VERSION=v2.0.3 INSTALL_DIR="$HOME/bin" sh
 ```
 
 ## Checking the upgrade
 
 ```bash
-o2 --version          # o2 2.0.2 (commit ..., built ...)
+o2 --version          # o2 2.0.3 (commit ..., built ...)
 o2 configure list     # your profiles are still there
 o2 status             # connects, shows the server build type and version, checks the credentials
 ```

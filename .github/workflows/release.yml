@@ -85,3 +85,27 @@ jobs:
           subject-path: |
             dist/*.tar.gz
             dist/*.zip
+
+  # A signature can pass every check on Linux and still not launch, so the published macOS binaries are run on macOS.
+  macos-smoke:
+    name: macOS binaries launch
+    needs: goreleaser
+    runs-on: macos-latest
+    permissions:
+      contents: read
+    steps:
+      - name: Verify and launch the published darwin binaries
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          gh release download "$TAG" -R "$GITHUB_REPOSITORY" -p 'o2_darwin_*.tar.gz' -p checksums.txt
+          shasum -a 256 -c --ignore-missing checksums.txt
+          for arch in arm64 amd64; do
+            mkdir -p "$arch" && tar -xzf "o2_darwin_${arch}.tar.gz" -C "$arch" o2
+            codesign --verify --strict --verbose=2 "$arch/o2"
+          done
+          if [[ -n "$(codesign -dv arm64/o2 2>&1 | grep 'Authority=Developer ID Application')" ]]; then
+            spctl --assess --type open --context context:primary-signature -vv arm64/o2
+          fi
+          arm64/o2 --version
