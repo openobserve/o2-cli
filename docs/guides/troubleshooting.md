@@ -178,13 +178,15 @@ a cask. See [Upgrading](upgrading.md).
 
 ### macOS blocks the binary
 
-Binaries downloaded by a browser carry a quarantine flag. Clear it:
+From v2.0.3 the macOS binaries are signed with a Developer ID and notarized by Apple, so Gatekeeper accepts them
+whether they come from Homebrew or a browser download. If macOS still blocks `o2`, check `o2 --version`:
+
+- v2.0.2: macOS kills the binary at launch (`Killed: 9`). Upgrade to v2.0.3 or later.
+- v2.0.1 and earlier: the binaries are not notarized. Upgrade, or clear the quarantine flag that a browser adds:
 
 ```bash
 xattr -d com.apple.quarantine /usr/local/bin/o2
 ```
-
-The Homebrew cask clears the flag when it installs.
 
 ## Reporting a problem
 
