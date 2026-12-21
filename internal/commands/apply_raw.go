@@ -37,9 +37,9 @@ func (p *planner) openRaw(doc manifestDoc, nameKey string, useFileOrg bool) (*ra
 	return &rawDoc{body: body, name: name, org: org}, nil
 }
 
-// rawDiffs compares a raw body with the stored object; only fields the file sets are compared
+// rawDiffs compares a raw body with the stored object; only fields the file sets, null included, are compared
 func rawDiffs(body, stored map[string]interface{}, ignore map[string]bool, secret func([]string) bool) []fieldDiff {
-	return compareValues(body, stored, compareRules{partial: everyField, ignore: ignore, secret: secret})
+	return compareValues(body, stored, compareRules{partial: everyField, ignore: ignore, secret: secret, nullSet: true})
 }
 
 func (p *planner) planTemplateRaw(doc manifestDoc) (*objectPlan, error) {
@@ -172,7 +172,12 @@ func (p *planner) planPipelineRaw(doc manifestDoc) (*objectPlan, error) {
 		want["name"] = found["name"]
 		plan.exists = true
 		plan.diffs = rawDiffs(want, found, pipelineServerKeys, nil)
-		plan.update = func(ctx context.Context) error { return p.client.UpdatePipelineRaw(ctx, d.org, id, version, doc.raw) }
+		plan.update = func(ctx context.Context) error {
+			if id == "" {
+				return noPipelineID(d.name)
+			}
+			return p.client.UpdatePipelineRaw(ctx, d.org, id, version, doc.raw)
+		}
 	}
 	return plan, nil
 }

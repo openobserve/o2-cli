@@ -37,7 +37,7 @@ func pick(crd bool, crdPath, rawPath func() error) error {
 	return rawPath()
 }
 
-// readRawJSON reads a raw API file, refusing YAML locally so a CRD passed without --crd gets a clear error
+// readRawJSON reads a raw API file, refusing a CRD in YAML or JSON locally so one passed without --crd gets a clear error
 func readRawJSON(file string) ([]byte, error) {
 	data, err := os.ReadFile(file)
 	if err != nil {
@@ -52,6 +52,9 @@ func readRawJSON(file string) ([]byte, error) {
 	}
 	if probe == nil {
 		return nil, fmt.Errorf("%s is not a JSON object: it holds null", file)
+	}
+	if _, ok := probe["apiVersion"]; ok {
+		return nil, fmt.Errorf("%s is a Kubernetes CRD, so pass --crd", file)
 	}
 	return data, nil
 }
@@ -172,9 +175,9 @@ func runPipelineUpdateRaw(name, file string) error {
 		return fail(fmt.Errorf("pipeline not found"), fmt.Sprintf(
 			"Pipeline '%s' not found in organization '%s' (use 'o2 pipeline create' to create it)", u.name, u.org))
 	}
-	id := existing.PipelineID
-	if id == "" {
-		id = existing.ID
+	id, err := pipelineItemID(existing)
+	if err != nil {
+		return fail(err, err.Error())
 	}
 	if err := u.client.UpdatePipelineRaw(ctx, u.org, id, existing.Version, u.raw); err != nil {
 		return fail(err, fmt.Sprintf("Failed to update pipeline: %v", err))

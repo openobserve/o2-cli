@@ -7,6 +7,32 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- `o2 diff` and `o2 apply` compare a null that a raw file or a dashboard sets
+  with the whole stored value, so setting a populated field to null is a change
+  instead of being skipped.
+- `create` and `update` without `--crd` refuse a Kubernetes CRD written as JSON
+  before anything is sent, as they already did for YAML.
+- The `--token-file` and `--secret-yaml` checks open the path exactly as the
+  write will, so a path such as `absent/../token` is refused before a token is
+  minted or rotated instead of failing after.
+- `o2 pipeline delete`, `o2 delete pipeline` and `o2 pipeline update --crd` use
+  a pipeline's `id` when the server lists no `pipeline_id`, as pause, resume
+  and raw updates did; a pipeline listed with neither is refused before any
+  write.
+
+### Security
+
+- `o2 apply` accepts only `Enforce`, `Observe` or no `managementPolicy` on
+  org-settings, alert-calibration-config, oncall-routing-config and
+  fleet-settings, and refuses any other value before a request. Previously a
+  different spelling such as `observe` was treated as `Enforce`.
+- `--token-file` and `--secret-yaml` are refused before a token is minted or
+  rotated when they reach the same file through a different spelling, a
+  symlink, a hard link or letter case; previously the token could replace the
+  Secret manifest.
+
 ## [2.0.0] - 2026-12-21
 
 The `o2` CLI is open source under the Apache License 2.0, works with the

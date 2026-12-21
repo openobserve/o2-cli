@@ -68,13 +68,19 @@ func addSecretYAMLFlags(cmd *cobra.Command) *secretYAML {
 	return s
 }
 
-// check fails before any request when the manifest would replace a file without --force
+// check fails before any request when the manifest would replace a file without --force or share the token's file
 func (s *secretYAML) check(tok *tokenOutput) error {
 	if s.file == "" {
 		return nil
 	}
-	if s.file == tok.file {
-		return errors.New("--secret-yaml and --token-file must name different files")
+	if tok.file != "" {
+		same, err := sameOutputFile(tok.file, s.file)
+		if err != nil {
+			return err
+		}
+		if same {
+			return errors.New("--secret-yaml and --token-file must name different files")
+		}
 	}
 	return checkOutputFile(s.file, tok.force)
 }

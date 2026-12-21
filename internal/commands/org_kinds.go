@@ -35,6 +35,9 @@ var (
 // orgObserve is the management policy under which apply only compares a singleton
 const orgObserve = "Observe"
 
+// orgEnforce is the management policy under which apply writes a singleton, and the default when none is given
+const orgEnforce = "Enforce"
+
 // singletonIgnore are the spec fields that say how a singleton is managed, not what it holds
 var singletonIgnore = map[string]bool{"configRef": true, "org": true, "managementPolicy": true, "resetOnDelete": true}
 
@@ -148,6 +151,9 @@ func (p *planner) planOrgSettings(doc manifestDoc) (*objectPlan, error) {
 		return nil, err
 	}
 	spec := obj.Spec
+	if err := checkPolicy(spec.ManagementPolicy); err != nil {
+		return nil, err
+	}
 	org, err := p.org(spec.Org)
 	if err != nil {
 		return nil, err
@@ -177,6 +183,9 @@ func (p *planner) planAlertCalibration(doc manifestDoc) (*objectPlan, error) {
 		return nil, err
 	}
 	spec := obj.Spec
+	if err := checkPolicy(spec.ManagementPolicy); err != nil {
+		return nil, err
+	}
 	org, err := p.org(spec.Org)
 	if err != nil {
 		return nil, err
@@ -201,6 +210,9 @@ func (p *planner) planOncallRouting(doc manifestDoc) (*objectPlan, error) {
 		return nil, err
 	}
 	spec := obj.Spec
+	if err := checkPolicy(spec.ManagementPolicy); err != nil {
+		return nil, err
+	}
 	org, err := p.org(spec.Org)
 	if err != nil {
 		return nil, err
@@ -258,6 +270,9 @@ func (p *planner) planFleetSettings(doc manifestDoc) (*objectPlan, error) {
 		return nil, err
 	}
 	spec := obj.Spec
+	if err := checkPolicy(spec.ManagementPolicy); err != nil {
+		return nil, err
+	}
 	org, err := p.org(spec.Org)
 	if err != nil {
 		return nil, err
@@ -282,14 +297,27 @@ func (p *planner) planFleetSettings(doc manifestDoc) (*objectPlan, error) {
 	}), nil
 }
 
-// singletonPlan is the plan of an object every organization has, which apply updates only when its policy is not Observe
+// checkPolicy refuses a managementPolicy the CRD does not allow, as an unknown spelling must never enable writes
+func checkPolicy(policy string) error {
+	switch policy {
+	case "", orgEnforce, orgObserve:
+		return nil
+	}
+	return fmt.Errorf("managementPolicy %q is not allowed; use %s or %s (the default is %s)", policy, orgEnforce, orgObserve, orgEnforce)
+}
+
+// singletonPlan is the plan of an object every organization has, which apply updates only when its policy is Enforce or empty
 func singletonPlan(label, policy string, diffs []fieldDiff, write func(ctx context.Context) error) *objectPlan {
 	plan := &objectPlan{label: label, prefix: "spec", exists: true, diffs: diffs, update: write}
-	if policy == orgObserve {
+	switch policy {
+	case "", orgEnforce:
+	case orgObserve:
 		plan.update = func(context.Context) error {
 			return fmt.Errorf("managementPolicy is Observe, so apply only compares; set it to Enforce to write the %s",
 				plural(len(diffs), "difference"))
 		}
+	default:
+		plan.update = func(context.Context) error { return checkPolicy(policy) }
 	}
 	return plan
 }
