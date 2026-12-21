@@ -99,6 +99,29 @@ func TestDestinationAndPipelineUpdateCRDInTargetOrg(t *testing.T) {
 	}
 }
 
+func TestBlankPipelineRefMatchesNothing(t *testing.T) {
+	fs, srv := newFakeServer(t)
+	// p1 has no alternate id and p2 no pipeline_id, so a blank ref equals one of each pipeline's identifiers.
+	fs.json("GET /api/default/pipelines", map[string]interface{}{"list": []map[string]interface{}{
+		{"pipeline_id": "p1", "name": "first"}, {"id": "p2", "name": "second"}}})
+	fs.json("PUT /api/default/pipelines/p1/enable", map[string]string{})
+	fs.json("PUT /api/default/pipelines/p2/enable", map[string]string{})
+	for _, cmd := range []string{"pause", "resume"} {
+		for _, ref := range []string{"", "  "} {
+			_, _, err := runCLI(t, srv.URL, "pipeline", cmd, ref)
+			if err == nil || !strings.Contains(err.Error(), "empty") {
+				t.Fatalf("pipeline %s %q: want a blank-reference error, got %v", cmd, ref, err)
+			}
+		}
+	}
+	if n := fs.methods()[http.MethodPut]; n != 0 {
+		t.Fatalf("a blank reference changed %d pipelines", n)
+	}
+	if len(fs.requests) != 0 {
+		t.Fatalf("a blank reference must be refused before any request, sent %d", len(fs.requests))
+	}
+}
+
 func folderRoutes(fs *fakeServer, folderType string, folders map[string]string) {
 	for id, name := range folders {
 		f := map[string]string{"folderId": id, "name": name}

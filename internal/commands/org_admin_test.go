@@ -174,6 +174,26 @@ func TestOrgAdminWritesNeedYes(t *testing.T) {
 	}
 }
 
+func TestRateLimitUpdateRefusesMissingThresholds(t *testing.T) {
+	for name, body := range map[string]string{
+		"blank threshold":       "Alerts:\n  create:\n",
+		"null threshold":        `{"Alerts": {"create": null, "list": 5}}`,
+		"null module":           `{"Alerts": null}`,
+		"empty module":          `{"Alerts": {}, "Streams": {"list": 5}}`,
+		"module not an object":  `{"Alerts": 10}`,
+		"threshold as a string": `{"Alerts": {"create": "10"}}`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			fs, srv := newFakeServer(t)
+			orgAdminRoutes(fs)
+			_, _, err := runCLI(t, srv.URL, "ratelimit", "update", "-f", writeFile(t, "r.yaml", body), "--yes")
+			if err == nil || len(fs.writes()) != 0 {
+				t.Fatalf("want the file refused before any write, got %v, writes %+v", err, fs.writes())
+			}
+		})
+	}
+}
+
 func TestOrgAdminReadOnlyBlocksEveryWrite(t *testing.T) {
 	collector := writeFile(t, "c.yaml", "receivers: {}\n")
 	writes := append(orgAdminWrites(t), []string{"fleet", "config", "validate", "-f", collector})

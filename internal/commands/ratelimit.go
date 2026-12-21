@@ -3,6 +3,7 @@ package commands
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"sort"
 	"text/tabwriter"
@@ -172,10 +173,9 @@ func runRateLimitUpdate(scope *rateLimitScope, role, file string, yes bool) erro
 	if err != nil {
 		return err
 	}
-	raw, _ := json.Marshal(body)
-	var rules openobserve.ServerRateLimitRules
-	if err := json.Unmarshal(raw, &rules); err != nil || len(rules) == 0 {
-		return fmt.Errorf("%s must map modules to operations and whole-number thresholds, such as {\"Alerts\": {\"create\": 10}}", file)
+	rules, err := rateLimitRulesFrom(body)
+	if err != nil {
+		return fmt.Errorf("%s must map modules to operations and whole-number thresholds, such as {\"Alerts\": {\"create\": 10}}: %w", file, err)
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), enterpriseTimeout)
 	defer cancel()
@@ -211,6 +211,30 @@ func rateLimitFail(err error, action string) error {
 			action, code, oneLine(openobserve.OncallMessage(err))))
 	}
 	return enterpriseFail(err, action)
+}
+
+// rateLimitRulesFrom converts a rules file's object, refusing a null or blank threshold, which would decode as 0, no limit
+func rateLimitRulesFrom(body map[string]interface{}) (openobserve.ServerRateLimitRules, error) {
+	if len(body) == 0 {
+		return nil, errors.New("no module given")
+	}
+	for module, v := range body {
+		ops, ok := v.(map[string]interface{})
+		if !ok || len(ops) == 0 {
+			return nil, fmt.Errorf("module %s has no operations", module)
+		}
+		for op, t := range ops {
+			if _, ok := t.(float64); !ok {
+				return nil, fmt.Errorf("%s.%s has no number", module, op)
+			}
+		}
+	}
+	raw, _ := json.Marshal(body)
+	var rules openobserve.ServerRateLimitRules
+	if err := json.Unmarshal(raw, &rules); err != nil {
+		return nil, err
+	}
+	return rules, nil
 }
 
 func rateLimitRows(rules openobserve.ServerRateLimitRules) []rateLimitRow {

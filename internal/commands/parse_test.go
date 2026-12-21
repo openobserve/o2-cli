@@ -4,10 +4,14 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"regexp"
 	"strings"
 	"testing"
 	"time"
+
+	"gopkg.in/yaml.v3"
 )
 
 // TestCRDFilesKeepCamelCaseFields guards against decoding CRDs with yaml.v3, which ignores the API types' JSON tags
@@ -130,6 +134,53 @@ func TestK8sNamesNeverEndInAHyphen(t *testing.T) {
 	}
 	if crd := buildK8sAlertCRD(importableRule{Name: "!!!"}, "s", "", "c", "", "", nil); !valid.MatchString(crd.Metadata.Name) {
 		t.Fatalf("a rule name with no usable characters gave metadata.name %q", crd.Metadata.Name)
+	}
+}
+
+func TestGeneratedAlertsGetDistinctK8sNames(t *testing.T) {
+	file := writeFile(t, "rules.yaml", `groups:
+- name: g1
+  rules:
+  - alert: Disk_Full
+    expr: disk_used > 90
+  - alert: disk_full
+    expr: disk_used > 95
+  - alert: disk-full
+    expr: disk_used > 99
+- name: g2
+  rules:
+  - alert: Disk_Full
+    expr: disk_used > 80
+`)
+	out := filepath.Join(t.TempDir(), "alerts.yaml")
+	_, stderr, err := runCLI(t, "", "alert", "generate-k8s", "-f", file, "--destination", "d", "--output-file", out)
+	if err != nil {
+		t.Fatalf("generate-k8s: %v (%s)", err, stderr)
+	}
+	if !strings.Contains(stderr, "alert 'Disk_Full' is generated more than once") {
+		t.Fatalf("want a warning for the rule name used twice, stderr %q", stderr)
+	}
+	data, err := os.ReadFile(out)
+	if err != nil {
+		t.Fatal(err)
+	}
+	seen := map[string]string{}
+	byAlert := map[string]string{}
+	for _, doc := range strings.Split(string(data), "---\n")[1:] {
+		var crd k8sAlertCRD
+		if err := yaml.Unmarshal([]byte(doc), &crd); err != nil {
+			t.Fatalf("%v:\n%s", err, doc)
+		}
+		if other, ok := seen[crd.Metadata.Name]; ok && other != crd.Spec.Name {
+			t.Fatalf("alerts %s and %s share metadata.name=%s", other, crd.Spec.Name, crd.Metadata.Name)
+		}
+		if name, ok := byAlert[crd.Spec.Name]; ok && name != crd.Metadata.Name {
+			t.Fatalf("one server alert %s got two metadata.names %s and %s", crd.Spec.Name, name, crd.Metadata.Name)
+		}
+		seen[crd.Metadata.Name], byAlert[crd.Spec.Name] = crd.Spec.Name, crd.Metadata.Name
+	}
+	if len(seen) != 3 || len(byAlert) != 3 {
+		t.Fatalf("want 3 alerts with distinct metadata.name, got %v", seen)
 	}
 }
 

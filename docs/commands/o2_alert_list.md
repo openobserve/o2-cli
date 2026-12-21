@@ -12,8 +12,11 @@ List alerts
 
 List alerts in the organization, or in one folder with --folder.
 
-When the organization-wide list is refused, as it can be for a service account,
-the alert folders the account can see are listed instead.
+The organization-wide list is merged with the list of every alert folder the
+account can see, so alerts reachable only through a folder grant are included;
+a refused organization-wide list, as a service account can get, leaves the
+folder lists. A folder that cannot be listed fails the command instead of
+printing a partial list.
 
 ```
 o2 alert list [flags]

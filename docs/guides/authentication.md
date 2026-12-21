@@ -161,8 +161,8 @@ O2_PROFILE=production o2 alert list
 
 A service account sees only the folders its role grants. `o2 alert get`, `update`, `enable`, `disable`, and
 `delete` look an alert up in the organization-wide list and in every alert folder the account can see, because the
-organization-wide list leaves out alerts reachable only through a folder grant. `o2 alert list` falls back to the
-folders when the organization-wide list is refused. Pass `--folder <name-or-id>` to look in one folder only.
+organization-wide list leaves out alerts reachable only through a folder grant. `o2 alert list` merges the same
+lists, and fails when a folder cannot be listed. Pass `--folder <name-or-id>` to look in one folder only.
 
 ## OpenObserve Cloud
 
