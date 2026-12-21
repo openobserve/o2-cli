@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"strings"
 	"text/tabwriter"
 
 	"gopkg.in/yaml.v3"
@@ -167,7 +168,33 @@ func printJSON(data interface{}) error {
 func printYAML(data interface{}) error {
 	encoder := yaml.NewEncoder(Stdout)
 	defer encoder.Close()
-	return encoder.Encode(data)
+	return encoder.Encode(yamlNumbers(data))
+}
+
+// yamlNumbers turns each json.Number into a YAML number node, since yaml.v3 would print it as a quoted string
+func yamlNumbers(v interface{}) interface{} {
+	switch t := v.(type) {
+	case json.Number:
+		tag := "!!int"
+		if strings.ContainsAny(t.String(), ".eE") {
+			tag = "!!float"
+		}
+		return &yaml.Node{Kind: yaml.ScalarNode, Tag: tag, Value: t.String()}
+	case map[string]interface{}:
+		out := make(map[string]interface{}, len(t))
+		for k, e := range t {
+			out[k] = yamlNumbers(e)
+		}
+		return out
+	case []interface{}:
+		out := make([]interface{}, len(t))
+		for i, e := range t {
+			out[i] = yamlNumbers(e)
+		}
+		return out
+	default:
+		return v
+	}
 }
 
 func printDashboardTable(data interface{}, wide bool) error {

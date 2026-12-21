@@ -24,6 +24,10 @@ fragments below.
 | `pass either the <kind> name or --file, not both` | `delete` with both | Give one; `-f` also selects the file's organization and folder |
 | `failed to parse YAML` | Not valid YAML for `--crd` or `delete -f` | Fix the file |
 | `is not JSON; it looks like a Kubernetes CRD, so pass --crd` | A CRD given to `create` or `update` without `--crd` | Add `--crd` |
+| `is a Kubernetes CRD, so pass --crd` | A CRD in JSON given to `create`, `update`, `apply` or `diff` without `--crd` | Add `--crd` |
+| `managementPolicy "..." is not allowed` | An org singleton's policy is not exactly `Enforce`, `Observe` or empty | Spell it `Enforce` or `Observe`; nothing was sent |
+| `--secret-yaml and --token-file must name different files` | The two paths reach one file (spelling, symlink, hard link or letter case) | Give two different files; nothing was sent |
+| `without an ID, so it cannot be changed` | The server listed a pipeline with neither `pipeline_id` nor `id` | Check the server; nothing was sent |
 | `composite_invalid_expression` | Bad composite expression | Brace-wrap alert IDs; use `&&`, `||`, `!` |
 
 ## Connection and auth

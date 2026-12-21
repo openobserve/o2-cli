@@ -2,6 +2,7 @@ package commands
 
 import (
 	"encoding/json"
+	"errors"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -578,5 +579,74 @@ func TestRotateTokenChecksTheOutputPathBeforeRotating(t *testing.T) {
 		if _, stderr, err := runCLI(t, srv.URL, full...); err == nil || !strings.Contains(stderr, "cannot write") || len(fs.requests) != 0 {
 			t.Fatalf("%v: the rotation must be refused before any request: %v %s requests %+v", args, err, stderr, fs.requests)
 		}
+	}
+}
+
+func TestTokenAndSecretFilesMustDiffer(t *testing.T) {
+	dir := t.TempDir()
+	link := filepath.Join(t.TempDir(), "link")
+	if err := os.Symlink(dir, link); err != nil {
+		t.Fatal(err)
+	}
+	existing := filepath.Join(dir, "existing")
+	if err := os.WriteFile(existing, []byte("keep\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	hard := filepath.Join(dir, "hard")
+	if err := os.Link(existing, hard); err != nil {
+		t.Fatal(err)
+	}
+	pairs := [][2]string{
+		{filepath.Join(dir, "token"), dir + "/./token"},
+		{filepath.Join(dir, "token"), dir + "/sub/../token"},
+		{filepath.Join(link, "token"), filepath.Join(dir, "token")},
+		{existing, filepath.Join(link, "existing")},
+		{existing, hard},
+	}
+	if _, err := os.Stat(filepath.Join(dir, "EXISTING")); err == nil {
+		pairs = append(pairs, [2]string{filepath.Join(dir, "token"), filepath.Join(dir, "TOKEN")})
+	}
+	for _, pair := range pairs {
+		fs, srv := newFakeServer(t)
+		identityRoutes(fs, "enterprise")
+		_, stderr, err := runCLI(t, srv.URL, "service-account", "rotate-token", "ci@example.com", "--yes", "--force", "--token-file", pair[0], "--secret-yaml", pair[1])
+		if err == nil || !strings.Contains(stderr, "must name different files") || len(fs.requests) != 0 {
+			t.Fatalf("%v: the rotation must be refused before any request: %v %s, sent %+v", pair, err, stderr, fs.requests)
+		}
+	}
+	if _, err := os.Lstat(filepath.Join(dir, "token")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("the check left a file behind: %v", err)
+	}
+	if data, _ := os.ReadFile(existing); string(data) != "keep\n" {
+		t.Fatalf("the check changed an existing file: %q", data)
+	}
+	fs, srv := newFakeServer(t)
+	identityRoutes(fs, "enterprise")
+	token, secret := filepath.Join(dir, "ci.token"), filepath.Join(link, "ci.yaml")
+	if _, stderr, err := runCLI(t, srv.URL, "service-account", "rotate-token", "ci@example.com", "--yes", "--token-file", token, "--secret-yaml", secret); err != nil {
+		t.Fatalf("different files: %v %s", err, stderr)
+	}
+	tok, _ := os.ReadFile(token)
+	yaml, _ := os.ReadFile(secret)
+	if string(tok) != fakeSARotated+"\n" || !strings.Contains(string(yaml), "kind: Secret") {
+		t.Fatalf("token file %q, secret %q", tok, yaml)
+	}
+}
+
+func TestTokenFileProbeOpensTheExactPath(t *testing.T) {
+	dir := t.TempDir()
+	for _, args := range [][]string{
+		{"--token-file", dir + "/absent/../ci.token"},
+		{"--secret-yaml", dir + "/absent/../ci.yaml"},
+	} {
+		fs, srv := newFakeServer(t)
+		identityRoutes(fs, "enterprise")
+		full := append([]string{"service-account", "rotate-token", "ci@example.com", "--yes"}, args...)
+		if _, stderr, err := runCLI(t, srv.URL, full...); err == nil || !strings.Contains(stderr, "cannot write") || len(fs.requests) != 0 {
+			t.Fatalf("%v: the rotation must be refused before any request: %v %s, sent %+v", args, err, stderr, fs.requests)
+		}
+	}
+	if entries, _ := os.ReadDir(dir); len(entries) != 0 {
+		t.Fatalf("the probe left %v behind", entries)
 	}
 }

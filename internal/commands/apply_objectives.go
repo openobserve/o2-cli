@@ -861,7 +861,7 @@ func syntheticRawDiffs(body, stored map[string]interface{}) ([]fieldDiff, error)
 	openobserve.RedactSyntheticCredentials(rf)
 	openobserve.RedactSyntheticCredentials(rs)
 	return compareValues(body, stored, compareRules{partial: everyField, ignore: syntheticServerKeys, secret: syntheticSecretPath,
-		redacted: &redactedPair{file: rf, server: rs}}), nil
+		redacted: &redactedPair{file: rf, server: rs}, nullSet: true}), nil
 }
 
 // syntheticSecrets lists the credential strings of raw check bodies, for removal from error messages

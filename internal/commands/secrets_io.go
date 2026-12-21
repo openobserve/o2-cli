@@ -78,17 +78,46 @@ func checkOutputFile(path string, force bool) error {
 			}
 		}
 	case errors.Is(err, os.ErrNotExist):
-		// The probe stands in for the file, so a missing or read-only directory is found before the server is asked.
+		// The probe opens path as the write will, since a cleaned directory can exist where a component of path does not.
 		var f *os.File
-		if f, err = os.CreateTemp(filepath.Dir(path), ".o2-probe-*"); err == nil {
+		if f, err = os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600); err == nil {
 			_ = f.Close()
-			err = os.Remove(f.Name())
+			err = os.Remove(path)
 		}
 	}
 	if err != nil {
 		return fmt.Errorf("cannot write %s: %w", path, err)
 	}
 	return nil
+}
+
+// sameOutputFile reports whether two output paths name one file through different spellings, symlinks or letter case
+func sameOutputFile(a, b string) (bool, error) {
+	absA, errA := filepath.Abs(a)
+	absB, errB := filepath.Abs(b)
+	if errA == nil && errB == nil && absA == absB {
+		return true, nil
+	}
+	infoA, errA := os.Stat(a)
+	infoB, errB := os.Stat(b)
+	if errA == nil && errB == nil {
+		return os.SameFile(infoA, infoB), nil
+	}
+	if !errors.Is(errA, os.ErrNotExist) || !errors.Is(errB, os.ErrNotExist) {
+		return false, nil
+	}
+	// Only the filesystem knows how it resolves both paths, so one is created briefly and looked up under the other.
+	f, err := os.OpenFile(a, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	if err != nil {
+		return false, nil
+	}
+	_ = f.Close()
+	infoA, errA = os.Stat(a)
+	infoB, errB = os.Stat(b)
+	if err := os.Remove(a); err != nil {
+		return false, fmt.Errorf("cannot write %s: %w", a, err)
+	}
+	return errA == nil && errB == nil && os.SameFile(infoA, infoB), nil
 }
 
 // writeTokenFile writes token with mode 0600, refusing to replace a file unless force is set

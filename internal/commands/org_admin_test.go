@@ -539,3 +539,30 @@ func TestFleetCreateRefusesAVersionWithoutAConfiguration(t *testing.T) {
 		t.Fatalf("want a refusal before any write: %v writes %+v", err, fs.writes())
 	}
 }
+
+func TestSingletonPolicyMustBeExact(t *testing.T) {
+	changes := map[string]string{
+		"OrgSettings":            "scrapeInterval: 30",
+		"AlertCalibrationConfig": "frequencyMinutes: 60",
+		"OncallRoutingConfig":    "defaultTeamId: T2",
+		"FleetSettings":          "restrictedComponents: [x]",
+	}
+	for kind, change := range changes {
+		for _, policy := range []string{"observe", "OBSERVE", "enforce", "Enforced", " Enforce"} {
+			fs, srv := newFakeServer(t)
+			orgAdminRoutes(fs)
+			file := writeFile(t, "s.yaml", "apiVersion: openobserve.ai/v1alpha1\nkind: "+kind+"\nmetadata:\n  name: s\nspec:\n  configRef:\n    name: c\n  managementPolicy: \""+
+				policy+"\"\n  "+change+"\n")
+			_, stderr, err := runCLI(t, srv.URL, "apply", "-f", file, "--crd", "--yes")
+			if err == nil || !strings.Contains(stderr, "is not allowed") || len(fs.requests) != 0 {
+				t.Errorf("%s with managementPolicy %q must be refused before any request: %v %s, sent %+v", kind, policy, err, stderr, fs.requests)
+			}
+		}
+	}
+	fs, srv := newFakeServer(t)
+	orgAdminRoutes(fs)
+	file := writeFile(t, "s.yaml", "apiVersion: openobserve.ai/v1alpha1\nkind: OrgSettings\nmetadata:\n  name: s\nspec:\n  configRef:\n    name: c\n  scrapeInterval: 30\n")
+	if _, stderr, err := runCLI(t, srv.URL, "apply", "-f", file, "--crd", "--yes"); err != nil || len(fs.find("POST", "/api/default/settings")) != 1 {
+		t.Fatalf("an empty managementPolicy is Enforce: %v %s, writes %+v", err, stderr, fs.writes())
+	}
+}

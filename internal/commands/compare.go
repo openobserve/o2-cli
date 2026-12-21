@@ -37,6 +37,16 @@ type compareRules struct {
 	secret func(path []string) bool
 	// redacted, when set, supplies the values a difference shows, so value-based export redaction applies too
 	redacted *redactedPair
+	// nullSet compares a null the file sets with the whole server value, as the update sends it, instead of as a left-out field
+	nullSet bool
+}
+
+// forSet returns the rules for a value the file sets: under nullSet, a null drops the rules that skip left-out fields below it
+func (r compareRules) forSet(v interface{}) compareRules {
+	if r.nullSet && v == nil {
+		r.partial, r.keepUnset = nil, nil
+	}
+	return r
 }
 
 // compareValues lists the fields where file differs from server; a field one side leaves out equals a zero value of any type
@@ -68,7 +78,7 @@ func compareAt(path []string, file, server interface{}, rules compareRules, out 
 	sl, sIsList := server.([]interface{})
 	if fIsList && sIsList && len(fl) == len(sl) {
 		for i := range fl {
-			compareAt(append(clonePath(path), strconv.Itoa(i)), fl[i], sl[i], rules, out)
+			compareAt(append(clonePath(path), strconv.Itoa(i)), fl[i], sl[i], rules.forSet(fl[i]), out)
 		}
 		return
 	}
@@ -96,7 +106,11 @@ func compareMaps(path []string, file, server map[string]interface{}, rules compa
 		if !inFile && (rules.keepUnset[dotted] || (rules.partial != nil && rules.partial(p))) {
 			continue
 		}
-		compareAt(p, fv, server[k], rules, out)
+		r := rules
+		if inFile {
+			r = rules.forSet(fv)
+		}
+		compareAt(p, fv, server[k], r, out)
 	}
 }
 

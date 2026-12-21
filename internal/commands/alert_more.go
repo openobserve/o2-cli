@@ -1,6 +1,7 @@
 package commands
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -275,11 +276,12 @@ func runRumTokenGet() error {
 	if err != nil {
 		return fail(err, fmt.Sprintf("Failed to read the RUM token: %v", err))
 	}
-	if printed, err := printAPIObject(tok); printed || err != nil {
-		return err
-	}
+	// Checked before any format so a script gets the same failure as a person reading the table.
 	if tok.RumToken == nil || strings.TrimSpace(*tok.RumToken) == "" {
 		return fail(fmt.Errorf("no token"), fmt.Sprintf("User '%s' has no RUM token in organization '%s'", tok.User, s.org))
+	}
+	if printed, err := printAPIObject(tok); printed || err != nil {
+		return err
 	}
 	fmt.Fprintln(output.Stdout, *tok.RumToken)
 	return nil
@@ -291,8 +293,11 @@ func printAPIObject(v interface{}) (bool, error) {
 	if err != nil {
 		return false, err
 	}
+	dec := json.NewDecoder(bytes.NewReader(data))
+	// A float64 round trip would round integers above 2^53, such as document counts.
+	dec.UseNumber()
 	var generic interface{}
-	if err := json.Unmarshal(data, &generic); err != nil {
+	if err := dec.Decode(&generic); err != nil {
 		return false, err
 	}
 	return output.PrintObject(generic, outputFormat)

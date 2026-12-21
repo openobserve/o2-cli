@@ -30,7 +30,13 @@ trap cleanup EXIT
 docker run -d --name "$name" -p 127.0.0.1:0:5080 \
   -e ZO_ROOT_USER_EMAIL="$user" -e ZO_ROOT_USER_PASSWORD="$pass" \
   "$image" >/dev/null
-port="$(docker port "$name" 5080/tcp | head -n1 | sed 's/.*://')"
+# On a busy host the published port can appear a moment after docker run returns.
+port=""
+for _ in $(seq 1 15); do
+  port="$(docker port "$name" 5080/tcp 2>/dev/null | head -n1 | sed 's/.*://')" && [[ -n "$port" ]] && break
+  sleep 1
+done
+[[ -n "$port" ]] || { docker logs --tail 50 "$name" >&2; echo "OpenObserve did not start" >&2; exit 1; }
 base="http://127.0.0.1:${port}"
 echo "OpenObserve ${image} on ${base}"
 
@@ -59,7 +65,7 @@ docker run -d --name "$ent_name" -p 127.0.0.1:0:5080 \
   -e ZO_SMTP_ENABLED=true -e ZO_SMTP_HOST=localhost -e ZO_SMTP_FROM_EMAIL=alerts@example.com -e O2_INCIDENTS_ENABLED=true \
   "$ent_image" >/dev/null
 ent_port=""
-for _ in 1 2 3 4 5; do
+for _ in $(seq 1 15); do
   ent_port="$(docker port "$ent_name" 5080/tcp 2>/dev/null | head -n1 | sed 's/.*://')" && [[ -n "$ent_port" ]] && break
   sleep 1
 done

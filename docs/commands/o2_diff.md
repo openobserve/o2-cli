@@ -15,7 +15,8 @@ anything. Takes the same files as 'o2 apply'.
 
 A field the file does not set is compared only where an apply would clear it:
 optional settings an update keeps (such as an alert's runbook or tags) and
-server-filled fields of raw files and dashboards are left out. Values the
+server-filled fields of raw files and dashboards are left out; a null such a
+file sets is compared with the whole stored value. Values the
 export's classifiers recognise as credentials, also inside a list or object
 that differs as a whole, show as REDACTED_BY_O2_EXPORT, and a field that
 differs only in one reads "differs (secret, not shown)". A credential under a

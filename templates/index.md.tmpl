@@ -40,7 +40,8 @@ Or save a profile with `o2 configure` and select it with `--profile` or `O2_PROF
 
 ## Command syntax
 
-Every resource command has two equivalent forms:
+Alerts, dashboards, templates, destinations, pipelines, functions, folders and organizations have two equivalent
+forms (organizations only for `list`, `get` and `create`); every other resource has only the resource-first form:
 
 ```bash
 o2 list template          # verb first

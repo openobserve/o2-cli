@@ -99,14 +99,16 @@ o2 delete alert error-count-raw
 
 ## Commands
 
-Every resource command has two forms, `o2 <verb> <resource>` and `o2 <resource> <verb>`:
-`o2 list dashboard` and `o2 dashboard list` are the same.
+Alerts, dashboards, templates, destinations, pipelines, functions and folders have two forms,
+`o2 <verb> <resource>` and `o2 <resource> <verb>`: `o2 list dashboard` and `o2 dashboard list` are the same.
+Organizations have the verb-first form for `list` (`o2 list organizations`), `get` and `create`. Every other
+resource, such as `o2 stream` or `o2 synthetic`, has only the resource-first form (`o2 stream list`).
 
 | Command | Purpose |
 |---------|---------|
 | `o2 configure` | Save, list, read and change profiles |
 | `o2 status` | Check the connection, server edition and version, and the credentials |
-| `o2 list`, `o2 get`, `o2 create`, `o2 update`, `o2 delete` | Work with any resource below |
+| `o2 list`, `o2 get`, `o2 create`, `o2 update`, `o2 delete` | Verb-first forms for alerts, dashboards, templates, destinations, pipelines, functions, folders and organizations |
 | `o2 alert` | Alerts, plus `enable`, `disable`, `move`, `validate-composite`, `references`, and Prometheus rule `import-prometheus`, `export-prometheus`, `generate-k8s` |
 | `o2 dashboard` | Dashboards, addressed by ID |
 | `o2 template` | Alert templates |

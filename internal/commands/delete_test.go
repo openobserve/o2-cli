@@ -101,3 +101,38 @@ func TestDeleteRefusesNameAndFile(t *testing.T) {
 		})
 	}
 }
+
+func TestPipelineCommandsUseTheAlternateID(t *testing.T) {
+	pipe := writeFile(t, "pipe.yaml", "apiVersion: openobserve.ai/v1alpha1\nkind: OpenObservePipeline\nmetadata:\n  name: critical\nspec:\n  name: critical\n  source:\n    sourceType: realtime\n    streamName: logs\n    streamType: logs\n")
+	raw := writeFile(t, "pipe.json", `{"name":"critical","enabled":false,"source":{"source_type":"realtime"},"nodes":[],"edges":[]}`)
+	commands := []struct {
+		args  []string
+		write string
+	}{
+		{[]string{"pipeline", "pause", "critical"}, "PUT /api/default/pipelines/p2/enable"},
+		{[]string{"pipeline", "delete", "critical"}, "DELETE /api/default/pipelines/p2"},
+		{[]string{"delete", "pipeline", "critical"}, "DELETE /api/default/pipelines/p2"},
+		{[]string{"pipeline", "update", "-f", pipe, "--crd"}, "PUT /api/default/pipelines"},
+		{[]string{"pipeline", "update", "-f", raw}, "PUT /api/default/pipelines"},
+		{[]string{"apply", "-f", raw}, "PUT /api/default/pipelines"},
+	}
+	for _, c := range commands {
+		fs, srv := newFakeServer(t)
+		fs.json("GET /api/default/pipelines", map[string]interface{}{"list": []interface{}{map[string]interface{}{"id": "p2", "name": "critical", "version": 3,
+			"enabled": true, "source": map[string]interface{}{"source_type": "realtime"}, "nodes": []interface{}{}, "edges": []interface{}{}}}})
+		for _, route := range []string{"PUT /api/default/pipelines/p2/enable", "DELETE /api/default/pipelines/p2", "PUT /api/default/pipelines"} {
+			fs.json(route, map[string]interface{}{"code": 200})
+		}
+		_, stderr, err := runCLI(t, srv.URL, c.args...)
+		w := fs.writes()
+		if err != nil || len(w) != 1 || w[0].Method+" "+w[0].Path != c.write || (w[0].Method == http.MethodPut && w[0].Path == "/api/default/pipelines" && !strings.Contains(w[0].Body, `"p2"`)) {
+			t.Fatalf("%v: a pipeline listed with only id p2 must be addressed by it: %v %s, writes %+v", c.args, err, stderr, w)
+		}
+
+		fs, srv = newFakeServer(t)
+		fs.json("GET /api/default/pipelines", map[string]interface{}{"list": []interface{}{map[string]interface{}{"name": "critical", "version": 3}}})
+		if _, stderr, err := runCLI(t, srv.URL, c.args...); err == nil || !strings.Contains(stderr, "without an ID") || len(fs.writes()) != 0 {
+			t.Fatalf("%v: a pipeline listed without an ID must be refused: %v %s, writes %+v", c.args, err, stderr, fs.writes())
+		}
+	}
+}
