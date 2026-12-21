@@ -11,7 +11,11 @@ permissions:
 
 # Actions are pinned to commits and tools to exact versions, so a newly
 # published version never runs here before it has been reviewed.
-# The repository variable O2_OPERATOR_REF picks the operator branch or commit the replace builds against until main has it.
+# The repository variable O2_OPERATOR_REF picks the operator branch or commit the replace builds against until main has it;
+# while the operator's main has no Go module yet, its pull-request branch OPERATOR_FALLBACK_REF is used.
+
+env:
+  OPERATOR_FALLBACK_REF: chore/v2-open-source
 
 defaults:
   run:
@@ -43,6 +47,14 @@ jobs:
           repository: openobserve/o2-k8s-operator
           ref: ${{ vars.O2_OPERATOR_REF || 'main' }}
           path: o2-k8s-operator
+      - name: Use the operator's pull-request branch until its main has the Go module
+        if: steps.replace.outputs.local == 'true'
+        working-directory: ${{ github.workspace }}
+        run: |
+          if [[ ! -f o2-k8s-operator/go.mod ]]; then
+            git -C o2-k8s-operator fetch --depth 1 origin "$OPERATOR_FALLBACK_REF"
+            git -C o2-k8s-operator checkout --detach FETCH_HEAD
+          fi
       - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
         with:
           go-version-file: o2-cli/go.mod
@@ -82,6 +94,14 @@ jobs:
           repository: openobserve/o2-k8s-operator
           ref: ${{ vars.O2_OPERATOR_REF || 'main' }}
           path: o2-k8s-operator
+      - name: Use the operator's pull-request branch until its main has the Go module
+        if: steps.replace.outputs.local == 'true'
+        working-directory: ${{ github.workspace }}
+        run: |
+          if [[ ! -f o2-k8s-operator/go.mod ]]; then
+            git -C o2-k8s-operator fetch --depth 1 origin "$OPERATOR_FALLBACK_REF"
+            git -C o2-k8s-operator checkout --detach FETCH_HEAD
+          fi
       - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
         with:
           go-version-file: o2-cli/go.mod
@@ -115,6 +135,14 @@ jobs:
           repository: openobserve/o2-k8s-operator
           ref: ${{ vars.O2_OPERATOR_REF || 'main' }}
           path: o2-k8s-operator
+      - name: Use the operator's pull-request branch until its main has the Go module
+        if: steps.replace.outputs.local == 'true'
+        working-directory: ${{ github.workspace }}
+        run: |
+          if [[ ! -f o2-k8s-operator/go.mod ]]; then
+            git -C o2-k8s-operator fetch --depth 1 origin "$OPERATOR_FALLBACK_REF"
+            git -C o2-k8s-operator checkout --detach FETCH_HEAD
+          fi
       - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
         with:
           go-version-file: o2-cli/go.mod
@@ -150,6 +178,14 @@ jobs:
           repository: openobserve/o2-k8s-operator
           ref: ${{ vars.O2_OPERATOR_REF || 'main' }}
           path: o2-k8s-operator
+      - name: Use the operator's pull-request branch until its main has the Go module
+        if: steps.replace.outputs.local == 'true'
+        working-directory: ${{ github.workspace }}
+        run: |
+          if [[ ! -f o2-k8s-operator/go.mod ]]; then
+            git -C o2-k8s-operator fetch --depth 1 origin "$OPERATOR_FALLBACK_REF"
+            git -C o2-k8s-operator checkout --detach FETCH_HEAD
+          fi
       - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
         with:
           go-version-file: o2-cli/go.mod
@@ -192,6 +228,14 @@ jobs:
           repository: openobserve/o2-k8s-operator
           ref: ${{ vars.O2_OPERATOR_REF || 'main' }}
           path: o2-k8s-operator
+      - name: Use the operator's pull-request branch until its main has the Go module
+        if: steps.replace.outputs.local == 'true'
+        working-directory: ${{ github.workspace }}
+        run: |
+          if [[ ! -f o2-k8s-operator/go.mod ]]; then
+            git -C o2-k8s-operator fetch --depth 1 origin "$OPERATOR_FALLBACK_REF"
+            git -C o2-k8s-operator checkout --detach FETCH_HEAD
+          fi
       - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
         with:
           go-version-file: o2-cli/go.mod
@@ -230,6 +274,14 @@ jobs:
           repository: openobserve/o2-k8s-operator
           ref: ${{ vars.O2_OPERATOR_REF || 'main' }}
           path: o2-k8s-operator
+      - name: Use the operator's pull-request branch until its main has the Go module
+        if: steps.replace.outputs.local == 'true'
+        working-directory: ${{ github.workspace }}
+        run: |
+          if [[ ! -f o2-k8s-operator/go.mod ]]; then
+            git -C o2-k8s-operator fetch --depth 1 origin "$OPERATOR_FALLBACK_REF"
+            git -C o2-k8s-operator checkout --detach FETCH_HEAD
+          fi
       - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
         with:
           go-version-file: o2-cli/go.mod
