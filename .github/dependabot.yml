@@ -29,3 +29,7 @@ updates:
       go-modules:
         patterns: ["*"]
         update-types: [minor, patch]
+    ignore:
+      # pflag 1.1 prints every boolean flag as --flag[=true|false] in help, which changes all of o2's help and docs.
+      - dependency-name: github.com/spf13/pflag
+        versions: [">= 1.1.0, < 1.2.0"]
