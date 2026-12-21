@@ -51,10 +51,18 @@ homebrew_casks:
   - name: o2
     ids: [o2]
     binaries: [o2]
+    # The tap's main is protected, so each release opens a pull request there instead of pushing.
     repository:
       owner: openobserve
       name: homebrew-tap
+      branch: 'o2-{{ .Version }}'
       token: '{{ envOrDefault "HOMEBREW_TAP_TOKEN" "" }}'
+      pull_request:
+        enabled: true
+        base:
+          owner: openobserve
+          name: homebrew-tap
+          branch: main
     skip_upload: '{{ if envOrDefault "HOMEBREW_TAP_TOKEN" "" }}false{{ else }}true{{ end }}'
     commit_author:
       name: openobserve-bot

@@ -10,7 +10,7 @@ permissions:
 
 # Actions are pinned to commits and GoReleaser to an exact version, so a newly
 # published version never runs in a release before it has been reviewed.
-# The Homebrew cask is published only when the secret HOMEBREW_TAP_TOKEN is set.
+# With the secret HOMEBREW_TAP_TOKEN set, the release opens a pull request on openobserve/homebrew-tap for the cask.
 
 jobs:
   preflight:
