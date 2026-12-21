@@ -150,6 +150,8 @@ func initConfig() {
 		fmt.Fprintf(os.Stderr, "Error: %v\n", err)
 		os.Exit(1)
 	}
+	// Viper is process-global, so an in-process rerun would otherwise keep the previous file's profiles.
+	viper.Reset()
 	viper.SetConfigFile(path)
 	viper.SetConfigType("yaml")
 	configErr = nil

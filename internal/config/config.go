@@ -146,12 +146,42 @@ func SameEndpoint(a, b string) bool {
 
 // ListProfiles returns all configured profile names
 func ListProfiles() []string {
-	profiles := viper.GetStringMap("profiles")
+	profiles := flatProfiles(viper.GetStringMap("profiles"))
 	names := make([]string, 0, len(profiles))
 	for name := range profiles {
 		names = append(names, name)
 	}
 	return names
+}
+
+// flatProfiles keys each profile by its full name; viper's "." key delimiter nests dev.us as dev -> us, and no profile field is a map
+func flatProfiles(profiles map[string]interface{}) map[string]interface{} {
+	out := make(map[string]interface{}, len(profiles))
+	var walk func(name string, value interface{})
+	walk = func(name string, value interface{}) {
+		m, ok := value.(map[string]interface{})
+		if !ok {
+			out[name] = value
+			return
+		}
+		fields := map[string]interface{}{}
+		children := 0
+		for k, v := range m {
+			if _, nested := v.(map[string]interface{}); nested {
+				walk(name+"."+k, v)
+				children++
+				continue
+			}
+			fields[k] = v
+		}
+		if len(fields) > 0 || children == 0 {
+			out[name] = fields
+		}
+	}
+	for name, value := range profiles {
+		walk(name, value)
+	}
+	return out
 }
 
 // DefaultConfigFile returns $HOME/.o2/config.yaml
@@ -168,8 +198,17 @@ func Write(path string) error {
 	if err := os.MkdirAll(filepath.Dir(path), DirPerm); err != nil {
 		return fmt.Errorf("failed to create %s: %w", filepath.Dir(path), err)
 	}
-	viper.SetConfigPermissions(FilePerm)
-	if err := viper.WriteConfigAs(path); err != nil {
+	settings := viper.AllSettings()
+	if profiles, ok := settings["profiles"].(map[string]interface{}); ok {
+		settings["profiles"] = flatProfiles(profiles)
+	}
+	// No profile name can hold a NUL, so this writer keeps a dotted name such as dev.us as one key.
+	w := viper.NewWithOptions(viper.KeyDelimiter("\x00"))
+	if err := w.MergeConfigMap(settings); err != nil {
+		return fmt.Errorf("failed to save configuration: %w", err)
+	}
+	w.SetConfigPermissions(FilePerm)
+	if err := w.WriteConfigAs(path); err != nil {
 		return fmt.Errorf("failed to save configuration: %w", err)
 	}
 	// WriteConfigAs keeps the mode of a file that already existed.
