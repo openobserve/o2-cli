@@ -43,6 +43,9 @@ make e2e-remote  # optional: a shared Enterprise or Cloud org, see test/e2e/remo
 
 CI runs the same checks, plus `go mod tidy -diff`, a check that `make docs`
 leaves no diff, and a GoReleaser snapshot.
+A pull request that changes only `docs/`, `templates/`, `skills/`, Markdown files,
+`LICENSE`, `NOTICE` or `.github/dependabot.yml` runs only the docs check; pushes to
+`main` run everything.
 
 - Help text is documentation: `docs/commands/` is generated from it. Put
   examples in a command's `Example` field; a test runs every `o2 ...` line in
