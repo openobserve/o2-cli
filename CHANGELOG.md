@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [2.0.3] - 2026-12-21
+
+### Fixed
+
+- **The macOS binaries launch.** v2.0.2's macOS binaries were signed and notarized, but macOS killed them at launch:
+  the signing certificate chain lacked Apple's root certificate, so the signature's designated requirement could not
+  be satisfied. v2.0.3 is signed with the full chain, and each release now downloads its published macOS binaries and
+  launches them on a macOS runner. v2.0.2 is marked as a pre-release; use v2.0.3 on macOS.
+
 ## [2.0.2] - 2026-12-21
 
 ### Changed
