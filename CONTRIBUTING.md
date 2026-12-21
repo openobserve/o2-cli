@@ -63,7 +63,20 @@ leaves no diff, and a GoReleaser snapshot.
 
 The release workflow refuses a tag that is not on `main`, has no CHANGELOG
 entry, or whose `go.mod` still has the `replace` for o2-k8s-operator. It builds
-the archives with GoReleaser and attests them. When `HOMEBREW_TAP_TOKEN` is set, it
+the archives with GoReleaser and attests them. When the five `MACOS_*` secrets are
+set, it also signs the macOS binaries with the Developer ID Application certificate and
+notarizes them with Apple:
+
+| Secret | Value |
+|---|---|
+| `MACOS_SIGN_P12` | the Developer ID Application `.p12` (certificate and private key), base64-encoded |
+| `MACOS_SIGN_PASSWORD` | the `.p12` password |
+| `MACOS_NOTARY_ISSUER_ID` | App Store Connect API key issuer ID |
+| `MACOS_NOTARY_KEY_ID` | App Store Connect API key ID |
+| `MACOS_NOTARY_KEY` | the API key's `.p8` file, base64-encoded (`base64 -i AuthKey_XXXX.p8`) |
+
+Without all five, the release ships unsigned macOS binaries and the Homebrew cask keeps
+its quarantine-clearing `postflight` step. When `HOMEBREW_TAP_TOKEN` is set, it
 also opens a pull request on openobserve/homebrew-tap (branch `o2-X.Y.Z`) that
 updates `Casks/o2.rb`; the tap's `main` is protected, so a code owner approves and
 merges it. The token should be a fine-grained token or GitHub App limited to
