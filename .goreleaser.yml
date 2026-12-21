@@ -47,6 +47,22 @@ release:
   prerelease: auto
   name_template: "{{ .Tag }}"
 
+# Signs the darwin binaries with the Developer ID certificate and notarizes them with Apple, from any runner.
+# Runs only when all five secrets are set, so a release without them ships the unsigned build as before.
+notarize:
+  macos:
+    - enabled: '{{ and (isEnvSet "MACOS_SIGN_P12") (isEnvSet "MACOS_SIGN_PASSWORD") (isEnvSet "MACOS_NOTARY_ISSUER_ID") (isEnvSet "MACOS_NOTARY_KEY_ID") (isEnvSet "MACOS_NOTARY_KEY") }}'
+      ids: [o2]
+      sign:
+        certificate: '{{ envOrDefault "MACOS_SIGN_P12" "" }}'
+        password: '{{ envOrDefault "MACOS_SIGN_PASSWORD" "" }}'
+      notarize:
+        issuer_id: '{{ envOrDefault "MACOS_NOTARY_ISSUER_ID" "" }}'
+        key_id: '{{ envOrDefault "MACOS_NOTARY_KEY_ID" "" }}'
+        key: '{{ envOrDefault "MACOS_NOTARY_KEY" "" }}'
+        wait: true
+        timeout: 20m
+
 homebrew_casks:
   - name: o2
     ids: [o2]
@@ -71,13 +87,15 @@ homebrew_casks:
     homepage: https://github.com/openobserve/o2-cli
     description: Command-line interface for OpenObserve
     license: Apache-2.0
-    # The binaries are not notarized, so clear the quarantine flag macOS sets on download.
+    # Only an unnotarized build needs the quarantine flag cleared; a signed and notarized one runs as installed.
     custom_block: |
+      {{- if not (and (isEnvSet "MACOS_SIGN_P12") (isEnvSet "MACOS_NOTARY_KEY")) }}
       postflight do
         if OS.mac?
           system_command "/usr/bin/xattr", args: ["-dr", "com.apple.quarantine", "#{staged_path}/o2"]
         end
       end
+      {{- end }}
 
 # Release notes come from CHANGELOG.md through scripts/release-notes.sh; this is
 # only a fallback for a local run without --release-notes.
