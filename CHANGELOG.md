@@ -7,6 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [2.0.2] - 2026-12-21
+
+### Changed
+
+- **The macOS binaries are signed and notarized.** The darwin archives are signed with the Developer ID Application
+  certificate of OpenObserve Inc. and notarized by Apple, so macOS runs `o2` without a Gatekeeper warning however it
+  was installed (Homebrew, `install.sh` or a downloaded archive). The Homebrew cask no longer needs its step that
+  cleared macOS's quarantine flag.
+- **Homebrew works on Linux as well as macOS** (`brew install --cask openobserve/tap/o2`), and the docs say that a
+  v1.x Homebrew install (a formula) must be removed with `brew uninstall o2` first.
+
 ## [2.0.1] - 2026-12-21
 
 ### Changed
