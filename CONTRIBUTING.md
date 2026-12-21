@@ -63,5 +63,9 @@ leaves no diff, and a GoReleaser snapshot.
 
 The release workflow refuses a tag that is not on `main`, has no CHANGELOG
 entry, or whose `go.mod` still has the `replace` for o2-k8s-operator. It builds
-the archives with GoReleaser, attests them, and updates the Homebrew cask when
-`HOMEBREW_TAP_TOKEN` is set.
+the archives with GoReleaser and attests them. When `HOMEBREW_TAP_TOKEN` is set, it
+also opens a pull request on openobserve/homebrew-tap (branch `o2-X.Y.Z`) that
+updates `Casks/o2.rb`; the tap's `main` is protected, so a code owner approves and
+merges it. The token should be a fine-grained token or GitHub App limited to
+openobserve/homebrew-tap, with read and write access to contents and pull requests
+only.
