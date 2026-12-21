@@ -117,7 +117,11 @@ Task-by-task recipes: [commands-by-task](references/commands-by-task.md).
   `--crd`, a different `folderName` in the file moves the resource; the target
   folder must exist. A raw alert update keeps the folder: use
   `o2 alert move NAME --to-folder X`. `update dashboard --folder X` moves a
-  dashboard. They never touch another organization.
+  dashboard. They, and `update destination|pipeline --crd`, never touch
+  another organization: a name missing from the target organization fails.
+- `delete alert|dashboard -f FILE` searches only the file's folder
+  (`folderName`, else `folderId`); a `--folder` naming another folder is
+  refused.
 - `--max-rps N` (or `OPENOBSERVE_MAX_REQUESTS_PER_SECOND`) bounds the request
   rate on a rate-limited organization; 0 means no bound, the default is 10.
   `--max-retries N` (or `OPENOBSERVE_MAX_RETRIES`, 0 to 100, default 5) is how

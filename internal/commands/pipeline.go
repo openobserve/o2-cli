@@ -340,103 +340,24 @@ func runPipelineUpdate(pipelineName, file string) error {
 		return fail(err, fmt.Sprintf("Failed to resolve target organization: %v", err))
 	}
 
-	// Get list of all organizations to search for the pipeline
-	orgsResp, err := client.ListOrganizations(ctx)
+	// Only the target organization is searched: a match elsewhere must never be deleted or moved by an update.
+	pipelinesResp, err := client.ListPipelines(ctx, targetOrg)
 	if err != nil {
-		return fail(err, fmt.Sprintf("Failed to get organizations: %v", err))
+		return fail(err, fmt.Sprintf("Failed to list pipelines in organization '%s': %v", targetOrgName, err))
 	}
-
-	// Search for the pipeline across all orgs
 	var existing *openobserve.PipelineListItem
-	var currentOrg string
-	var currentOrgName string
-
-	for _, org := range orgsResp.Data {
-		orgID, err := resolveOrg(ctx, client, org.Identifier)
-		if err != nil {
-			continue
-		}
-
-		// List pipelines in this org
-		pipelinesResp, err := client.ListPipelines(ctx, orgID)
-		if err != nil {
-			continue
-		}
-
-		if pipelinesResp != nil && pipelinesResp.List != nil {
-			for _, p := range pipelinesResp.List {
-				if strings.EqualFold(p.Name, pipelineName) {
-					existing = &p
-					currentOrg = orgID
-					currentOrgName = org.Name
-					break
-				}
+	if pipelinesResp != nil {
+		for i := range pipelinesResp.List {
+			if strings.EqualFold(pipelinesResp.List[i].Name, pipelineName) {
+				existing = &pipelinesResp.List[i]
+				break
 			}
 		}
-		if existing != nil {
-			break
-		}
 	}
-
 	if existing == nil {
-		return fail(fmt.Errorf("pipeline not found"), fmt.Sprintf("Pipeline '%s' not found in any organization", pipelineName))
+		return fail(fmt.Errorf("pipeline not found"), fmt.Sprintf("Pipeline '%s' not found in organization '%s'", pipelineName, targetOrgName))
 	}
 
-	// Check if user has access to the target organization
-	hasAccess := false
-	for _, org := range orgsResp.Data {
-		if org.Identifier == targetOrgName || org.Name == targetOrgName {
-			hasAccess = true
-			break
-		}
-	}
-
-	if !hasAccess {
-		return fail(fmt.Errorf("access denied to organization '%s'", targetOrgName), fmt.Sprintf("You don't have access to organization '%s'", targetOrgName))
-	}
-
-	// Check if organization is changing
-	orgChanging := currentOrg != targetOrg
-	if orgChanging {
-		output.PrintInfo(fmt.Sprintf("Pipeline organization is changing from '%s' to '%s'", currentOrgName, targetOrgName))
-
-		// Check if a pipeline with the same name already exists in target org
-		targetPipelines, _ := client.ListPipelines(ctx, targetOrg)
-		if targetPipelines != nil && targetPipelines.List != nil {
-			for _, p := range targetPipelines.List {
-				if strings.EqualFold(p.Name, pipelineName) {
-					return fail(fmt.Errorf("pipeline name conflict in target organization"), fmt.Sprintf("Pipeline with name '%s' already exists in organization '%s'", pipelineName, targetOrgName))
-				}
-			}
-		}
-
-		// Delete from current org
-		output.PrintInfo(fmt.Sprintf("Deleting pipeline from organization '%s'", currentOrgName))
-		err = client.DeletePipeline(ctx, currentOrg, existing.PipelineID)
-		if err != nil {
-			return fail(err, fmt.Sprintf("Failed to delete pipeline from current organization: %v", err))
-		}
-
-		// Create in target org
-		output.PrintInfo(fmt.Sprintf("Creating pipeline in organization '%s'", targetOrgName))
-		resp, err := client.CreatePipeline(ctx, targetOrg, pipelineData)
-		if err != nil {
-			output.PrintError(fmt.Sprintf("Failed to create pipeline in target organization: %v", err))
-			// Try to restore in original org
-			if _, restoreErr := client.CreatePipeline(ctx, currentOrg, pipelineData); restoreErr != nil {
-				output.PrintError(fmt.Sprintf("Failed to restore pipeline in original organization: %v", restoreErr))
-			}
-			return err
-		}
-
-		output.PrintSuccess(fmt.Sprintf("Pipeline '%s' moved from organization '%s' to '%s' successfully", pipelineName, currentOrgName, targetOrgName))
-		if resp != nil && resp.ID != "" {
-			output.PrintInfo(fmt.Sprintf("New pipeline ID: %s", resp.ID))
-		}
-		return nil
-	}
-
-	// Same org, just update normally
 	err = client.UpdatePipeline(ctx, targetOrg, existing.PipelineID, existing.Version, pipelineData)
 	if err != nil {
 		return fail(err, fmt.Sprintf("Failed to update pipeline: %v", err))

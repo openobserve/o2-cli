@@ -79,6 +79,9 @@ func activeProfileName() string {
 
 // loadProfile resolves the connection settings from flags, env, and the selected profile, and the request rate
 func loadProfile() (*config.Profile, error) {
+	if configErr != nil {
+		return nil, configErr
+	}
 	rps, set, err := config.MaxRPS(maxRPS, rootCmd.PersistentFlags().Changed("max-rps"))
 	if err != nil {
 		return nil, err

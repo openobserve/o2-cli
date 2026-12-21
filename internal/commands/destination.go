@@ -336,95 +336,23 @@ func runDestinationUpdate(destName, file string) error {
 		return fail(err, fmt.Sprintf("Failed to resolve target organization: %v", err))
 	}
 
-	// Get list of all organizations to search for the destination
-	orgsResp, err := client.ListOrganizations(ctx)
+	// Only the target organization is searched: a match elsewhere must never be deleted or moved by an update.
+	existingDest, err := client.GetDestinationByName(ctx, targetOrg, destName)
 	if err != nil {
-		return fail(err, fmt.Sprintf("Failed to get organizations: %v", err))
+		return fail(err, fmt.Sprintf("Destination '%s' not found in organization '%s': %v", destName, targetOrgName, err))
 	}
-
-	// Search for the destination across all orgs
-	var existingDest *openobserve.Destination
-	var currentOrg string
-	var currentOrgName string
-
-	for _, org := range orgsResp.Data {
-		orgID, err := resolveOrg(ctx, client, org.Identifier)
-		if err != nil {
-			continue
-		}
-
-		// Try to get the destination in this org
-		dest, err := client.GetDestinationByName(ctx, orgID, destName)
-		if err == nil && dest != nil {
-			existingDest = dest
-			currentOrg = orgID
-			currentOrgName = org.Name
-			break
-		}
-	}
-
 	if existingDest == nil {
-		return fail(fmt.Errorf("destination not found"), fmt.Sprintf("Destination '%s' not found in any organization", destName))
+		return fail(fmt.Errorf("destination not found"), fmt.Sprintf("Destination '%s' not found in organization '%s'", destName, targetOrgName))
 	}
-
-	// Check if user has access to the target organization
-	hasAccess := false
-	for _, org := range orgsResp.Data {
-		if org.Identifier == targetOrgName || org.Name == targetOrgName {
-			hasAccess = true
-			break
-		}
-	}
-
-	if !hasAccess {
-		return fail(fmt.Errorf("access denied to organization '%s'", targetOrgName), fmt.Sprintf("You don't have access to organization '%s'", targetOrgName))
-	}
-
-	// Check if organization is changing
-	orgChanging := currentOrg != targetOrg
-	if !orgChanging {
-		server := o2types.OpenObserveDestinationSpec{URL: existingDest.URL, Headers: existingDest.Headers, Metadata: existingDest.Metadata,
-			SNSTopicArn: existingDest.SNSTopicArn, AWSRegion: existingDest.AWSRegion}
-		if err := openobserve.KeepDestinationSecrets(&destData.Spec, server); err != nil {
-			return err
-		}
+	server := o2types.OpenObserveDestinationSpec{URL: existingDest.URL, Headers: existingDest.Headers, Metadata: existingDest.Metadata,
+		SNSTopicArn: existingDest.SNSTopicArn, AWSRegion: existingDest.AWSRegion}
+	if err := openobserve.KeepDestinationSecrets(&destData.Spec, server); err != nil {
+		return err
 	}
 	if path := placeholderPath(destData.Spec); path != "" {
 		return fmt.Errorf("spec.%s still holds %s from an export; put the real value in the file", path, openobserve.SecretPlaceholder)
 	}
-	if orgChanging {
-		output.PrintInfo(fmt.Sprintf("Destination organization is changing from '%s' to '%s'", currentOrgName, targetOrgName))
 
-		// Check if a destination with the same name already exists in target org
-		existingInTarget, _ := client.GetDestinationByName(ctx, targetOrg, destName)
-		if existingInTarget != nil {
-			return fail(fmt.Errorf("destination name conflict in target organization"), fmt.Sprintf("Destination with name '%s' already exists in organization '%s'", destName, targetOrgName))
-		}
-
-		// Delete from current org
-		output.PrintInfo(fmt.Sprintf("Deleting destination from organization '%s'", currentOrgName))
-		err = client.DeleteDestination(ctx, currentOrg, destName)
-		if err != nil {
-			return fail(err, fmt.Sprintf("Failed to delete destination from current organization: %v", err))
-		}
-
-		// Create in target org
-		output.PrintInfo(fmt.Sprintf("Creating destination in organization '%s'", targetOrgName))
-		err = client.CreateDestination(ctx, targetOrg, destData)
-		if err != nil {
-			output.PrintError(fmt.Sprintf("Failed to create destination in target organization: %v", err))
-			// Try to restore in original org
-			if restoreErr := client.CreateDestination(ctx, currentOrg, destData); restoreErr != nil {
-				output.PrintError(fmt.Sprintf("Failed to restore destination in original organization: %v", restoreErr))
-			}
-			return err
-		}
-
-		output.PrintSuccess(fmt.Sprintf("Destination '%s' moved from organization '%s' to '%s' successfully", destName, currentOrgName, targetOrgName))
-		return nil
-	}
-
-	// Same org, just update normally
 	err = client.UpdateDestination(ctx, targetOrg, destName, destData)
 	if err != nil {
 		return fail(err, fmt.Sprintf("Failed to update destination: %v", err))

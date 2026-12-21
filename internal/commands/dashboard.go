@@ -555,10 +555,9 @@ func runDashboardDeleteByTitle(title, specFolder, flagFolder string) error {
 		return fail(err, fmt.Sprintf("Failed to resolve organization: %v", err))
 	}
 
-	// Determine folder (use spec folder if available, otherwise flag folder)
-	folderName := specFolder
-	if folderName == "" {
-		folderName = flagFolder
+	folderName, err := fileFolderRef(ctx, client, org, "dashboards", flagFolder, specFolder)
+	if err != nil {
+		return fail(err, err.Error())
 	}
 
 	folderID, err := requireFolderID(ctx, client, org, "dashboards", folderName)

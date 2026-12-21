@@ -50,6 +50,9 @@ func readRawJSON(file string) ([]byte, error) {
 		}
 		return nil, fmt.Errorf("%s is not a JSON object: %w", file, err)
 	}
+	if probe == nil {
+		return nil, fmt.Errorf("%s is not a JSON object: it holds null", file)
+	}
 	return data, nil
 }
 

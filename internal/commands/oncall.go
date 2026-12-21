@@ -425,7 +425,7 @@ func runOncallTeamApplyFile(file, ref string, create bool) error {
 	} else if current, err = lookupOncallTeam(ctx, s, ref); err != nil {
 		return err
 	}
-	id, err := writeOncallTeam(ctx, s.client, s.org, current, &spec, refs)
+	id, err := writeOncallTeam(ctx, s.client, s.org, current, &spec, refs.in(obj.Namespace))
 	if err != nil {
 		return oncallFail(err, fmt.Sprintf("write on-call team '%s'", spec.Name))
 	}
@@ -535,7 +535,10 @@ func syncTeamMembers(ctx context.Context, client *openobserve.Client, org, teamI
 
 // oncallEmail reads an emailFrom from the Secret documents of the files
 func (r *manifestRefs) oncallEmail(field string, person o2types.OncallPerson) (string, error) {
-	v, ok := r.secret(person.EmailFrom.Name, person.EmailFrom.Key)
+	v, ok, err := r.secretIn(person.EmailFrom.Name, person.EmailFrom.Key)
+	if err != nil {
+		return "", fmt.Errorf("%s.emailFrom: %w", field, err)
+	}
 	if !ok {
 		return "", fmt.Errorf("%s.emailFrom: Secret %s with key %s is not in the files", field, person.EmailFrom.Name, person.EmailFrom.Key)
 	}

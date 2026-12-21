@@ -3,6 +3,7 @@ package commands
 import (
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"strconv"
 
@@ -21,6 +22,8 @@ var (
 	orgOverride  string // Override organization from profile
 	maxRPS       int
 	maxRetries   int
+	// configErr is why the config file could not be read; commands that use or save it fail with it
+	configErr error
 
 	// Version information (set by main package)
 	version   = "dev"
@@ -149,8 +152,11 @@ func initConfig() {
 	}
 	viper.SetConfigFile(path)
 	viper.SetConfigType("yaml")
+	configErr = nil
 	// A missing file is fine: the connection can come from environment variables alone.
-	_ = viper.ReadInConfig()
+	if err := viper.ReadInConfig(); err != nil && !errors.Is(err, fs.ErrNotExist) && !errors.As(err, new(viper.ConfigFileNotFoundError)) {
+		configErr = fmt.Errorf("failed to read config file %s: %w; fix it, or pass --config with another file", path, err)
+	}
 }
 
 // configFilePath returns --config when given, else the default ~/.o2/config.yaml

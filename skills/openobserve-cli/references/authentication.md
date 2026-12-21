@@ -33,7 +33,7 @@ both the profile's `password` and its `token`.
 | `OPENOBSERVE_ENDPOINT` differs from the profile's endpoint | The profile's username, password, token and `tls_verify: false` are dropped. Without `OPENOBSERVE_USERNAME` and `OPENOBSERVE_PASSWORD`: `OPENOBSERVE_ENDPOINT points to a different endpoint than profile '<p>', so the profile's credentials are not used: ...` |
 | `OPENOBSERVE_TLS_VERIFY` not a boolean | `OPENOBSERVE_TLS_VERIFY must be true or false, got "..."` |
 
-Endpoints are compared ignoring letter case and trailing slashes.
+Endpoints are compared ignoring trailing slashes and the letter case of the scheme and host; the path keeps its case.
 
 ## Config file
 
@@ -55,7 +55,10 @@ profiles:
 `o2 configure` and `o2 configure set` write it with mode 0600 and `~/.o2` with
 0700. Keys for `configure get|set`: `endpoint`, `organization`, `username`,
 `password`, `token`, `tls_verify`. Setting `password` clears `token` and the
-reverse. `configure get password|token` prints `********`.
+reverse. Setting `endpoint` to a different endpoint clears `password` and `token`
+and sets `tls_verify: true`. `configure get password|token` prints `********`.
+A config file that exists but does not parse fails every command that reads it
+(`failed to read config file ...`), and nothing overwrites it.
 
 ## Service accounts
 

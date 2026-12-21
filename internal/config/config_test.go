@@ -210,3 +210,35 @@ func TestResolveTLSVerifyOnEndpointSwitch(t *testing.T) {
 		t.Fatalf("an invalid %s must be an error, got %v", EnvTLSVerify, err)
 	}
 }
+
+func TestResolveKeepsCredentialsOnlyForTheSamePath(t *testing.T) {
+	cases := []struct {
+		env  string
+		same bool
+	}{
+		{"https://host/TeamA", true},
+		{"https://host/TeamA/", true},
+		{"HTTPS://HOST/TeamA", true},
+		{"https://host/teama", false},
+		{"https://host/TEAMA", false},
+		{"https://host/TeamB", false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.env, func(t *testing.T) {
+			viper.Reset()
+			clearEnv(t)
+			setProfile("default", map[string]interface{}{"endpoint": "https://host/TeamA", "username": "u", "token": "t0k", "tls_verify": false})
+			t.Setenv(EnvEndpoint, tc.env)
+			p, err := Resolve("default", Overrides{})
+			if tc.same {
+				if err != nil || p.Token != "t0k" || p.TLSVerify {
+					t.Fatalf("the same endpoint keeps the profile's settings: %+v %v", p, err)
+				}
+				return
+			}
+			if err == nil || (p != nil && (p.Token != "" || !p.TLSVerify)) {
+				t.Fatalf("a different path must not get the profile's token or TLS exception: %+v %v", p, err)
+			}
+		})
+	}
+}

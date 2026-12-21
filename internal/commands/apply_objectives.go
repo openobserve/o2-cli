@@ -29,17 +29,22 @@ var syntheticServerKeys = map[string]bool{
 	"last_triggered_at": true, "last_check_status": true, "environments": true,
 }
 
-// manifestRefs are what documents of the same files refer to: Alert resources by metadata.name, and Secrets
+// manifestRefs are what documents of the same files refer to, by metadata.name and then metadata.namespace
 type manifestRefs struct {
-	alerts  map[string]o2types.OpenObserveAlertSpec
-	secrets map[string]map[string]string
-	// named holds every CRD document by kind name and metadata.name, for references such as patternRef and teamRef
-	named map[string]map[string]manifestDoc
+	alerts  map[string]map[string]o2types.OpenObserveAlertSpec
+	secrets map[string]map[string]map[string]string
+	// named holds every CRD document by kind name, metadata.name and namespace, for references such as patternRef and teamRef
+	named map[string]map[string]map[string]manifestDoc
+	// ns is the namespace of the document whose references are resolved, set by in
+	ns string
+	// err is the first Secret reference secret could not resolve unambiguously, since it returns no error
+	err error
 }
 
 // collectRefs indexes the Alert and Secret documents and returns the documents without the Secrets, which are never applied
 func collectRefs(docs []manifestDoc) (*manifestRefs, []manifestDoc, error) {
-	refs := &manifestRefs{alerts: map[string]o2types.OpenObserveAlertSpec{}, secrets: map[string]map[string]string{}, named: map[string]map[string]manifestDoc{}}
+	refs := &manifestRefs{alerts: map[string]map[string]o2types.OpenObserveAlertSpec{}, secrets: map[string]map[string]map[string]string{},
+		named: map[string]map[string]map[string]manifestDoc{}}
 	var rest []manifestDoc
 	for _, doc := range docs {
 		refs.index(doc)
@@ -49,19 +54,70 @@ func collectRefs(docs []manifestDoc) (*manifestRefs, []manifestDoc, error) {
 			if err != nil {
 				return nil, nil, err
 			}
-			refs.secrets[name] = values
+			ns := docNamespace(doc)
+			if refs.secrets[name] == nil {
+				refs.secrets[name] = map[string]map[string]string{}
+			}
+			if _, dup := refs.secrets[name][ns]; dup {
+				return nil, nil, fmt.Errorf("%s: Secret %s is in the files twice in namespace %q", doc.source, name, ns)
+			}
+			refs.secrets[name][ns] = values
 			continue
 		case kindOf("alert").kind:
 			if doc.crd {
 				var obj o2types.OpenObserveAlert
 				if err := decodeCRD(doc, &obj); err == nil && obj.Name != "" {
-					refs.alerts[obj.Name] = obj.Spec
+					if refs.alerts[obj.Name] == nil {
+						refs.alerts[obj.Name] = map[string]o2types.OpenObserveAlertSpec{}
+					}
+					refs.alerts[obj.Name][obj.Namespace] = obj.Spec
 				}
 			}
 		}
 		rest = append(rest, doc)
 	}
 	return refs, rest, nil
+}
+
+// in returns the references as seen from a document in namespace ns
+func (r *manifestRefs) in(ns string) *manifestRefs {
+	if r == nil {
+		return nil
+	}
+	scoped := *r
+	scoped.ns, scoped.err = ns, nil
+	return &scoped
+}
+
+// lookupErr is the first Secret reference that named Secrets in several namespaces
+func (r *manifestRefs) lookupErr() error {
+	if r == nil {
+		return nil
+	}
+	return r.err
+}
+
+// inNamespace picks the entry seen from namespace ns: its own, else one without a namespace; without ns, a lone entry, never one of several
+func inNamespace[T any](byNS map[string]T, ns, what string) (T, bool, error) {
+	var zero T
+	if v, ok := byNS[ns]; ok {
+		return v, true, nil
+	}
+	if v, ok := byNS[""]; ok {
+		return v, true, nil
+	}
+	if ns != "" || len(byNS) == 0 {
+		return zero, false, nil
+	}
+	namespaces := make([]string, 0, len(byNS))
+	for k, v := range byNS {
+		if len(byNS) == 1 {
+			return v, true, nil
+		}
+		namespaces = append(namespaces, k)
+	}
+	sort.Strings(namespaces)
+	return zero, false, fmt.Errorf("%s is in namespaces %s of the files; give the document that refers to it a metadata.namespace", what, strings.Join(namespaces, ", "))
 }
 
 // decodeSecret reads a Secret document's name and values from data (base64) and stringData
@@ -90,13 +146,26 @@ func decodeSecret(doc manifestDoc) (string, map[string]string, error) {
 	return obj.Metadata.Name, values, nil
 }
 
-// secret returns key of the Secret name given in the files
+// secret returns key of the Secret name given in the files; an ambiguous name is reported by lookupErr
 func (r *manifestRefs) secret(name, key string) (string, bool) {
-	if r == nil {
-		return "", false
+	v, ok, err := r.secretIn(name, key)
+	if err != nil && r.err == nil {
+		r.err = err
 	}
-	v, ok := r.secrets[name][key]
 	return v, ok
+}
+
+// secretIn returns key of the Secret name seen from the references' namespace
+func (r *manifestRefs) secretIn(name, key string) (string, bool, error) {
+	if r == nil {
+		return "", false, nil
+	}
+	values, ok, err := inNamespace(r.secrets[name], r.ns, "Secret "+name)
+	if !ok {
+		return "", false, err
+	}
+	v, ok := values[key]
+	return v, ok, nil
 }
 
 // alertID resolves an alertRef through the Alert resource of that metadata.name in the files to its server ID
@@ -104,7 +173,10 @@ func (r *manifestRefs) alertID(ctx context.Context, client *openobserve.Client, 
 	if r == nil {
 		r = &manifestRefs{}
 	}
-	spec, ok := r.alerts[ref]
+	spec, ok, err := inNamespace(r.alerts[ref], r.ns, fmt.Sprintf("alertRef %q", ref))
+	if err != nil {
+		return "", err
+	}
 	if !ok {
 		return "", fmt.Errorf("alertRef %q names no Alert resource in the files; give the alertId instead", ref)
 	}
@@ -516,6 +588,9 @@ func withJSONField(raw []byte, key string, value interface{}) ([]byte, error) {
 	if err := json.Unmarshal(raw, &body); err != nil {
 		return nil, fmt.Errorf("the file is not a JSON object: %w", err)
 	}
+	if body == nil {
+		return nil, fmt.Errorf("the file is not a JSON object: it holds null")
+	}
 	v, err := json.Marshal(value)
 	if err != nil {
 		return nil, err
@@ -595,6 +670,9 @@ func (p *planner) planSynthetic(doc manifestDoc) (*objectPlan, error) {
 	}
 	folderRef := specFolderRef(spec.FolderName, spec.FolderID)
 	want, err := openobserve.SyntheticBody(openobserve.SyntheticFromSpec(&spec, p.refs.secret))
+	if err == nil {
+		err = p.refs.lookupErr()
+	}
 	if err != nil {
 		return nil, err
 	}

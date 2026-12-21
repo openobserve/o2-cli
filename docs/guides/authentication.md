@@ -40,8 +40,8 @@ The profile's username, password, and token are used only with the profile's own
 `OPENOBSERVE_ENDPOINT` names a different endpoint, they are dropped so they are never sent to another host, and
 `OPENOBSERVE_USERNAME` and `OPENOBSERVE_PASSWORD` must both be set; otherwise the command fails before sending any
 request. The profile's `tls_verify: false` is dropped as well, so the other endpoint's certificate is verified
-unless `OPENOBSERVE_TLS_VERIFY=false` is also set. Trailing slashes and letter case are ignored when comparing
-endpoints.
+unless `OPENOBSERVE_TLS_VERIFY=false` is also set. Trailing slashes and the letter case of the scheme and host are
+ignored when comparing endpoints; the path keeps its case, so `https://host/TeamA` and `https://host/teama` differ.
 
 No config file is needed when the endpoint and credentials come from the environment, which suits CI jobs:
 
@@ -113,7 +113,12 @@ o2 configure set tls_verify false --profile staging
 ```
 
 Keys: `endpoint`, `organization`, `username`, `password`, `token`, `tls_verify`. Setting `password` clears `token`,
-and setting `token` clears `password`.
+and setting `token` clears `password`. Setting `endpoint` to a different endpoint clears `password` and `token` and
+sets `tls_verify` back to `true`, so set them again for the new host; `o2 configure` with a new endpoint also sets
+`tls_verify` back to `true`. If stdin ends before every answer of `o2 configure` is given, nothing is saved.
+
+A config file that exists but cannot be read or parsed is an error for every command that uses it, and `o2
+configure` refuses to overwrite it; fix the file or pass `--config` with another one. A missing file is fine.
 
 ### Global flags
 

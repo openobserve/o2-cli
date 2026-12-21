@@ -495,34 +495,16 @@ func newAlertDeleteCmd() *cobra.Command {
 		Long:  longAlertLookup,
 		Args:  cobra.MaximumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			var alertName string
-			var folderName string
-
-			if len(args) > 0 {
-				alertName = args[0]
-				folderName = folder
-			} else if file != "" {
-				alertData, err := parseAlertFile(file)
-				if err != nil {
-					return fmt.Errorf("failed to parse alert file: %w", err)
-				}
-				alertName = alertData.Spec.Name
-				// Use folder from YAML if not specified via flag
-				if folder == "" {
-					folderName = alertData.Spec.FolderName
-				} else {
-					folderName = folder
-				}
-			} else {
-				return fmt.Errorf("either alert name or --file must be provided")
+			alertName, fileFolders, err := alertDeleteTarget(args, file)
+			if err != nil {
+				return err
 			}
-
-			return runAlertDeleteWithFolder(alertName, folderName)
+			return runAlertDeleteWithFolder(alertName, folder, fileFolders...)
 		},
 	}
 
 	cmd.Flags().StringVarP(&file, "file", "f", "", "extract alert name from file")
-	cmd.Flags().StringVar(&folder, "folder", "", "folder to search for the alert (service accounts may need this)")
+	cmd.Flags().StringVar(&folder, "folder", "", "folder to search for the alert (service accounts may need this; with --file, default the file's folderName or folderId, and another folder is refused)")
 
 	return cmd
 }
@@ -1383,8 +1365,8 @@ func parsePrometheusDuration(s string) time.Duration {
 	return total
 }
 
-// runAlertDeleteWithFolder deletes an alert by name or ID with optional folder
-func runAlertDeleteWithFolder(alertName string, folderName string) error {
+// runAlertDeleteWithFolder deletes an alert by name or ID, confined to folderFlag or else the file's folder when either is set
+func runAlertDeleteWithFolder(alertName, folderFlag string, fileFolders ...string) error {
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 
@@ -1398,6 +1380,10 @@ func runAlertDeleteWithFolder(alertName string, folderName string) error {
 	org, err := resolveOrg(ctx, client, prof.Organization)
 	if err != nil {
 		return fail(err, fmt.Sprintf("Failed to resolve organization: %v", err))
+	}
+	folderName, err := fileFolderRef(ctx, client, org, "alerts", folderFlag, fileFolders...)
+	if err != nil {
+		return fail(err, err.Error())
 	}
 
 	alert, err := lookupAlert(ctx, client, org, alertName, folderName)
@@ -1552,6 +1538,9 @@ func setAlertFolderID(rawJSON []byte, folderID string) ([]byte, error) {
 	dec.UseNumber()
 	if err := dec.Decode(&body); err != nil {
 		return nil, fmt.Errorf("alert file is not a JSON object: %w", err)
+	}
+	if body == nil {
+		return nil, fmt.Errorf("alert file is not a JSON object: it holds null")
 	}
 	body["folder_id"] = folderID
 	return json.Marshal(body)

@@ -39,6 +39,35 @@ func requireFolderID(ctx context.Context, client *openobserve.Client, org, folde
 	return folder.FolderID, nil
 }
 
+// fileFolderRef confines a delete from a file to --folder, else the file's first folder selector; a flag naming another folder is refused
+func fileFolderRef(ctx context.Context, client *openobserve.Client, org, folderType, flag string, fileRefs ...string) (string, error) {
+	fileRef := ""
+	for _, ref := range fileRefs {
+		if ref != "" {
+			fileRef = ref
+			break
+		}
+	}
+	if flag == "" {
+		return fileRef, nil
+	}
+	if fileRef == "" || fileRef == flag {
+		return flag, nil
+	}
+	flagID, err := requireFolderID(ctx, client, org, folderType, flag)
+	if err != nil {
+		return "", err
+	}
+	fileFolder, err := findFolder(ctx, client, org, folderType, fileRef)
+	if err != nil {
+		return "", err
+	}
+	if fileFolder == nil || fileFolder.FolderID != flagID {
+		return "", fmt.Errorf("--folder '%s' and the file's folder '%s' are different folders; drop --folder or edit the file", flag, fileRef)
+	}
+	return flag, nil
+}
+
 // ensureFolderID resolves ref to a folder ID, creating a folder named ref when none exists; create paths only
 func ensureFolderID(ctx context.Context, client *openobserve.Client, org, folderType, ref string) (string, error) {
 	folder, err := findFolder(ctx, client, org, folderType, ref)

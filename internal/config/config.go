@@ -2,6 +2,7 @@ package config
 
 import (
 	"fmt"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -82,7 +83,7 @@ func Resolve(profileName string, flags Overrides) (*Profile, error) {
 	credsDropped := false
 	if v := os.Getenv(EnvEndpoint); v != "" {
 		// Stored credentials belong to the stored endpoint; sending them to another host would leak them.
-		if !sameEndpoint(v, profile.Endpoint) {
+		if !SameEndpoint(v, profile.Endpoint) {
 			credsDropped = profile.Username != "" || profile.Password != "" || profile.Token != ""
 			profile.Username, profile.Password, profile.Token = "", "", ""
 			// A profile's tls_verify: false was chosen for its own host, not for this one.
@@ -131,9 +132,16 @@ func Resolve(profileName string, flags Overrides) (*Profile, error) {
 	return &profile, nil
 }
 
-// sameEndpoint compares endpoints ignoring trailing slashes and letter case
-func sameEndpoint(a, b string) bool {
-	return strings.EqualFold(strings.TrimRight(a, "/"), strings.TrimRight(b, "/"))
+// SameEndpoint compares endpoints ignoring trailing slashes and the case of the scheme and host; paths keep their case
+func SameEndpoint(a, b string) bool {
+	a, b = strings.TrimRight(a, "/"), strings.TrimRight(b, "/")
+	ua, errA := url.Parse(a)
+	ub, errB := url.Parse(b)
+	if errA != nil || errB != nil {
+		return a == b
+	}
+	return strings.EqualFold(ua.Scheme, ub.Scheme) && strings.EqualFold(ua.Host, ub.Host) && ua.User.String() == ub.User.String() &&
+		ua.EscapedPath() == ub.EscapedPath() && ua.RawQuery == ub.RawQuery && ua.Fragment == ub.Fragment && ua.Opaque == ub.Opaque
 }
 
 // ListProfiles returns all configured profile names
