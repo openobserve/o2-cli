@@ -1,0 +1,26 @@
+apiVersion: openobserve.ai/v1alpha1
+kind: Alert
+metadata:
+  name: o2e2e-alert
+spec:
+  configRef:
+    name: unused
+  name: "__P___alert_crd"
+  streamName: "__P___logs"
+  streamType: logs
+  isRealTime: false
+  enabled: false
+  folderName: "__FOLDER__"
+  description: "o2 e2e __V__, never fires: the threshold is far above the rows ever ingested"
+  queryCondition:
+    type: sql
+    sql: SELECT COUNT(*) AS n FROM "__P___logs"
+  triggerCondition:
+    period: 60
+    operator: ">="
+    threshold: 1000000000
+    frequency: 60
+    frequencyType: minutes
+    silence: 60
+  destinations:
+    - "__P___dst_crd"

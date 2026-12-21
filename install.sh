@@ -1,118 +1,58 @@
-#!/bin/bash
-# O2 CLI Quick Install Script
+#!/bin/sh
+# Installs the o2 CLI from a GitHub release after checking its SHA-256 checksum.
+# Usage: curl -fsSL https://raw.githubusercontent.com/openobserve/o2-cli/main/install.sh | sh
+# Environment: VERSION (default: latest release tag), INSTALL_DIR (default: /usr/local/bin)
+set -eu
 
-set -e
+REPO="openobserve/o2-cli"
+VERSION="${VERSION:-latest}"
+INSTALL_DIR="${INSTALL_DIR:-/usr/local/bin}"
 
-# Colors
-RED='\033[0;31m'
-GREEN='\033[0;32m'
-YELLOW='\033[1;33m'
-NC='\033[0m' # No Color
-
-# Detect OS and architecture
-OS=$(uname -s | tr '[:upper:]' '[:lower:]')
-ARCH=$(uname -m)
-
-case $ARCH in
-    x86_64) ARCH="amd64" ;;
-    aarch64|arm64) ARCH="arm64" ;;
-    armv7l) ARCH="armv7" ;;
-    *)
-        echo -e "${RED}Error: Unsupported architecture: $ARCH${NC}"
-        exit 1
-        ;;
+os=$(uname -s | tr '[:upper:]' '[:lower:]')
+case "$os" in
+  linux|darwin) ;;
+  *) echo "Unsupported OS: $os (download the Windows build from the releases page)" >&2; exit 1 ;;
+esac
+case "$(uname -m)" in
+  x86_64|amd64) arch=amd64 ;;
+  aarch64|arm64) arch=arm64 ;;
+  *) echo "Unsupported architecture: $(uname -m)" >&2; exit 1 ;;
 esac
 
-# Configuration
-VERSION=${VERSION:-latest}
-INSTALL_DIR=${INSTALL_DIR:-/usr/local/bin}
-REPO="openobserve/o2-cli"
-
-echo -e "${GREEN}━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━${NC}"
-echo -e "${GREEN}  O2 CLI Installer${NC}"
-echo -e "${GREEN}━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━${NC}"
-echo ""
-echo "OS:           $OS"
-echo "Architecture: $ARCH"
-echo "Version:      $VERSION"
-echo "Install Dir:  $INSTALL_DIR"
-echo ""
-
-# Check if install directory is writable
-if [ ! -w "$INSTALL_DIR" ] && [ "$INSTALL_DIR" = "/usr/local/bin" ]; then
-    NEED_SUDO=true
-    echo -e "${YELLOW}Note: Will use sudo for installation${NC}"
-else
-    NEED_SUDO=false
-fi
-
-# Determine download URL
 if [ "$VERSION" = "latest" ]; then
-    # Get latest release tag
-    echo "Fetching latest version..."
-    VERSION=$(curl -sL "https://api.github.com/repos/$REPO/releases/latest" | grep '"tag_name":' | cut -d'"' -f4)
-    if [ -z "$VERSION" ]; then
-        echo -e "${RED}Error: Could not determine latest version${NC}"
-        exit 1
-    fi
-    echo "Latest version: $VERSION"
+  VERSION=$(curl -fsSL "https://api.github.com/repos/${REPO}/releases/latest" | sed -n 's/.*"tag_name": *"\([^"]*\)".*/\1/p' | head -n1)
+  [ -n "$VERSION" ] || { echo "Could not determine the latest release" >&2; exit 1; }
 fi
 
-# Build download URL - matches GoReleaser naming format
-FILENAME="o2-${OS}-${ARCH}.tar.gz"
-URL="https://github.com/$REPO/releases/download/$VERSION/$FILENAME"
+case "$VERSION" in
+  v1.*|1.*)
+    echo "${VERSION} predates checksummed archives; download o2-${os}-${arch}.tar.gz from https://github.com/${REPO}/releases/tag/${VERSION}" >&2
+    exit 1 ;;
+esac
 
-echo ""
-echo "Downloading O2 CLI..."
-echo "URL: $URL"
+archive="o2_${os}_${arch}.tar.gz"
+base="https://github.com/${REPO}/releases/download/${VERSION}"
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
 
-# Create temp directory
-TMP_DIR=$(mktemp -d)
-trap "rm -rf $TMP_DIR" EXIT
+echo "Downloading o2 ${VERSION} for ${os}/${arch}"
+curl -fsSL "${base}/${archive}" -o "${tmp}/${archive}"
+curl -fsSL "${base}/checksums.txt" -o "${tmp}/checksums.txt"
 
-cd "$TMP_DIR"
-
-# Download
-if ! curl -sLf "$URL" -o "$FILENAME"; then
-    echo -e "${RED}Error: Failed to download from $URL${NC}"
-    echo "This might mean:"
-    echo "  1. Version $VERSION doesn't exist"
-    echo "  2. No binary for $OS/$ARCH"
-    echo "  3. Network issue"
-    exit 1
-fi
-
-echo "Extracting..."
-tar xzf "$FILENAME"
-
-# Install
-echo "Installing to $INSTALL_DIR..."
-if [ "$NEED_SUDO" = true ]; then
-    sudo mv o2 "$INSTALL_DIR/o2"
-    sudo chmod +x "$INSTALL_DIR/o2"
+expected=$(awk -v f="$archive" '$2 == f {print $1}' "${tmp}/checksums.txt")
+[ -n "$expected" ] || { echo "${archive} is not listed in checksums.txt" >&2; exit 1; }
+if command -v sha256sum >/dev/null 2>&1; then
+  actual=$(sha256sum "${tmp}/${archive}" | awk '{print $1}')
 else
-    mv o2 "$INSTALL_DIR/o2"
-    chmod +x "$INSTALL_DIR/o2"
+  actual=$(shasum -a 256 "${tmp}/${archive}" | awk '{print $1}')
 fi
+[ "$expected" = "$actual" ] || { echo "Checksum mismatch for ${archive}" >&2; exit 1; }
 
-# Verify installation
-if command -v o2 &> /dev/null; then
-    INSTALLED_VERSION=$(o2 --version 2>&1 | head -1)
-    echo ""
-    echo -e "${GREEN}━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━${NC}"
-    echo -e "${GREEN}  ✅ O2 CLI installed successfully!${NC}"
-    echo -e "${GREEN}━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━${NC}"
-    echo ""
-    echo "Installed: $INSTALLED_VERSION"
-    echo "Location:  $(which o2)"
-    echo ""
-    echo "Next steps:"
-    echo "  1. Configure: o2 configure"
-    echo "  2. Try:       o2 dashboard list"
-    echo "  3. Help:      o2 --help"
-    echo ""
+tar -xzf "${tmp}/${archive}" -C "$tmp" o2
+if [ -w "$INSTALL_DIR" ]; then
+  install -m 0755 "${tmp}/o2" "${INSTALL_DIR}/o2"
 else
-    echo -e "${YELLOW}Warning: o2 not found in PATH${NC}"
-    echo "You may need to add $INSTALL_DIR to your PATH"
-    echo "  export PATH=\$PATH:$INSTALL_DIR"
+  sudo install -m 0755 "${tmp}/o2" "${INSTALL_DIR}/o2"
 fi
+echo "Installed ${INSTALL_DIR}/o2"
+"${INSTALL_DIR}/o2" --version

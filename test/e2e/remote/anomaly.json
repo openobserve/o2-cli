@@ -1,0 +1,21 @@
+{
+  "name": "__P___anomaly",
+  "description": "o2 e2e __V__, disabled: never trained or evaluated",
+  "stream_name": "__P___logs",
+  "stream_type": "logs",
+  "query_mode": "filters",
+  "filters": [{"field": "run", "operator": "=", "value": "__P__"}],
+  "detection_function": "count",
+  "histogram_interval": "1h",
+  "schedule_interval": "1h",
+  "detection_window_seconds": 7200,
+  "training_window_days": 1,
+  "retrain_interval_days": 0,
+  "alert_direction": "both",
+  "alert_window_buckets": 1,
+  "alert_window_fire_pct": 100,
+  "alert_enabled": false,
+  "alert_destinations": [],
+  "enabled": false,
+  "tags": []
+}

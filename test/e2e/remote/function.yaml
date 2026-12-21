@@ -1,0 +1,11 @@
+apiVersion: openobserve.ai/v1alpha1
+kind: Function
+metadata:
+  name: o2e2e-function
+spec:
+  configRef:
+    name: unused
+  name: "__P___fn_crd"
+  function: |
+    .o2e2e_version = "__V__"
+    .

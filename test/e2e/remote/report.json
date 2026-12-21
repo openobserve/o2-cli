@@ -1,0 +1,24 @@
+{
+  "name": "__P___report",
+  "title": "o2 e2e __V__",
+  "description": "o2 e2e __V__, disabled, no recipients",
+  "enabled": false,
+  "frequency": {"interval": 1, "type": "weeks", "cron": "", "align_time": false},
+  "start": __START__,
+  "dashboards": [
+    {
+      "dashboard": "__DASH__",
+      "folder": "__DFOLDER__",
+      "tabs": ["default"],
+      "variables": [],
+      "timerange": {"type": "relative", "period": "15m", "from": 0, "to": 0},
+      "report_type": "pdf",
+      "email_attachment_type": "standard"
+    }
+  ],
+  "destinations": [],
+  "message": "",
+  "imagePreview": false,
+  "timezone": "UTC",
+  "timezoneOffset": 0
+}

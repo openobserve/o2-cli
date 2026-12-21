@@ -1,0 +1,335 @@
+package commands
+
+// Long help shared by the verb-first form (o2 update alert) and the resource-first form (o2 alert update).
+const (
+	longCreate = `Create a resource from a file.
+
+By default the file is raw OpenObserve API JSON and is sent as it is: the JSON
+the OpenObserve UI exports, or what the API returns for an existing object
+without its IDs and timestamps. With --crd the file is the Kubernetes CRD YAML
+the OpenObserve operator applies (apiVersion, kind, metadata, spec); the CLI
+reads spec and ignores metadata and spec.configRef.
+
+Create templates before the destinations that use them, destinations before
+alerts, and functions before the pipelines that use them.`
+
+	longCreateAlert = `Create an alert from raw API JSON, or from an Alert CRD with --crd.
+
+--folder takes a folder name or ID and overrides the file's folder. A name that
+does not exist is created. For a raw file, the body's folder_id is set to match.`
+
+	longCreateDashboard = `Create a dashboard from raw API JSON, or from a Dashboard CRD with --crd.
+
+--folder takes a folder name or ID and overrides the file's folder. A name that
+does not exist is created. The new dashboard's ID is printed.`
+
+	longUpdate = `Update a resource from a file, in place.
+
+By default the file is raw OpenObserve API JSON, like 'o2 create': it replaces
+the object as it is, so give the whole object, not only the fields to change.
+With --crd the file is the Kubernetes CRD YAML the OpenObserve operator applies.
+
+The name argument is optional when the file names the resource (name in raw
+JSON, spec.name in a CRD). With --crd, templates, destinations and functions
+also accept a short form, with name and the other fields at the top level.`
+
+	longUpdateAlert = `Update an alert in place. The alert keeps its ID.
+
+By default the file is raw API JSON (as for 'o2 alert create'); it replaces the
+alert and leaves it in its folder; use 'o2 alert move' to change the folder.
+With --crd the file is an Alert CRD: when its folderName (or folderId) differs
+from the alert's folder, the alert is moved there first, and that folder must
+already exist.
+
+The alert must exist in the target organization (--org, the file's
+organization, or the profile's); otherwise nothing is changed. Other
+organizations are never searched.`
+
+	longUpdateDashboard = `Update a dashboard in place. The dashboard keeps its ID.
+
+By default the file is raw dashboard JSON (as for 'o2 dashboard create'). With
+--crd it is a Dashboard CRD, whose folderName moves the dashboard. --folder
+moves it in either case; the target folder must already exist.
+
+The dashboard must exist in the target organization (--org, the file's org, or
+the profile's); otherwise nothing is changed. Other organizations are never
+searched.`
+
+	longDelete = `Delete a resource by name, or by the name in a CRD file given with -f.
+
+Alerts are deleted by name or ID, dashboards by ID. The server refuses to
+delete a template, destination or function that is still in use.
+
+With -f, the file's spec.org is used unless --org is given (templates ignore
+it), and a name given as well is refused.`
+
+	longDeleteDashboard = `Delete a dashboard by ID, or with -f every dashboard with the file's title in
+the file's folder. --folder is looked up and never created.`
+
+	longDeleteFunction = `Delete a function. When pipelines still use it, the server refuses and the
+error names those pipelines.`
+
+	longAlertLookup = `The alert is given by name or ID. Without --folder, the organization-wide alert
+list and every alert folder the account can see are searched, because the
+organization-wide list leaves out alerts a service account reaches only through
+a folder grant. A name found in several folders is an error that lists them;
+pass --folder or the ID.`
+
+	longListAlert = `List alerts in the organization, or in one folder with --folder.
+
+The organization-wide list is merged with the list of every alert folder the
+account can see, so alerts reachable only through a folder grant are included;
+a refused organization-wide list, as a service account can get, leaves the
+folder lists. A folder that cannot be listed fails the command instead of
+printing a partial list.`
+
+	longFolder = `Manage folders of alerts, dashboards, reports and the other folder types.
+
+Folders are namespaced by type: "Infrastructure" for alerts and
+"Infrastructure" for dashboards are different folders, so pass --type for
+anything but alert folders. A service account sees only the folders its role
+grants. Update and delete take the folder ID; the default folder and folders
+that still hold resources cannot be deleted.`
+
+	longGetFolder = `Show a folder. The argument is tried as a folder ID first, then as a name;
+--by-id limits it to IDs.`
+
+	longCreateFolder = `Create a folder by name, or from a Folder CRD file with -f and --crd (as
+'o2 export' writes it). A file may hold several folders; one that already
+exists is an error, so use 'o2 apply' to create or update.`
+
+	longUpdateFolder = `Rename a folder or change its description. Takes the folder ID; a flag that is
+not given keeps its current value.`
+
+	longPipeline = `Create, update, delete, pause and resume OpenObserve pipelines.
+
+Pipeline names are matched without regard to case, because the server stores
+them in lower case.`
+
+	longDashboard = `Create, update, delete, and query OpenObserve dashboards.
+
+Dashboards are addressed by their numeric ID, which create prints and list
+shows.`
+
+	longOrganizationGet = `Show an organization. With --summary, show its stream, function, dashboard,
+alert and pipeline counts; with -o json or -o yaml, the summary is printed as
+the server returns it.`
+
+	longGet = `Get details of a specific resource.
+
+With -o crd, templates, destinations, functions, pipelines, dashboards, alerts
+and folders are printed as the Kubernetes CRD the OpenObserve operator applies,
+like 'o2 export' does for many objects. --config-ref and --namespace fill in
+spec.configRef and metadata.namespace.`
+
+	longExport = `Export server objects as the Kubernetes CRDs the OpenObserve operator
+applies, to adopt existing objects into GitOps. Export sends only reads, but
+listing incident integrations makes the server create its built-in default
+integration when the organization has none.
+
+Without --kind, the kinds of its default (see --kind below) are exported;
+identity kinds, organization-wide settings, fleets and incident integrations
+are exported only when --kind names them. Streams are the logs, metrics and
+traces streams, with their settings. --folder limits alerts, dashboards and
+folders to one folder; --name-prefix limits every kind to names (dashboard
+titles) that start with it. Without --dir the documents are printed
+to stdout as multi-document YAML; with --dir each object is written to
+DIR/<kind>/<name>.yaml (mode 0600).
+
+Settings at their server default are left out, so applying the file keeps
+whatever the server holds for them. Redaction is classification-based:
+destination headers, metadata values that may be keys, and passwords or tokens
+in URLs are replaced by REDACTED_BY_O2_EXPORT, with a comment on the field. A
+credential under a name the classifiers do not recognise, such as in a custom
+collector component, is exported as it is, so review the files before sharing
+them. 'o2 apply' keeps the server's value for a field that still holds the
+placeholder and refuses to create a destination that does. It also refuses to keep one when
+the object's endpoint changed (a URL's scheme, host, port or user name; a
+synthetic's target, port, step URLs or cookie domain; any endpoint of collector
+YAML; ${env:...} and ${file:...} references are compared exactly), so a
+withheld credential is not filled into another host. Synthetic checks name the
+Secrets of their credentials (auth, cookies, variables) as
+REDACTED_BY_O2_EXPORT, and header values in their config and the password and
+credential query values of their target URL are replaced by it. Composite
+alerts are exported as CompositeAlert, their children named by alert ID; SLOs as SLO.
+Kinds a server does not have (synthetics switched off) are skipped with a
+warning unless --kind is given, and objects no CRD can express are skipped
+with a warning.`
+
+	longApply = `Create or update objects from files, so the server matches them.
+
+-f takes files and directories (read recursively for .yaml, .yml and .json),
+and - for stdin. With --crd the files are Kubernetes CRD YAML as 'o2 export'
+writes it, several documents per file allowed; without it every file is one
+raw API JSON object, whose kind is told from its fields.
+
+Objects are applied in dependency order: streams, templates, destinations,
+functions, folders, alerts, composite alerts, SLOs, pipelines, dashboards,
+saved views, then synthetics. An object
+is matched by name (streams by name and type, dashboards by title in their
+folder, raw dashboards by dashboardId); a missing one is created and an
+existing one is updated in place, keeping its ID. A stream's settings that the
+file leaves out keep their value, and its lists are changed by adding and
+removing entries, as the operator does. One
+that already matches is left alone, so applying twice changes nothing. An alert,
+composite alert, SLO or synthetic whose folder differs is moved, and a missing
+folder is created.
+
+A composite child's or an SLO alert indicator's alertRef names an Alert
+document of the same files (by metadata.name); alertId names a server alert.
+Kubernetes Secret documents in the files are never applied: they only give the
+credentials a Synthetic's secretRef and valueFrom name. A Secret that is not
+in the files, or REDACTED_BY_O2_EXPORT, keeps the server's value on an update
+when the server returns it and the endpoint is the server's, and fails a create.
+
+--dry-run prints what would be created and updated, with the fields that would
+change (secret values hidden as in 'o2 diff'), and changes nothing. A failed
+object is reported and the others are still applied; the command then exits 1.
+A kind that changes the whole organization is created or updated only with
+--yes; without it nothing is sent.`
+
+	longStream = `List streams and manage their settings: retention, partition keys, full-text
+search keys, index and bloom filter fields, and the other per-stream switches.
+
+Streams are addressed by name and type (--type, logs by default). A setting a
+file leaves out keeps its value. Lists, such as full_text_search_keys, are the
+whole desired list: the CLI sends the server only the entries to add and to
+remove, the way the Kubernetes operator does. Deleting a stream deletes its
+data, so 'o2 stream delete' needs --yes.`
+
+	longStreamCreate = `Create an empty stream, as the OpenObserve UI does, so that settings can be
+given before any data arrives. Ingestion also creates streams.
+
+Stream names may only hold letters, digits, _ and :, which OpenObserve stores
+unchanged. -f gives settings to set right after the stream is created: settings
+JSON (see 'o2 stream update-settings'), or a Stream CRD with --crd, whose name
+and streamType are then used. A stream that already exists is an error and is
+left unchanged.`
+
+	longStreamUpdateSettings = `Change a stream's settings to match a file.
+
+The file is settings JSON in the server's form, for example
+{"data_retention": 30, "full_text_search_keys": ["message", "log"]}, or the
+whole output of 'o2 stream get NAME -o json'; with --crd it is a Stream CRD as
+'o2 stream get NAME -o crd' prints it. Only the settings the file has are
+changed. A list is the whole desired list, so an empty one removes every entry;
+the server receives only the entries to add and to remove. Settings the server
+maintains (index_updated_at and the like) are ignored; any other unknown key is
+an error.`
+
+	longComposite = `Create, update, show and delete composite alerts: alerts that fire when a
+boolean expression over other alerts (their children) is true, for example
+{errors} && ({latency} || !{traffic}).
+
+Composites are alerts, so 'o2 alert list', enable, disable, move and
+references work on them too. Raw API files give the expression over child
+alert IDs ({3NdsTx...} && {3NdsTy...}); CompositeAlert CRD files name children
+by key, each with an alertId or an alertRef to an Alert document in the same
+file. 'o2 alert validate-composite' checks an expression without saving it.`
+
+	longCompositeCreate = `Create composite alerts from raw API JSON (alert_type is set to composite),
+or from the CompositeAlert documents of a CRD file with --crd. A child's
+alertRef is resolved through the Alert document of that metadata.name in the
+file, which must already be on the server. A name already used in the folder
+is an error; use 'o2 apply' to create or update. The server refuses
+real-time and composite children.`
+
+	longCompositeUpdate = `Replace a composite alert from a file in the same forms as create. The
+composite keeps its ID. A raw file keeps it in its folder; a CRD with a
+different folder moves it there. Without an argument the composite is found
+by the file's name.`
+
+	longSLO = `Create, update, delete, show, pause and move service level objectives (SLOs).
+
+SLOs live in alert folders. An SLO measures a count indicator (good over total
+events: one query with a good expression, two SQL queries, or two PromQL
+queries), a time-slice indicator (an aggregate compared with a threshold per
+slice), or an alert indicator (slices where an alert fired are bad). Files are
+raw API JSON ({"name", "sli_type", "config", "target", "window_secs", ...}) or,
+with --crd, SLO CRD YAML.
+
+Deleting an SLO deletes the SLO alerts that watch it. Some Enterprise and Cloud
+roles may create and list SLOs but not read, update or delete one by ID; get
+then reads the SLO from the list, and the other commands report the 403.`
+
+	longSLOCreate = `Create SLOs from raw API JSON, or from the SLO documents of a CRD file with
+--crd. An alert indicator's alertRef is resolved through the Alert document of
+that metadata.name in the file. --folder takes an alerts folder name or ID and
+wins over the file's; a missing folder is created. A name already used in the
+folder is an error; use 'o2 apply' to create or update. The server creates its
+internal stream slo_slices with an organization's first SLO.`
+
+	longSLOUpdate = `Replace an SLO from a file in the same forms as create. The SLO keeps its ID;
+edits that change what it measures restart its measurement. A raw file keeps
+it in its folder; a CRD with a different folder moves it there. Without an
+argument the SLO is found by the file's name.`
+
+	longSynthetic = `Create, update, delete, show, pause and move synthetic checks: HTTP, TCP, TLS,
+SSH and browser probes run on a schedule from the locations 'o2 synthetic
+locations' lists. Checks live in synthetics folders; names need not be unique,
+so a name several checks share needs --folder or the check ID.
+
+Credentials are read only from files or stdin, never from flags. Get and
+export show REDACTED_BY_O2_EXPORT for the credentials they recognise (auth,
+cookies, variables, config header values, target URL passwords and credential
+query values). Files are
+raw API JSON or, with --crd, Synthetic CRD YAML whose secretRef and valueFrom
+name Kubernetes Secret documents given in the same file.
+
+Servers with ZO_SYNTHETICS_ENABLED=false have no synthetics routes; the
+commands then say so.`
+
+	longSyntheticCreate = `Create synthetic checks from raw API JSON (credentials in the file), or from
+the Synthetic documents of a CRD file with --crd, whose credentials come from
+the Kubernetes Secret documents of the same file. A credential that still holds
+REDACTED_BY_O2_EXPORT, or names a Secret the file does not have, is refused
+before any request. --folder takes a synthetics folder name or ID and wins over
+the file's; a missing folder is created. A name already used is an error; use
+'o2 apply' to create or update.`
+
+	longSyntheticUpdate = `Replace a synthetic check from a file in the same forms as create; the check
+keeps its ID. A credential that holds REDACTED_BY_O2_EXPORT (as 'o2 synthetic
+get -o json' prints it), or names a Secret the file does not have, keeps the
+server's value when the server returns it; a server that never returns
+credentials, or a target, port, step URL or cookie domain that differs from the
+server's, refuses the update, naming the field. A raw file keeps the check in
+its folder; a CRD with a different folder moves it there.`
+
+	longSavedView = `Create, update, delete, and show saved views of the logs, traces and metrics
+explorers.
+
+A view is given by its ID or by its name. The server keeps view names unique in
+an organization ignoring case, and keeps a view's type (logs, traces or
+metrics_explorer) once it is created. Files are raw API JSON
+({"view_name", "view_type", "data"}) or, with --crd, SavedView CRD YAML.`
+
+	longReport = `Create, update, delete, and show scheduled dashboard reports.
+
+Reports are raw API JSON (the /api/v2 reports API) and live in reports folders;
+there is no operator CRD for them. Saving a report needs no report server, but
+running one does: the server renders it through the report server named by
+ZO_REPORT_SERVER_URL. A server with that setting empty renders reports itself
+and refuses to save one unless headless Chrome and the report user are set up,
+and SMTP when the report has recipients; the error names what is missing.`
+
+	longReportCreate = `Create a report from raw API JSON, as 'o2 report get -o json' prints it. The
+server checks that every dashboard and tab it names exists. orgId is set to the
+target organization, and the owner becomes the CLI's user. A report without
+destinations only renders its dashboards; create it with "enabled": false to
+keep it from running until it is ready. A name already used in the folder is an
+error.`
+
+	longDiff = `Compare objects in files with the server, field by field, without changing
+anything. Takes the same files as 'o2 apply'.
+
+A field the file does not set is compared only where an apply would clear it:
+optional settings an update keeps (such as an alert's runbook or tags) and
+server-filled fields of raw files and dashboards are left out. Values the
+export's classifiers recognise as credentials, also inside a list or object
+that differs as a whole, show as REDACTED_BY_O2_EXPORT, and a field that
+differs only in one reads "differs (secret, not shown)". A credential under a
+name the classifiers do not recognise is shown as it is.
+
+Exits 0 when everything matches, 1 when an object differs or is missing on
+the server, and 2 on an error.`
+)

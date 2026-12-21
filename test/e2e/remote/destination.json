@@ -1,0 +1,9 @@
+{
+  "name": "__P___dst_raw",
+  "type": "http",
+  "url": "https://example.com/__P__/raw",
+  "method": "post",
+  "skip_tls_verify": false,
+  "headers": {"Content-Type": "application/json"},
+  "template": "__P___tpl_raw"
+}

@@ -1,0 +1,394 @@
+package commands
+
+import (
+	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"sort"
+	"strings"
+
+	"github.com/openobserve/o2-cli/v2/internal/output"
+	o2types "github.com/openobserve/o2-k8s-operator/v2/api/v1"
+	"github.com/openobserve/o2-k8s-operator/v2/pkg/openobserve"
+	"gopkg.in/yaml.v3"
+	k8syaml "sigs.k8s.io/yaml"
+)
+
+// crdAPIVersion is the apiVersion of every operator CRD the CLI reads and writes
+var crdAPIVersion = o2types.GroupVersion.String()
+
+// crdKind is one operator CRD kind the CLI exports, applies and compares
+type crdKind struct {
+	// kind is the CRD kind, such as AlertTemplate
+	kind string
+	// name is the CLI's resource name, such as template
+	name string
+	// plural is the export directory for the kind
+	plural string
+	// order places the kind in apply order; lower goes first
+	order int
+	// defaultExport is false for a kind exported only when --kind names it
+	defaultExport bool
+	// orgWide kinds change the whole organization, so apply creates or updates them only with --yes
+	orgWide bool
+	// collect, plan, planRaw and rawMatch handle a registered kind that the built-in switches do not know
+	collect  func(e *exporter) ([]exportedObject, error)
+	plan     func(p *planner, doc manifestDoc) (*objectPlan, error)
+	planRaw  func(p *planner, doc manifestDoc) (*objectPlan, error)
+	rawMatch func(obj map[string]interface{}) bool
+}
+
+// crdKinds lists the kinds in apply order: what an object refers to is applied before it
+var crdKinds = []crdKind{
+	{kind: "Stream", name: "stream", plural: "streams", order: 100, defaultExport: true},
+	{kind: "AlertTemplate", name: "template", plural: "templates", order: 200, defaultExport: true},
+	{kind: "Destination", name: "destination", plural: "destinations", order: 300, defaultExport: true},
+	{kind: "Function", name: "function", plural: "functions", order: 400, defaultExport: true},
+	{kind: "Folder", name: "folder", plural: "folders", order: 500, defaultExport: true},
+	{kind: "Alert", name: "alert", plural: "alerts", order: 600, defaultExport: true},
+	{kind: "CompositeAlert", name: "composite-alert", plural: "composite-alerts", order: 700, defaultExport: true},
+	{kind: "SLO", name: "slo", plural: "slos", order: 800, defaultExport: true},
+	{kind: "Pipeline", name: "pipeline", plural: "pipelines", order: 900, defaultExport: true},
+	{kind: "Dashboard", name: "dashboard", plural: "dashboards", order: 1000, defaultExport: true},
+	{kind: "SavedView", name: "saved-view", plural: "saved-views", order: 1100, defaultExport: true},
+	{kind: "Synthetic", name: "synthetic", plural: "synthetics", order: 1200, defaultExport: true},
+}
+
+// secretKind marks a Kubernetes Secret read only to resolve the credentials a Synthetic names; it is never applied
+var secretKind = crdKind{kind: "Secret", name: "secret", plural: "secrets"}
+
+// exportedObject is one server object mapped to a CRD spec, with remarks to render as comments
+type exportedObject struct {
+	kind crdKind
+	// name is the object's name or title, from which metadata.name is derived
+	name string
+	// key is the server identity of an object other documents refer to, so its metadata.name is the one they use
+	key   string
+	spec  interface{}
+	notes []openobserve.ExportNote
+}
+
+// manifestDoc is one object read from a file for apply or diff
+type manifestDoc struct {
+	source string
+	kind   crdKind
+	// crd is set for a CRD document; raw holds its whole object as JSON, or the raw API body otherwise
+	crd bool
+	raw []byte
+}
+
+// kindByName returns the kind for a CLI resource name, CRD kind or export directory, ignoring case
+func kindByName(name string) (crdKind, bool) {
+	for _, k := range crdKinds {
+		if strings.EqualFold(name, k.name) || strings.EqualFold(name, k.kind) || strings.EqualFold(name, k.plural) {
+			return k, true
+		}
+	}
+	return crdKind{}, false
+}
+
+// kindOf returns the kind of a CLI resource name listed in crdKinds
+func kindOf(name string) crdKind {
+	k, ok := kindByName(name)
+	if !ok {
+		panic("unknown kind " + name)
+	}
+	return k
+}
+
+// kindOrder is the position of a kind in apply order; a kind the CLI does not manage goes last
+func kindOrder(k crdKind) int {
+	last := 0
+	for _, c := range crdKinds {
+		if c.kind == k.kind {
+			return c.order
+		}
+		last = max(last, c.order)
+	}
+	return last + 1
+}
+
+// crdResourceName turns an object name into a Kubernetes resource name, falling back to a hash when nothing is left
+func crdResourceName(kind crdKind, name string) string {
+	if n := toK8sName(name); n != "" {
+		return n
+	}
+	sum := sha256.Sum256([]byte(name))
+	return kind.name + "-" + hex.EncodeToString(sum[:4])
+}
+
+// renderCRD writes obj as a CRD YAML document, with its notes as comments on the fields they name
+func renderCRD(obj exportedObject, resourceName, namespace string) ([]byte, error) {
+	spec, err := jsonValue(obj.spec)
+	if err != nil {
+		return nil, err
+	}
+	metadata := map[string]interface{}{"name": resourceName}
+	if namespace != "" {
+		metadata["namespace"] = namespace
+	}
+	doc := map[string]interface{}{"apiVersion": crdAPIVersion, "kind": obj.kind.kind, "metadata": metadata, "spec": spec}
+	text, err := k8syaml.Marshal(doc)
+	if err != nil {
+		return nil, fmt.Errorf("failed to render %s %q: %w", obj.kind.kind, obj.name, err)
+	}
+	var root yaml.Node
+	if err := yaml.Unmarshal(text, &root); err != nil {
+		return nil, fmt.Errorf("failed to render %s %q: %w", obj.kind.kind, obj.name, err)
+	}
+	useLiteralBlocks(&root)
+	for _, n := range obj.notes {
+		annotate(&root, append([]string{"spec"}, n.Path...), n.Comment)
+	}
+	var buf bytes.Buffer
+	enc := yaml.NewEncoder(&buf)
+	enc.SetIndent(2)
+	if err := enc.Encode(&root); err != nil {
+		return nil, fmt.Errorf("failed to render %s %q: %w", obj.kind.kind, obj.name, err)
+	}
+	if err := enc.Close(); err != nil {
+		return nil, err
+	}
+	return buf.Bytes(), nil
+}
+
+// jsonValue round-trips v through JSON, keeping numbers exact
+func jsonValue(v interface{}) (interface{}, error) {
+	raw, err := json.Marshal(v)
+	if err != nil {
+		return nil, err
+	}
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.UseNumber()
+	var out interface{}
+	return out, dec.Decode(&out)
+}
+
+// useLiteralBlocks prints multi-line strings, such as VRL code, as YAML literal blocks
+func useLiteralBlocks(n *yaml.Node) {
+	if n.Kind == yaml.ScalarNode && n.Tag == "!!str" && strings.Contains(n.Value, "\n") && !strings.Contains(n.Value, " \n") {
+		n.Style = yaml.LiteralStyle
+	}
+	for _, c := range n.Content {
+		useLiteralBlocks(c)
+	}
+}
+
+// annotate puts comment on the field at path, as a line comment on a scalar and above a list or map
+func annotate(root *yaml.Node, path []string, comment string) {
+	node := root
+	if node.Kind == yaml.DocumentNode && len(node.Content) > 0 {
+		node = node.Content[0]
+	}
+	var key *yaml.Node
+	for _, p := range path {
+		if node.Kind != yaml.MappingNode {
+			return
+		}
+		found := false
+		for i := 0; i+1 < len(node.Content); i += 2 {
+			if node.Content[i].Value == p {
+				key, node, found = node.Content[i], node.Content[i+1], true
+				break
+			}
+		}
+		if !found {
+			return
+		}
+	}
+	if key == nil {
+		return
+	}
+	if node.Kind == yaml.ScalarNode {
+		node.LineComment = joinComment(node.LineComment, comment)
+		return
+	}
+	key.HeadComment = joinComment(key.HeadComment, comment)
+}
+
+// joinComment appends a comment line to existing ones
+func joinComment(existing, comment string) string {
+	if existing == "" {
+		return comment
+	}
+	return existing + "\n" + comment
+}
+
+// loadManifests reads every document under paths ("-" is stdin); a directory is read recursively for .yaml, .yml and .json
+func loadManifests(paths []string, crd bool) ([]manifestDoc, error) {
+	var files []string
+	for _, p := range paths {
+		if p == "-" {
+			files = append(files, p)
+			continue
+		}
+		info, err := os.Stat(p)
+		if err != nil {
+			return nil, fmt.Errorf("failed to read %s: %w", p, err)
+		}
+		if !info.IsDir() {
+			files = append(files, p)
+			continue
+		}
+		var found []string
+		err = filepath.WalkDir(p, func(path string, d fs.DirEntry, err error) error {
+			if err != nil {
+				return err
+			}
+			ext := strings.ToLower(filepath.Ext(path))
+			if !d.IsDir() && (ext == ".yaml" || ext == ".yml" || ext == ".json") {
+				found = append(found, path)
+			}
+			return nil
+		})
+		if err != nil {
+			return nil, fmt.Errorf("failed to read %s: %w", p, err)
+		}
+		sort.Strings(found)
+		files = append(files, found...)
+	}
+	var docs []manifestDoc
+	for _, f := range files {
+		data, err := readManifestFile(f)
+		if err != nil {
+			return nil, err
+		}
+		var parsed []manifestDoc
+		if crd {
+			parsed, err = parseCRDDocuments(f, data)
+		} else {
+			parsed, err = parseRawDocument(f, data)
+		}
+		if err != nil {
+			return nil, err
+		}
+		docs = append(docs, parsed...)
+	}
+	if len(docs) == 0 {
+		return nil, fmt.Errorf("no objects found in %s", strings.Join(paths, ", "))
+	}
+	// The sort is stable, so objects of one kind keep their order in the files.
+	sort.SliceStable(docs, func(i, j int) bool { return kindOrder(docs[i].kind) < kindOrder(docs[j].kind) })
+	return docs, nil
+}
+
+// readManifestFile reads a file, or stdin for "-"
+func readManifestFile(path string) ([]byte, error) {
+	var data []byte
+	var err error
+	if path == "-" {
+		data, err = io.ReadAll(os.Stdin)
+	} else {
+		data, err = os.ReadFile(path)
+	}
+	if err != nil {
+		return nil, fmt.Errorf("failed to read %s: %w", path, err)
+	}
+	return data, nil
+}
+
+// parseCRDDocuments splits multi-document YAML into operator CRDs, skipping kinds the CLI does not manage
+func parseCRDDocuments(source string, data []byte) ([]manifestDoc, error) {
+	dec := yaml.NewDecoder(bytes.NewReader(data))
+	var docs []manifestDoc
+	for i := 1; ; i++ {
+		var obj map[string]interface{}
+		err := dec.Decode(&obj)
+		if errors.Is(err, io.EOF) {
+			break
+		}
+		if err != nil {
+			return nil, fmt.Errorf("%s: document %d is not valid YAML: %w", source, i, err)
+		}
+		if obj == nil {
+			continue
+		}
+		where := fmt.Sprintf("%s#%d", source, i)
+		apiVersion, _ := obj["apiVersion"].(string)
+		kindName, _ := obj["kind"].(string)
+		kind, known := kindByName(kindName)
+		switch {
+		case apiVersion == "v1" && kindName == "Secret":
+			kind = secretKind
+		case apiVersion == "" && kindName == "":
+			return nil, fmt.Errorf("%s has no apiVersion and kind; without --crd the file is read as raw API JSON", where)
+		case !strings.HasPrefix(apiVersion, o2types.GroupVersion.Group+"/") || !known || kind.kind != kindName:
+			output.PrintWarning(fmt.Sprintf("%s: skipping %s %s, which o2 does not manage", where, apiVersion, kindName))
+			continue
+		}
+		raw, err := json.Marshal(obj)
+		if err != nil {
+			return nil, fmt.Errorf("%s: %w", where, err)
+		}
+		docs = append(docs, manifestDoc{source: where, kind: kind, crd: true, raw: raw})
+	}
+	return docs, nil
+}
+
+// parseRawDocument reads one raw API JSON object and works out its kind from the fields only that kind has
+func parseRawDocument(source string, data []byte) ([]manifestDoc, error) {
+	var obj map[string]interface{}
+	if err := json.Unmarshal(data, &obj); err != nil {
+		if strings.Contains(string(data), "apiVersion:") {
+			return nil, fmt.Errorf("%s is not JSON; it looks like a Kubernetes CRD, so pass --crd", source)
+		}
+		return nil, fmt.Errorf("%s is not a JSON object: %w", source, err)
+	}
+	if _, ok := obj["apiVersion"]; ok {
+		return nil, fmt.Errorf("%s is a Kubernetes CRD, so pass --crd", source)
+	}
+	kind, err := rawKind(obj)
+	if err != nil {
+		return nil, fmt.Errorf("%s: %w", source, err)
+	}
+	return []manifestDoc{{source: source, kind: kind, raw: data}}, nil
+}
+
+// rawKind tells the kind of a raw API body by fields only that kind has
+func rawKind(obj map[string]interface{}) (crdKind, error) {
+	has := func(keys ...string) bool {
+		for _, k := range keys {
+			if _, ok := obj[k]; ok {
+				return true
+			}
+		}
+		return false
+	}
+	var name string
+	switch {
+	case has("composite_condition"):
+		name = "composite-alert"
+	case has("sli_type"):
+		name = "slo"
+	case has("locations") && has("target"):
+		name = "synthetic"
+	case has("nodes") && has("source"):
+		name = "pipeline"
+	case has("query_condition", "trigger_condition"):
+		name = "alert"
+	case has("tabs", "panels", "dashboardId"):
+		name = "dashboard"
+	case has("function") && has("name"):
+		name = "function"
+	case has("body") && has("name"):
+		name = "template"
+	case has("url", "emails", "sns_topic_arn", "destination_type_name"):
+		name = "destination"
+	default:
+		for _, k := range crdKinds {
+			if k.rawMatch != nil && k.rawMatch(obj) {
+				return k, nil
+			}
+		}
+		return crdKind{}, errors.New("cannot tell which kind of object this is; raw API files must be a pipeline, alert, composite alert, SLO, synthetic, dashboard, function, template or destination body")
+	}
+	k, _ := kindByName(name)
+	return k, nil
+}

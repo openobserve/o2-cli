@@ -1,0 +1,13 @@
+apiVersion: openobserve.ai/v1alpha1
+kind: SavedView
+metadata:
+  name: o2e2e-view-crd
+spec:
+  configRef:
+    name: e2e
+  name: "__P___view_crd"
+  viewType: traces
+  data:
+    query: "SELECT * FROM \"__P___logs2\""
+    stream: "__P___logs2"
+    version: "__V__"

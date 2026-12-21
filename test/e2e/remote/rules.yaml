@@ -1,0 +1,13 @@
+# One alerting rule on the run's own metrics stream; the threshold is never reached.
+groups:
+  - name: __P__
+    rules:
+      - alert: __P___prom
+        expr: __P___metric > 1e18
+        for: 5m
+        labels:
+          severity: info
+        annotations:
+          summary: o2 e2e import, never fires
+      - record: __P___recorded
+        expr: sum(__P___metric)

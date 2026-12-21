@@ -1,0 +1,5 @@
+{
+  "name": "__P___pattern",
+  "description": "o2 e2e: digits in the run's stream only",
+  "pattern": "o2e2e[0-9]{6}"
+}

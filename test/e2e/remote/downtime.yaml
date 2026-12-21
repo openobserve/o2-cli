@@ -1,0 +1,49 @@
+apiVersion: openobserve.ai/v1alpha1
+kind: Alert
+metadata:
+  name: o2e2e-ent-alert
+spec:
+  configRef:
+    name: unused
+  name: "__P___ent_alert"
+  streamName: "__P___logs"
+  streamType: logs
+  isRealTime: false
+  enabled: false
+  folderName: "__FOLDER__"
+  description: "o2 e2e, never fires: the threshold is far above the rows ever ingested"
+  queryCondition:
+    type: sql
+    sql: SELECT COUNT(*) AS n FROM "__P___logs"
+  triggerCondition:
+    period: 60
+    operator: ">="
+    threshold: 1000000000
+    frequency: 60
+    frequencyType: minutes
+    silence: 60
+  destinations:
+    - "__P___ent_dst"
+---
+apiVersion: openobserve.ai/v1alpha1
+kind: Downtime
+metadata:
+  name: o2e2e-downtime
+spec:
+  configRef:
+    name: unused
+  name: "__P___downtime"
+  folderName: "__P___downtimes"
+  reason: "o2 e2e __V__: one-off, more than 30 days ahead, only the run's own alert and folder"
+  showBanner: false
+  targets:
+    - module: alerts
+      folderNames:
+        - "__FOLDER__"
+      alertRefs:
+        - o2e2e-ent-alert
+  schedule:
+    repeat: none
+    startsAt: "__START__"
+    endsAt: "__END__"
+    timezone: UTC

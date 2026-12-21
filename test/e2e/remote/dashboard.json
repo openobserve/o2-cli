@@ -1,0 +1,8 @@
+{
+  "version": 8,
+  "title": "__P___dash_raw",
+  "description": "o2 e2e",
+  "tabs": [{"tabId": "default", "name": "Default", "panels": []}],
+  "variables": {"list": [], "showDynamicFilters": false},
+  "defaultDatetimeDuration": {"type": "relative", "relativeTimePeriod": "15m"}
+}

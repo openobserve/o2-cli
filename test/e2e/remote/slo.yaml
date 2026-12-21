@@ -1,0 +1,19 @@
+apiVersion: openobserve.ai/v1alpha1
+kind: SLO
+metadata:
+  name: o2e2e-slo
+spec:
+  configRef:
+    name: e2e
+  name: "__P___slo"
+  folderName: "__FOLDER__"
+  description: "o2 e2e __V__, measures only the run's stream"
+  target: 99.5
+  windowSecs: 604800
+  enabled: false
+  sli:
+    count:
+      singleQuery:
+        stream: "__P___logs"
+        streamType: logs
+        goodExpr: "level = 'info'"

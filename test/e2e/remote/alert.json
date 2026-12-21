@@ -1,0 +1,22 @@
+{
+  "name": "__P___alert_raw",
+  "stream_type": "logs",
+  "stream_name": "__P___logs",
+  "is_real_time": false,
+  "query_condition": {
+    "type": "sql",
+    "sql": "SELECT COUNT(*) AS n FROM \"__P___logs\"",
+    "conditions": null
+  },
+  "trigger_condition": {
+    "period": 60,
+    "operator": ">=",
+    "threshold": 1000000000,
+    "frequency": 60,
+    "frequency_type": "minutes",
+    "silence": 60
+  },
+  "destinations": ["__P___dst_raw"],
+  "description": "o2 e2e, never fires: the threshold is far above the rows ever ingested",
+  "enabled": false
+}

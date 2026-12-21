@@ -1,0 +1,22 @@
+apiVersion: openobserve.ai/v1alpha1
+kind: Dashboard
+metadata:
+  name: o2e2e-dashboard
+spec:
+  configRef:
+    name: unused
+  title: "__P___dash_crd"
+  description: "o2 e2e __V__"
+  folderName: "__FOLDER__"
+  dashboard:
+    version: 8
+    tabs:
+      - tabId: default
+        name: Default
+        panels: []
+    variables:
+      list: []
+      showDynamicFilters: false
+    defaultDatetimeDuration:
+      type: relative
+      relativeTimePeriod: 15m

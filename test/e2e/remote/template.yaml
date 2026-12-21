@@ -1,0 +1,13 @@
+apiVersion: openobserve.ai/v1alpha1
+kind: AlertTemplate
+metadata:
+  name: o2e2e-template
+spec:
+  configRef:
+    name: unused
+  name: "__P___tpl_crd"
+  type: http
+  title: "__P__ __V__"
+  isDefault: false
+  body: |
+    {"alert": "{alert_name}", "run": "__P__", "version": "__V__"}

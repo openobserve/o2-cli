@@ -1,0 +1,32 @@
+apiVersion: openobserve.ai/v1alpha1
+kind: Pipeline
+metadata:
+  name: o2e2e-pipeline
+spec:
+  configRef:
+    name: unused
+  name: "__P___pipe_crd"
+  description: "o2 e2e __V__: __P___logs2 through __P___fn_crd to __P___out"
+  enabled: false
+  source:
+    sourceType: realtime
+    streamName: "__P___logs2"
+    streamType: logs
+  nodes:
+    - id: fn
+      type: function
+      name: function
+      config:
+        function: "__P___fn_crd"
+        after_flatten: false
+        num_args: 0
+    - id: out
+      type: stream
+      name: output
+      config:
+        org_id: "__ORG__"
+        stream_name: "__P___out"
+        stream_type: logs
+  edges:
+    - source: fn
+      target: out
