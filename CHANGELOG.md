@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [2.0.0] - 2026-12-21
+
+The `o2` CLI is open source under the Apache License 2.0, works with the
+open-source edition of OpenObserve as well as Enterprise and Cloud, and its
+source now lives in this repository.
+
 ### Enterprise kinds
 
 - **`o2 anomaly-alert`** (alias `anomaly`): list, get, create, update (keeps
@@ -68,6 +74,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   never with a token, and apply creates or changes them only with `--yes`.
   Group `roleRefs` resolve from OpenObserveRole documents in the files; apply
   refuses the CLI's own service account. Every get takes `-o crd`.
+
 ### Organization and platform commands
 
 - **`o2 organization rename <new-name>`** changes the organization's display
@@ -191,6 +198,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   server lacks, like any other `--kind`; only a plain export skips it. The
   help says which kinds a plain export leaves out and that listing incident
   integrations creates the default one.
+- Errors print once, on stderr, without the usage text; informational messages
+  go to stderr, so `-o json|yaml` output can be piped.
+- Read, update and delete commands never create folders; folders are found by
+  ID, then name.
+- `o2 alert update` and `o2 dashboard update` update in place and keep the ID,
+  moving the resource when the file names another folder; they never delete or
+  re-create a resource in another organization.
+- Folder updates keep the field you did not pass; `org get --summary` and
+  `org create` print real values; pipeline names match case-insensitively.
+- `--crd` files, `o2 update` and `o2 delete <resource> -f` read CRD YAML by its camelCase
+  field names. Fields such as a pipeline's `sourceType` and `queryCondition`, a
+  function's `transType` and a destination's `skipTlsVerify` used to be
+  dropped, so a scheduled pipeline was created as a real-time one.
+- Redirects are not followed, so a 3xx answer cannot forward credentials to
+  another host.
 
 ### Security
 
@@ -280,12 +302,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `fleet config get`, exports and diffs read only the first document, so a
   credential in a later one was printed, and a redacted first document dropped
   the others.
-
-## [2.0.0] - UNRELEASED
-
-The `o2` CLI is open source under the Apache License 2.0, works with the
-open-source edition of OpenObserve as well as Enterprise and Cloud, and its
-source now lives in this repository.
+- `~/.o2/config.yaml` is written with mode 0600 and `~/.o2` with 0700,
+  passwords and tokens are read without echo, and `configure get` masks them.
+- A password or token without a username is an error; such requests used to be
+  sent without credentials.
 
 ### Changed
 
@@ -401,31 +421,6 @@ source now lives in this repository.
   skipped with a warning unless `--kind` names them. `Secret` documents in
   `apply`/`diff` files are only read, never applied.
 - `o2 diff` prints values such as `&&` unescaped.
-
-### Fixed
-
-- Errors print once, on stderr, without the usage text; informational messages
-  go to stderr, so `-o json|yaml` output can be piped.
-- Read, update and delete commands never create folders; folders are found by
-  ID, then name.
-- `o2 alert update` and `o2 dashboard update` update in place and keep the ID,
-  moving the resource when the file names another folder; they never delete or
-  re-create a resource in another organization.
-- Folder updates keep the field you did not pass; `org get --summary` and
-  `org create` print real values; pipeline names match case-insensitively.
-- `--crd` files, `o2 update` and `o2 delete <resource> -f` read CRD YAML by its camelCase
-  field names. Fields such as a pipeline's `sourceType` and `queryCondition`, a
-  function's `transType` and a destination's `skipTlsVerify` used to be
-  dropped, so a scheduled pipeline was created as a real-time one.
-- Redirects are not followed, so a 3xx answer cannot forward credentials to
-  another host.
-
-### Security
-
-- `~/.o2/config.yaml` is written with mode 0600 and `~/.o2` with 0700,
-  passwords and tokens are read without echo, and `configure get` masks them.
-- A password or token without a username is an error; such requests used to be
-  sent without credentials.
 
 ### Removed
 
