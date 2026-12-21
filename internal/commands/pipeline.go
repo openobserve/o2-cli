@@ -359,7 +359,11 @@ func runPipelineUpdate(pipelineName, file string) error {
 		return fail(fmt.Errorf("pipeline not found"), fmt.Sprintf("Pipeline '%s' not found in organization '%s'", pipelineName, targetOrgName))
 	}
 
-	err = client.UpdatePipeline(ctx, targetOrg, existing.PipelineID, existing.Version, pipelineData)
+	id, err := pipelineItemID(existing)
+	if err != nil {
+		return fail(err, err.Error())
+	}
+	err = client.UpdatePipeline(ctx, targetOrg, id, existing.Version, pipelineData)
 	if err != nil {
 		return fail(err, fmt.Sprintf("Failed to update pipeline: %v", err))
 	}
@@ -412,18 +416,22 @@ func runPipelineDelete(target deleteTarget) error {
 		return fail(err, fmt.Sprintf("Failed to list pipelines: %v", err))
 	}
 
-	var pipelineID string
-	if pipelinesResp != nil && pipelinesResp.List != nil {
-		for _, p := range pipelinesResp.List {
-			if strings.EqualFold(p.Name, pipelineName) {
-				pipelineID = p.PipelineID
+	var found *openobserve.PipelineListItem
+	if pipelinesResp != nil {
+		for i := range pipelinesResp.List {
+			if strings.EqualFold(pipelinesResp.List[i].Name, pipelineName) {
+				found = &pipelinesResp.List[i]
 				break
 			}
 		}
 	}
 
-	if pipelineID == "" {
+	if found == nil {
 		return fail(fmt.Errorf("pipeline not found"), fmt.Sprintf("Pipeline '%s' not found", pipelineName))
+	}
+	pipelineID, err := pipelineItemID(found)
+	if err != nil {
+		return fail(err, err.Error())
 	}
 
 	// Delete using pipeline ID
@@ -500,9 +508,9 @@ func runPipelineSetEnabled(ref string, enabled bool) error {
 	if pipeline == nil {
 		return fail(fmt.Errorf("pipeline not found"), fmt.Sprintf("Pipeline '%s' not found", ref))
 	}
-	id := pipeline.PipelineID
-	if id == "" {
-		id = pipeline.ID
+	id, err := pipelineItemID(pipeline)
+	if err != nil {
+		return fail(err, err.Error())
 	}
 
 	if err := client.SetPipelineEnabled(ctx, org, id, enabled); err != nil {
@@ -533,4 +541,20 @@ func matchPipeline(resp *openobserve.PipelineListResponse, ref string) *openobse
 		}
 	}
 	return nil
+}
+
+// pipelineItemID is the ID a pipeline's update, pause and delete calls take: pipeline_id, or id on servers that send only that
+func pipelineItemID(p *openobserve.PipelineListItem) (string, error) {
+	if p.PipelineID != "" {
+		return p.PipelineID, nil
+	}
+	if p.ID != "" {
+		return p.ID, nil
+	}
+	return "", noPipelineID(p.Name)
+}
+
+// noPipelineID is the error for a listed pipeline with neither pipeline_id nor id, which no call could address
+func noPipelineID(name string) error {
+	return fmt.Errorf("the server listed pipeline '%s' without an ID, so it cannot be changed", name)
 }

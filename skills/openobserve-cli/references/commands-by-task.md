@@ -276,5 +276,5 @@ o2 export --kind org-settings,alert-calibration-config,fleet-settings,fleet-conf
 
 The org kinds are exported only when `--kind` names them, singletons with
 `managementPolicy: Observe`, and `o2 apply` writes them only with `--yes` and
-`Enforce`.
+`Enforce` (or no policy, which means `Enforce`); any other spelling is refused.
 

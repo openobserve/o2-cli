@@ -469,7 +469,12 @@ func (p *planner) planPipeline(doc manifestDoc) (*objectPlan, error) {
 	}
 	id, version := pipelineIDAndVersion(found)
 	plan.exists = true
-	plan.update = func(ctx context.Context) error { return p.client.UpdatePipeline(ctx, org, id, version, &obj) }
+	plan.update = func(ctx context.Context) error {
+		if id == "" {
+			return noPipelineID(name)
+		}
+		return p.client.UpdatePipeline(ctx, org, id, version, &obj)
+	}
 	want, err := openobserve.PipelineComparable(obj.Spec)
 	if err != nil {
 		return nil, err
@@ -554,7 +559,7 @@ func (p *planner) planDashboard(doc manifestDoc) (*objectPlan, error) {
 	want.FolderName = folder.Name
 	server.FolderName = folder.Name
 	plan.diffs, err = compareSpecs(dashboardComparable(want), dashboardComparable(server), compareRules{
-		partial: func(path []string) bool { return len(path) >= 2 && path[0] == "dashboard" },
+		partial: func(path []string) bool { return len(path) >= 2 && path[0] == "dashboard" }, nullSet: true,
 	})
 	return plan, err
 }

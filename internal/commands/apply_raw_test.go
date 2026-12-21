@@ -65,3 +65,50 @@ func TestApplyRawMixedCasePipelineIsUnchanged(t *testing.T) {
 		t.Fatalf("only enabled differs, got %q", stdout)
 	}
 }
+
+func TestRawDiffComparesAnExplicitNull(t *testing.T) {
+	stored := map[string]interface{}{"panels": []interface{}{map[string]interface{}{"id": "p1", "map_view": map[string]interface{}{"zoom": 10.0}}}}
+	for _, c := range []struct {
+		file string
+		want int
+	}{
+		{`{"panels":[{"id":"p1","map_view":null}]}`, 1},
+		{`{"panels":[{"id":"p1"}]}`, 0},
+		{`{"panels":[{"id":"p1","map_view":{}}]}`, 0},
+		{`{"panels":[null]}`, 2},
+	} {
+		body := map[string]interface{}{}
+		if err := json.Unmarshal([]byte(c.file), &body); err != nil {
+			t.Fatal(err)
+		}
+		if d := rawDiffs(body, stored, nil, nil); len(d) != c.want {
+			t.Errorf("%s against map_view {zoom: 10}: want %d differences, got %+v", c.file, c.want, d)
+		}
+	}
+	if d := rawDiffs(map[string]interface{}{"m": nil}, map[string]interface{}{"m": map[string]interface{}{"zoom": 0.0}}, nil, nil); len(d) != 0 {
+		t.Errorf("a null equals an object of zero values, as a left-out field does: %+v", d)
+	}
+
+	fs, srv := newFakeServer(t)
+	fs.json("GET /api/default/dashboards/d1", map[string]interface{}{"version": 8, "hash": "h", "v8": map[string]interface{}{"dashboardId": "d1", "title": "Map",
+		"tabs": []interface{}{map[string]interface{}{"tabId": "t", "panels": []interface{}{map[string]interface{}{"id": "p1", "map_view": map[string]interface{}{"zoom": 10}}}}}}})
+	file := writeFile(t, "dash.json", `{"dashboardId":"d1","title":"Map","tabs":[{"tabId":"t","panels":[{"id":"p1","map_view":null}]}]}`)
+	stdout, stderr, err := runCLI(t, srv.URL, "apply", "-f", file, "--dry-run")
+	if err != nil || !strings.Contains(stdout, "would update dashboard/Map") || !strings.Contains(stdout, "map_view.zoom") {
+		t.Fatalf("a panel's map_view set to null must differ from the stored one: %v %q %s", err, stdout, stderr)
+	}
+}
+
+func TestRawFilesRefuseAJSONCRD(t *testing.T) {
+	fs, srv := newFakeServer(t)
+	fs.json("GET /api/default/alerts/templates", []interface{}{map[string]interface{}{"name": "t1", "body": "old", "type": "http"}})
+	fs.json("PUT /api/default/alerts/templates/t1", map[string]interface{}{"code": 200})
+	fs.json("POST /api/default/alerts/templates", map[string]interface{}{"code": 200})
+	file := writeFile(t, "template.json", `{"apiVersion":"openobserve.ai/v1alpha1","kind":"AlertTemplate","metadata":{"name":"t1"},"spec":{"name":"t1","body":"test","type":"http"}}`)
+	for _, args := range [][]string{{"update", "template", "t1", "-f", file}, {"template", "update", "t1", "-f", file}, {"template", "create", "-f", file}} {
+		_, stderr, err := runCLI(t, srv.URL, args...)
+		if err == nil || !strings.Contains(stderr, "is a Kubernetes CRD, so pass --crd") || len(fs.requests) != 0 {
+			t.Fatalf("%v: a JSON CRD without --crd must be refused before any request: %v %s, sent %+v", args, err, stderr, fs.requests)
+		}
+	}
+}
