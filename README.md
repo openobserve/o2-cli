@@ -130,6 +130,7 @@ The [command reference](docs/index.md) has every command and flag, generated fro
 - [Working with files](docs/guides/working-with-files.md)
 - [Troubleshooting](docs/guides/troubleshooting.md)
 - [Upgrading to v2](docs/guides/upgrading.md)
+- [Support matrix](docs/guides/support-matrix.md): what o2-terraform, o2-k8s-operator and this CLI each manage
 - [Examples](examples/)
 - [Claude skill](skills/openobserve-cli/): teaches an AI assistant to drive `o2`
 
