@@ -142,7 +142,8 @@ Task-by-task recipes: [commands-by-task](references/commands-by-task.md).
   without the user asking for that stream to be deleted.
 - Synthetic credentials go in files or stdin, never in flags. `o2 synthetic get`
   shows them (auth, cookies, variables, config headers, target URL passwords
-  and credential query values) as `REDACTED_BY_O2_EXPORT`; an update keeps the server's value for
+  and credential query values) as `REDACTED_BY_O2_EXPORT`, and `o2 synthetic list` withholds the
+  same target URL parts in every format; an update keeps the server's value for
   a placeholder, or fails naming the field when the server does not return it.
 - Deleting an SLO deletes the SLO alerts that watch it; an alert a composite or
   an SLO uses cannot be deleted first.

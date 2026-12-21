@@ -138,6 +138,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **`o2 apply` creates same-name alerts of different folders.** When the files
   hold an alert name in more than one folder, each document matches only the
   alert in its own folder; before, the second moved the first one's alert.
+- **`o2 alert list` includes alerts visible only through a folder** and fails
+  when a folder cannot be listed. The organization-wide list is merged with
+  every alert folder's, as `o2 export` and `o2 alert get` do; before, a
+  successful organization-wide list hid folder-granted alerts, and after a
+  refused one a folder that failed to list was silently left out.
+- **`o2 pipeline pause` and `resume` refuse an empty name or ID**; before,
+  `o2 pipeline pause ""` paused the first pipeline that had no alternate ID.
+- **`o2 alert generate-k8s` gives every generated alert its own
+  `metadata.name`.** Rules whose names map to the same resource name
+  (`Disk_Full` and `disk_full`) get `-2`, `-3`, ... suffixes; before, applying
+  the output kept only the last of them.
+- **`o2 ratelimit update` refuses a missing threshold.** A null or blank
+  threshold, or a module with no operations, fails before any request; before,
+  a blank YAML value was sent as `0`, which means no limit.
 - **`o2 export` includes alerts and composite alerts visible only through a
   folder.** The organization-wide list is merged with every folder's, and a
   folder that cannot be listed fails the export instead of leaving its alerts
@@ -165,6 +179,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Security
 
+- **`o2 synthetic list` and `o2 synthetic get -o table` withhold a target
+  URL's credentials.** The target's password, lone user name and credential
+  query values print as `REDACTED_BY_O2_EXPORT` in every list format and in
+  the get table; before, only the get JSON and YAML bodies were redacted.
 - **Updates and deletes stay in the organization and folder they name.**
   `o2 destination update --crd` and `o2 pipeline update --crd` look the
   object up only in the target organization and fail when it is not there;

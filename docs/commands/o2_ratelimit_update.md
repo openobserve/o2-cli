@@ -13,8 +13,9 @@ Set request thresholds; operations the file leaves out keep their rules
 Set request thresholds. The file maps API module names, as 'o2 ratelimit
 modules' lists them, to operations and thresholds, for example
 {"Alerts": {"create": 10, "list": 50}}; operations the file leaves out keep
-their rules. With --role the rules apply to that role and may not exceed the
-module-level ones.
+their rules. Every threshold must be a whole number: a null or blank one, or
+a module without operations, is refused, since 0 means no limit. With --role
+the rules apply to that role and may not exceed the module-level ones.
 
 ```
 o2 ratelimit update [flags]

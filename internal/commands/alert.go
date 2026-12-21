@@ -160,44 +160,9 @@ func runAlertList(filterFolder string, enabledOnly bool) error {
 		}
 		alertsResp, err = client.ListAlertsWithFolder(org, folderID)
 	} else {
-		// Try with default folder if regular list fails (for service accounts)
-		alertsResp, err = client.ListAlerts(org)
-		if err != nil && strings.Contains(err.Error(), "403") {
-			// Service account - try to list all accessible folders
-			output.PrintInfo("Service account detected, searching accessible folders...")
-
-			folders, foldersErr := client.ListAlertFolders(org)
-			if foldersErr == nil && len(folders) > 0 {
-				// Collect alerts from all accessible folders
-				allAlerts := []openobserve.AlertListItem{}
-				for _, folder := range folders {
-					folderAlerts, listErr := client.ListAlertsWithFolder(org, folder.FolderID)
-					if listErr == nil && folderAlerts != nil && folderAlerts.List != nil {
-						output.PrintInfo(fmt.Sprintf("Found %d alerts in folder '%s'", len(folderAlerts.List), folder.Name))
-						allAlerts = append(allAlerts, folderAlerts.List...)
-					}
-				}
-
-				if len(allAlerts) > 0 {
-					alertsResp = &openobserve.AlertListResponse{
-						List: allAlerts,
-					}
-					err = nil
-				} else {
-					// Try default folder as last resort
-					alertsResp, err = client.ListAlertsWithFolder(org, "default")
-					if err == nil {
-						output.PrintInfo("Using default folder for service account access")
-					}
-				}
-			} else {
-				// Fallback to default folder if folder listing fails
-				alertsResp, err = client.ListAlertsWithFolder(org, "default")
-				if err == nil {
-					output.PrintInfo("Using default folder for service account access")
-				}
-			}
-		}
+		var all []openobserve.AlertListItem
+		all, err = listAllAlerts(ctx, client, org)
+		alertsResp = &openobserve.AlertListResponse{List: all}
 	}
 	if err != nil {
 		return fail(err, fmt.Sprintf("Failed to list alerts: %v", err))
@@ -1005,7 +970,10 @@ a live Prometheus instance, or both.
 Recording rules are skipped. The stream is the first metric name in the
 expression, or --stream; a rule with neither is skipped with a warning.
 Resource names are lower-cased, with other characters replaced by '-' and cut
-to 63 characters. The output is multi-document YAML.`,
+to 63 characters; rules whose names still collide (Disk_Full and disk_full)
+get -2, -3, ... suffixes. A rule name used more than once is one OpenObserve
+alert, so its documents share a resource name and a warning says so. The
+output is multi-document YAML.`,
 		Example: `  o2 alert generate-k8s -f rules.yaml --destination my-slack --config-ref openobserve-account
   o2 alert generate-k8s --prometheus-url http://prometheus:9090 --destination my-slack --config-ref openobserve-account
   o2 alert generate-k8s -f rules.yaml --destination my-slack --config-ref openobserve-account | kubectl apply -f -`,
@@ -1059,6 +1027,8 @@ func runAlertGenerateK8s(file, prometheusURL string, destinations []string, fold
 
 	var docs [][]byte
 	skipped := 0
+	names := newResourceNames()
+	generated := map[string]bool{}
 	for _, r := range rules {
 		streamName := stream
 		if streamName == "" {
@@ -1071,6 +1041,13 @@ func runAlertGenerateK8s(file, prometheusURL string, destinations []string, fold
 		}
 
 		crd := buildK8sAlertCRD(r, streamName, folder, configRef, namespace, org, destinations)
+		// Keyed by the server alert name, so only rules that are one OpenObserve alert share a resource name.
+		crd.Metadata.Name = names.named(kindOf("alert"), crd.Spec.Name)
+		if generated[crd.Spec.Name] {
+			output.PrintWarning(fmt.Sprintf("alert '%s' is generated more than once; its documents share metadata.name %s, so the last one applied wins",
+				crd.Spec.Name, crd.Metadata.Name))
+		}
+		generated[crd.Spec.Name] = true
 		data, err := yaml.Marshal(crd)
 		if err != nil {
 			output.PrintError(fmt.Sprintf("Failed to marshal '%s': %v", r.Name, err))
@@ -1456,6 +1433,24 @@ func listAlertsByFolder(ctx context.Context, client *openobserve.Client, org str
 		}
 	}
 	return all, nil
+}
+
+// listAllAlerts lists the organization's alerts: the organization-wide list, unless refused, merged with every folder's
+func listAllAlerts(ctx context.Context, client *openobserve.Client, org string) ([]openobserve.AlertListItem, error) {
+	var all []openobserve.AlertListItem
+	list, err := client.ListAlerts(org)
+	switch {
+	case err == nil:
+		all = list.List
+	case !strings.Contains(err.Error(), "status 403"):
+		return nil, err
+	}
+	// The organization-wide list omits alerts reachable only through a folder grant.
+	byFolder, err := listAlertsByFolder(ctx, client, org)
+	if err != nil {
+		return nil, err
+	}
+	return mergeAlertLists(all, byFolder), nil
 }
 
 // mergeAlertLists joins alert lists, keeping one entry per alert ID and preferring the one that knows its folder

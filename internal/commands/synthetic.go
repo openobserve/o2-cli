@@ -221,6 +221,9 @@ func runSyntheticList(folder string) error {
 		return nil
 	}
 	sort.SliceStable(list, func(i, j int) bool { return strings.ToLower(list[i].Name) < strings.ToLower(list[j].Name) })
+	for i := range list {
+		list[i].Target = redactedTarget(list[i].Target)
+	}
 	if printed, err := printAPIObject(list); printed || err != nil {
 		return err
 	}
@@ -279,7 +282,7 @@ func runSyntheticGet(ref, folder string) error {
 		return err
 	}
 	fmt.Fprintf(output.Stdout, "ID:          %s\nName:        %s\nFolder:      %s\nType:        %s\nTarget:      %s\nEnabled:     %t\nLocations:   %s\n",
-		check.ID, check.Name, orDefaultFolder(check.FolderID), check.Type, check.Target, check.Enabled, strings.Join(check.Locations, ", "))
+		check.ID, check.Name, orDefaultFolder(check.FolderID), check.Type, redactedTarget(check.Target), check.Enabled, strings.Join(check.Locations, ", "))
 	schedule := fmt.Sprintf("every %d %s", check.Frequency.Interval, check.Frequency.Type)
 	if check.Frequency.Type == "cron" {
 		schedule = "cron " + check.Frequency.Cron
@@ -474,6 +477,14 @@ func runSyntheticLocations() error {
 		fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\t%t\t%s\n", l.ID, l.Label, l.Kind, l.Region, strings.Join(l.Types, ","), l.Enabled, status)
 	}
 	return nil
+}
+
+// redactedTarget is a check's target URL without its password, lone user name or credential query values
+func redactedTarget(target string) string {
+	body := map[string]interface{}{"target": target}
+	openobserve.RedactSyntheticCredentials(body)
+	redacted, _ := body["target"].(string)
+	return redacted
 }
 
 // lookupSynthetic finds a check by ID, else by name (in folder when given); a name several checks share is an error

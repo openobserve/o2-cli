@@ -3,6 +3,7 @@ package commands
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"strings"
@@ -485,6 +486,9 @@ func newPipelineResumeCmd() *cobra.Command {
 }
 
 func runPipelineSetEnabled(ref string, enabled bool) error {
+	if strings.TrimSpace(ref) == "" {
+		return errors.New("the pipeline name or ID is empty")
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 
@@ -525,9 +529,9 @@ func runPipelineSetEnabled(ref string, enabled bool) error {
 	return nil
 }
 
-// matchPipeline finds a pipeline by ID, or by name ignoring case because the server lowercases names
+// matchPipeline finds a pipeline by ID, or by name ignoring case because the server lowercases names; a blank ref matches nothing
 func matchPipeline(resp *openobserve.PipelineListResponse, ref string) *openobserve.PipelineListItem {
-	if resp == nil {
+	if resp == nil || strings.TrimSpace(ref) == "" {
 		return nil
 	}
 	for i := range resp.List {

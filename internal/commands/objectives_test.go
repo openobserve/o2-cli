@@ -82,6 +82,41 @@ func TestSyntheticGetNeverPrintsCredentialsAndUpdateKeepsThem(t *testing.T) {
 	}
 }
 
+func TestSyntheticGetAndListNeverPrintTargetCredentials(t *testing.T) {
+	fs, srv := newFakeServer(t)
+	syntheticRoutes(fs)
+	target := "https://bob:pa55word@example.invalid/ping?token=t0kenvalue&page=2"
+	check := map[string]interface{}{}
+	for k, v := range storedCheck {
+		check[k] = v
+	}
+	check["target"] = target
+	fs.json("GET /api/default/synthetics/y1", check)
+	fs.json("GET /api/default/synthetics", map[string]interface{}{"checks": []interface{}{
+		map[string]interface{}{"id": "y1", "name": "home", "folder_id": "default", "type": "http", "target": target}}, "total": 1})
+	for _, cmd := range []string{"get", "list"} {
+		for _, format := range []string{"json", "yaml", "table", "wide", "crd"} {
+			if cmd == "list" && format == "crd" {
+				continue
+			}
+			args := []string{"synthetic", cmd, "-o", format}
+			if cmd == "get" {
+				args = append(args, "home")
+			}
+			stdout, stderr, err := runCLI(t, srv.URL, args...)
+			if err != nil {
+				t.Fatalf("%s -o %s: %v (%s)", cmd, format, err, stderr)
+			}
+			if strings.Contains(stdout+stderr, "pa55word") || strings.Contains(stdout+stderr, "t0kenvalue") {
+				t.Fatalf("%s -o %s printed target credentials:\n%s", cmd, format, stdout)
+			}
+			if !strings.Contains(stdout, "example.invalid/ping") || !strings.Contains(stdout, "page=2") {
+				t.Fatalf("%s -o %s lost the target's host, path or plain query:\n%s", cmd, format, stdout)
+			}
+		}
+	}
+}
+
 func TestSyntheticCRDCredentialsComeFromSecretDocuments(t *testing.T) {
 	fs, srv := newFakeServer(t)
 	syntheticRoutes(fs)

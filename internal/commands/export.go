@@ -492,20 +492,7 @@ func (e *exporter) alerts(only string) ([]exportedObject, error) {
 
 // allAlerts lists the organization's alerts: the organization-wide list, unless refused, merged with every folder's
 func (e *exporter) allAlerts() ([]openobserve.AlertListItem, error) {
-	var all []openobserve.AlertListItem
-	list, err := e.client.ListAlerts(e.org)
-	switch {
-	case err == nil:
-		all = list.List
-	case !strings.Contains(err.Error(), "status 403"):
-		return nil, err
-	}
-	// The organization-wide list omits alerts reachable only through a folder grant.
-	byFolder, err := listAlertsByFolder(e.ctx, e.client, e.org)
-	if err != nil {
-		return nil, err
-	}
-	return mergeAlertLists(all, byFolder), nil
+	return listAllAlerts(e.ctx, e.client, e.org)
 }
 
 // folderNames maps the folder IDs of folderType to their names

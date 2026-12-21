@@ -219,6 +219,7 @@ func TestStdoutCleanWithJSONOutput(t *testing.T) {
 		{"dashboard_id": "d1", "title": "Overview", "folder_id": "default"},
 	}})
 	fs.json("GET /api/v2/default/alerts", map[string]interface{}{"list": []interface{}{}})
+	fs.json("GET /api/v2/default/folders/alerts", map[string]interface{}{"list": []interface{}{}})
 
 	stdout, stderr, err := runCLI(t, srv.URL, "dashboard", "list", "-o", "json")
 	if err != nil {
@@ -529,6 +530,42 @@ func TestAlertLookupRefusesHiddenSameNameAlert(t *testing.T) {
 	if len(fs.find("DELETE", "/api/v2/default/alerts/a2")) != 1 || len(fs.find("DELETE", "/api/v2/default/alerts/a1")) != 0 {
 		t.Fatal("delete by ID must remove only that alert")
 	}
+}
+
+func TestAlertListIncludesFolderGrantsAndReportsFailedFolders(t *testing.T) {
+	for _, status := range []int{http.StatusOK, http.StatusForbidden} {
+		t.Run("org-wide "+http.StatusText(status), func(t *testing.T) {
+			fs, srv := newFakeServer(t)
+			// cpu is in the org-wide list; memory is visible only through folder f1.
+			alertRoutes(fs, "default", []map[string]string{{"alert_id": "a1", "name": "cpu", "folder_id": "default"}}, status,
+				map[string][]map[string]string{"f1": {{"alert_id": "a2", "name": "memory"}}, "default": {{"alert_id": "a1", "name": "cpu"}}}, "")
+			stdout, stderr, err := runCLI(t, srv.URL, "alert", "list", "-o", "json")
+			if err != nil {
+				t.Fatalf("alert list: %v (stderr %q)", err, stderr)
+			}
+			var items []output.AlertItem
+			if err := json.Unmarshal([]byte(stdout), &items); err != nil {
+				t.Fatalf("%v\n%s", err, stdout)
+			}
+			folders := map[string]string{}
+			for _, a := range items {
+				folders[a.Name] = a.FolderID
+			}
+			if len(items) != 2 || folders["cpu"] != "default" || folders["memory"] != "f1" {
+				t.Fatalf("want cpu in default and memory in f1 once each, got %+v", items)
+			}
+		})
+	}
+
+	t.Run("failed folder", func(t *testing.T) {
+		fs, srv := newFakeServer(t)
+		alertRoutes(fs, "default", []map[string]string{}, http.StatusForbidden,
+			map[string][]map[string]string{"f1": {{"alert_id": "a2", "name": "memory"}}, "f2": {}, "default": {{"alert_id": "a1", "name": "cpu"}}}, "f2")
+		stdout, _, err := runCLI(t, srv.URL, "alert", "list", "-o", "json")
+		if err == nil || !strings.Contains(err.Error(), "f2") || strings.TrimSpace(stdout) != "" {
+			t.Fatalf("a failed folder listing must fail the list without partial output, got %v, stdout %q", err, stdout)
+		}
+	})
 }
 
 func TestDashboardUpdateNotFoundNeverTouchesOtherOrgs(t *testing.T) {

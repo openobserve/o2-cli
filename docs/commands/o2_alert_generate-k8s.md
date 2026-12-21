@@ -17,7 +17,10 @@ a live Prometheus instance, or both.
 Recording rules are skipped. The stream is the first metric name in the
 expression, or --stream; a rule with neither is skipped with a warning.
 Resource names are lower-cased, with other characters replaced by '-' and cut
-to 63 characters. The output is multi-document YAML.
+to 63 characters; rules whose names still collide (Disk_Full and disk_full)
+get -2, -3, ... suffixes. A rule name used more than once is one OpenObserve
+alert, so its documents share a resource name and a warning says so. The
+output is multi-document YAML.
 
 ```
 o2 alert generate-k8s [flags]
