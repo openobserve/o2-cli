@@ -102,9 +102,9 @@ o2 status             # connects, shows the server build type and version, check
   longer dropped.
 - **Matching.** Pipeline names are matched without regard to case. An alert name that exists in more than one folder
   is reported as ambiguous; pass `--folder` or the alert ID.
-- **`update alert` and `update dashboard` stay in one organization.** They no longer search other organizations,
-  re-create the resource in the target organization, and delete the original; a resource missing from the target
-  organization is an error.
+- **`update alert`, `update dashboard`, `update destination --crd` and `update pipeline --crd` stay in one
+  organization.** They no longer search other organizations, re-create the resource in the target organization, and
+  delete the original; a resource missing from the target organization is an error.
 - **Profile credentials stay with the profile's endpoint.** When `OPENOBSERVE_ENDPOINT` names another endpoint, the
   profile's username, password, and token are not sent; set `OPENOBSERVE_USERNAME` and `OPENOBSERVE_PASSWORD`.
 - `o2 organization create` prints the new organization's identifier, and `o2 organization get --summary` shows the

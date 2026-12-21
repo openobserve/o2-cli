@@ -20,7 +20,7 @@ o2 create dashboard -f dashboard.json --folder production      # raw API JSON
 o2 create dashboard -f dashboard.yaml --crd                    # operator CRD YAML
 o2 update dashboard 7417863561566760960 -f dashboard.yaml --crd      # CRD YAML; keeps the ID
 o2 delete dashboard 7417863561566760960
-o2 delete dashboard -f dashboard.yaml          # every dashboard with that title in that folder
+o2 delete dashboard -f dashboard.yaml          # every dashboard with that title in that folder; a --folder naming another folder is refused
 ```
 
 `list dashboard` without `--folder` lists the `default` folder.

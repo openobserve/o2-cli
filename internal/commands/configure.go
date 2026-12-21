@@ -45,7 +45,7 @@ and saves it to ~/.o2/config.yaml (or --config) readable by the owner only.`,
 	cmd.AddCommand(&cobra.Command{
 		Use:   "list",
 		Short: "List all configured profiles",
-		Run:   listProfiles,
+		RunE:  listProfiles,
 	})
 
 	cmd.AddCommand(&cobra.Command{
@@ -68,38 +68,56 @@ and saves it to ~/.o2/config.yaml (or --config) readable by the owner only.`,
 }
 
 func runConfigure(cmd *cobra.Command, args []string) error {
+	if configErr != nil {
+		return configErr
+	}
 	name := activeProfileName()
 	fmt.Printf("Configuring O2 CLI for profile: %s\n", name)
 	fmt.Println()
 
-	endpoint := promptInput("OpenObserve Endpoint URL", "https://api.openobserve.ai")
-	organization := promptInput("Organization", "default")
-	username := promptInput("Username", "")
+	endpoint, err := promptInput("OpenObserve Endpoint URL", "https://api.openobserve.ai")
+	if err != nil {
+		return err
+	}
+	organization, err := promptInput("Organization", "default")
+	if err != nil {
+		return err
+	}
+	username, err := promptInput("Username", "")
+	if err != nil {
+		return err
+	}
 
 	fmt.Println("\nAccount type:")
 	fmt.Println("1. User account (uses password)")
 	fmt.Println("2. Service account (uses token)")
-	accountType := promptInput("Select account type (1 or 2)", "1")
+	accountType, err := promptInput("Select account type (1 or 2)", "1")
+	if err != nil {
+		return err
+	}
+	secretLabel := "Password"
+	if accountType == "2" {
+		secretLabel = "Service Account Token"
+	}
+	secret, err := promptSecret(secretLabel)
+	if err != nil {
+		return err
+	}
 
 	profileKey := fmt.Sprintf("profiles.%s", name)
+	if old := viper.GetString(profileKey + ".endpoint"); old != "" && !config.SameEndpoint(old, endpoint) {
+		// A tls_verify: false was chosen for the old host, not for this one.
+		viper.Set(profileKey+".tls_verify", true)
+	}
 	viper.Set(profileKey+".endpoint", endpoint)
 	viper.Set(profileKey+".organization", organization)
 	viper.Set(profileKey+".username", username)
-
 	if accountType == "2" {
-		token, err := promptSecret("Service Account Token")
-		if err != nil {
-			return err
-		}
-		viper.Set(profileKey+".token", token)
+		viper.Set(profileKey+".token", secret)
 		viper.Set(profileKey+".password", "")
 		fmt.Println("\nConfigured as SERVICE ACCOUNT (using token for authentication)")
 	} else {
-		password, err := promptSecret("Password")
-		if err != nil {
-			return err
-		}
-		viper.Set(profileKey+".password", password)
+		viper.Set(profileKey+".password", secret)
 		viper.Set(profileKey+".token", "")
 		fmt.Println("\nConfigured as USER ACCOUNT (using password for authentication)")
 	}
@@ -114,11 +132,14 @@ func runConfigure(cmd *cobra.Command, args []string) error {
 	return nil
 }
 
-func listProfiles(cmd *cobra.Command, args []string) {
+func listProfiles(cmd *cobra.Command, args []string) error {
+	if configErr != nil {
+		return configErr
+	}
 	profiles := config.ListProfiles()
 	if len(profiles) == 0 {
 		fmt.Println("No profiles configured. Run 'o2 configure' to setup.")
-		return
+		return nil
 	}
 	sort.Strings(profiles)
 
@@ -143,12 +164,16 @@ func listProfiles(cmd *cobra.Command, args []string) {
 		fmt.Printf("    Organization: %s\n", org)
 		fmt.Printf("    Username: %s\n", username)
 	}
+	return nil
 }
 
 func getConfigValue(cmd *cobra.Command, args []string) error {
 	key := args[0]
 	if err := checkConfigKey(key); err != nil {
 		return err
+	}
+	if configErr != nil {
+		return configErr
 	}
 	name := activeProfileName()
 	value := viper.GetString(fmt.Sprintf("profiles.%s.%s", name, key))
@@ -178,6 +203,13 @@ func setConfigValue(cmd *cobra.Command, args []string) error {
 		}
 		value = b
 	}
+	if old := viper.GetString(profileKey + ".endpoint"); key == "endpoint" && old != "" && !config.SameEndpoint(old, raw) {
+		// The stored secrets and a tls_verify: false were given for the old host; keeping them would send them to the new one.
+		viper.Set(profileKey+".password", "")
+		viper.Set(profileKey+".token", "")
+		viper.Set(profileKey+".tls_verify", true)
+		fmt.Fprintf(os.Stderr, "The endpoint changed, so profile '%s' no longer has a password or token and verifies TLS; set them again\n", name)
+	}
 	viper.Set(profileKey+"."+key, value)
 	// A profile authenticates with one secret, so setting one clears the other; viper keeps a file value under a nil override, so blank it.
 	switch key {
@@ -206,6 +238,10 @@ func checkConfigKey(key string) error {
 
 // saveConfig writes viper's settings to the active config file with owner-only permissions
 func saveConfig() (string, error) {
+	// Writing over a file that did not load would replace every profile in it with the one being set.
+	if configErr != nil {
+		return "", configErr
+	}
 	path, err := configFilePath()
 	if err != nil {
 		return "", err
@@ -222,18 +258,21 @@ func saveConfig() (string, error) {
 	return path, nil
 }
 
-func promptInput(label, defaultValue string) string {
+func promptInput(label, defaultValue string) (string, error) {
 	if defaultValue != "" {
 		fmt.Printf("%s [%s]: ", label, defaultValue)
 	} else {
 		fmt.Printf("%s: ", label)
 	}
-	line, _ := stdinReader.ReadString('\n')
+	line, err := readAnswer(label)
+	if err != nil {
+		return "", err
+	}
 	input := strings.TrimSpace(line)
 	if input == "" {
-		return defaultValue
+		return defaultValue, nil
 	}
-	return input
+	return input, nil
 }
 
 // promptSecret reads a secret without echoing it when stdin is a terminal
@@ -241,9 +280,9 @@ func promptSecret(label string) (string, error) {
 	fmt.Printf("%s: ", label)
 	fd := int(os.Stdin.Fd())
 	if !term.IsTerminal(fd) {
-		line, err := stdinReader.ReadString('\n')
-		if err != nil && !errors.Is(err, io.EOF) {
-			return "", fmt.Errorf("failed to read %s: %w", strings.ToLower(label), err)
+		line, err := readAnswer(label)
+		if err != nil {
+			return "", err
 		}
 		return strings.TrimRight(line, "\r\n"), nil
 	}
@@ -253,4 +292,17 @@ func promptSecret(label string) (string, error) {
 		return "", fmt.Errorf("failed to read %s: %w", strings.ToLower(label), err)
 	}
 	return string(secret), nil
+}
+
+// readAnswer reads one line of stdin; input that ends before the line starts is an error, so nothing is saved from it
+func readAnswer(label string) (string, error) {
+	line, err := stdinReader.ReadString('\n')
+	switch {
+	case err == nil, errors.Is(err, io.EOF) && line != "":
+		return line, nil
+	case errors.Is(err, io.EOF):
+		return "", fmt.Errorf("input ended before %s was given; nothing was saved", strings.ToLower(label))
+	default:
+		return "", fmt.Errorf("failed to read %s: %w", strings.ToLower(label), err)
+	}
 }

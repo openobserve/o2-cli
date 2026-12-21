@@ -287,7 +287,7 @@ func runDowntimeCreate(file, folder string, crd bool) error {
 		if err := requireName(doc, spec.Name); err != nil {
 			return err
 		}
-		targets, err := downtimeTargets(ctx, s.client, s.org, &spec, refs)
+		targets, err := downtimeTargets(ctx, s.client, s.org, &spec, refs.in(obj.Namespace))
 		if err != nil {
 			return fmt.Errorf("downtime '%s': %w", spec.Name, err)
 		}
@@ -330,7 +330,7 @@ func runDowntimeUpdate(ref, folder, file string, crd bool) error {
 		if err := decodeCRD(docs[0], &obj); err != nil {
 			return err
 		}
-		spec, refs = &obj.Spec, r
+		spec, refs = &obj.Spec, r.in(obj.Namespace)
 		if ref == "" {
 			ref = spec.Name
 		}

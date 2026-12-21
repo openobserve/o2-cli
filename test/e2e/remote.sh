@@ -3,8 +3,8 @@
 # Environment: O2_E2E_ENDPOINT, O2_E2E_ORG, O2_E2E_USERNAME, O2_E2E_PASSWORD (required);
 #   O2_E2E_ALLOW_OSS=1 also accepts an open-source server (to try the harness locally).
 # Safety, enforced below: every object is named with a per-run prefix and created disabled, a preflight
-# aborts on a prefix collision, teardown always runs and deletes only prefixed objects, and the
-# non-prefixed objects must be identical before and after the run.
+# aborts on a prefix collision, teardown deletes only prefixed objects and only once the preflight has passed,
+# and the non-prefixed objects must be identical before and after the run.
 set -euo pipefail
 set +x
 
@@ -145,6 +145,12 @@ counts() { cut -f1 "$1" | uniq -c | awk '{printf "%s=%s ", $2, $1}'; echo; }
 teardown() {
   local rc=$?
   set +e
+  # Before the preflight passes, a ${P}* object on the server may be someone else's, so nothing is deleted.
+  if [[ "${owned:-0}" != 1 ]]; then
+    echo "--- teardown skipped: the run stopped before its preflight passed, so it deleted nothing"
+    rm -rf "$work"
+    echo; echo "FAILED: stopped before the preflight passed (exit ${rc})"; exit 1
+  fi
   echo "--- teardown"
   if [[ -x "${o2:-}" ]]; then
     "$o2" alert composite delete "${P}_composite" >/dev/null 2>&1
@@ -296,6 +302,7 @@ sweep_enterprise() {
   return 0
 }
 
+owned=0
 trap teardown EXIT
 
 # --- CLI under test: connection only from the environment, no ~/.o2.
@@ -361,6 +368,7 @@ snapshot >"${work}/before.all.tsv"
 if [[ -n "$(ours <"${work}/before.all.tsv")" ]]; then
   echo "SAFETY: objects named ${P}* already exist; aborting before creating anything" >&2; exit 1
 fi
+owned=1
 if grep -q '<HTTP' "${work}/before.all.tsv"; then
   echo "        listing refused for: $(grep '<HTTP' "${work}/before.all.tsv" | tr '\t\n' ' ')"
 fi

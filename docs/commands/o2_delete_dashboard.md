@@ -21,7 +21,7 @@ o2 delete dashboard [dashboard-id] [flags]
 
 ```
   -f, --file string     extract dashboard title from file and lookup ID
-      --folder string   folder name or ID (default: found by searching; with --file, the file's folder)
+      --folder string   folder name or ID (default: found by searching; with --file, the file's folder, and another folder is refused)
   -h, --help            help for dashboard
 ```
 

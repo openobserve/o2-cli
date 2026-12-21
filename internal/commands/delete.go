@@ -183,7 +183,7 @@ func newDeleteDashboardCmd() *cobra.Command {
 	}
 
 	cmd.Flags().StringVarP(&file, "file", "f", "", "extract dashboard title from file and lookup ID")
-	cmd.Flags().StringVar(&folder, "folder", "", "folder name or ID (default: found by searching; with --file, the file's folder)")
+	cmd.Flags().StringVar(&folder, "folder", "", "folder name or ID (default: found by searching; with --file, the file's folder, and another folder is refused)")
 
 	return cmd
 }
@@ -199,25 +199,16 @@ func newDeleteAlertCmd() *cobra.Command {
 		Long:    longAlertLookup,
 		Args:    cobra.MaximumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			var alertName string
-			if len(args) > 0 {
-				alertName = args[0]
-			} else if file != "" {
-				alertData, err := parseAlertFile(file)
-				if err != nil {
-					return fmt.Errorf("failed to parse alert file: %w", err)
-				}
-				alertName = alertData.Spec.Name
-			} else {
-				return fmt.Errorf("either alert name or --file must be provided")
+			alertName, fileFolders, err := alertDeleteTarget(args, file)
+			if err != nil {
+				return err
 			}
-
-			return runAlertDeleteWithFolder(alertName, folder)
+			return runAlertDeleteWithFolder(alertName, folder, fileFolders...)
 		},
 	}
 
 	cmd.Flags().StringVarP(&file, "file", "f", "", "extract alert name from file")
-	cmd.Flags().StringVar(&folder, "folder", "", "folder to search for the alert")
+	cmd.Flags().StringVar(&folder, "folder", "", "folder to search for the alert (with --file, default the file's folderName or folderId, and another folder is refused)")
 
 	return cmd
 }
@@ -238,4 +229,19 @@ func newDeleteFolderCmd() *cobra.Command {
 	cmd.Flags().StringVarP(&folderType, "type", "t", "alerts", folderTypeHelp)
 
 	return cmd
+}
+
+// alertDeleteTarget is the alert a delete names, with the file's folderName and folderId when it comes from a file
+func alertDeleteTarget(args []string, file string) (string, []string, error) {
+	if len(args) > 0 {
+		return args[0], nil, nil
+	}
+	if file == "" {
+		return "", nil, fmt.Errorf("either alert name or --file must be provided")
+	}
+	alertData, err := parseAlertFile(file)
+	if err != nil {
+		return "", nil, fmt.Errorf("failed to parse alert file: %w", err)
+	}
+	return alertData.Spec.Name, []string{alertData.Spec.FolderName, alertData.Spec.FolderID}, nil
 }

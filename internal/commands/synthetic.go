@@ -542,7 +542,11 @@ func readSyntheticFile(file string, crd bool) ([]map[string]interface{}, []strin
 		if err := requireName(doc, obj.Spec.Name); err != nil {
 			return nil, nil, err
 		}
-		body, err := openobserve.SyntheticBody(openobserve.SyntheticFromSpec(&obj.Spec, refs.secret))
+		scoped := refs.in(obj.Namespace)
+		body, err := openobserve.SyntheticBody(openobserve.SyntheticFromSpec(&obj.Spec, scoped.secret))
+		if err == nil {
+			err = scoped.lookupErr()
+		}
 		if err != nil {
 			return nil, nil, err
 		}

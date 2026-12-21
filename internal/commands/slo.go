@@ -348,7 +348,7 @@ func runSLOCreate(file, folder string, crd bool) error {
 		if err := refuseTakenSLOName(ctx, s, folderID, spec.Name); err != nil {
 			return err
 		}
-		body, _, err := sloBody(ctx, s.client, s.org, folderID, &spec, refs)
+		body, _, err := sloBody(ctx, s.client, s.org, folderID, &spec, refs.in(obj.Namespace))
 		if err != nil {
 			return fmt.Errorf("SLO '%s': %w", spec.Name, err)
 		}
@@ -416,7 +416,7 @@ func runSLOUpdate(ref, folder, file string, crd bool) error {
 		if folderRef == "" {
 			folderRef = orDefaultFolder(current.FolderID)
 		}
-		body, _, err := sloBody(ctx, s.client, s.org, "", &spec, refs)
+		body, _, err := sloBody(ctx, s.client, s.org, "", &spec, refs.in(objs[0].Namespace))
 		if err != nil {
 			return fmt.Errorf("SLO '%s': %w", spec.Name, err)
 		}

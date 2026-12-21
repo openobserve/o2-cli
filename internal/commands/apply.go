@@ -138,14 +138,15 @@ func runApply(files []string, crd, dryRun, yes bool) error {
 		return err
 	}
 	p.refs = refs
-	if !dryRun && !yes {
+	guard := !dryRun && !yes
+	if guard {
 		if err := confirmOrgWide(p, docs); err != nil {
 			return err
 		}
 	}
 	failed := 0
 	for _, doc := range docs {
-		if err := applyOne(ctx, p, doc, dryRun); err != nil {
+		if err := applyOne(ctx, p, doc, dryRun, guard && doc.kind.orgWide); err != nil {
 			output.PrintError(fmt.Sprintf("%s: %v", doc.source, err))
 			failed++
 		}
@@ -156,11 +157,14 @@ func runApply(files []string, crd, dryRun, yes bool) error {
 	return nil
 }
 
-// applyOne plans one document and, unless dryRun, creates or updates it
-func applyOne(ctx context.Context, p *planner, doc manifestDoc, dryRun bool) error {
+// applyOne plans one document and, unless dryRun, creates or updates it; unconfirmed refuses any write, which --yes would have confirmed
+func applyOne(ctx context.Context, p *planner, doc manifestDoc, dryRun, unconfirmed bool) error {
 	plan, err := p.plan(doc)
 	if err != nil {
 		return err
+	}
+	if unconfirmed && (!plan.exists || len(plan.diffs) > 0) {
+		return requireYes(false, fmt.Sprintf("%s changed on the server after the check, and applying it changes the whole organization", plan.label))
 	}
 	switch {
 	case !plan.exists && dryRun:
@@ -271,8 +275,15 @@ func plural(n int, word string) string {
 	return fmt.Sprintf("%d %ss", n, word)
 }
 
-// plan resolves one document against the server
+// plan resolves one document against the server, its references seen from the document's namespace
 func (p *planner) plan(doc manifestDoc) (*objectPlan, error) {
+	scoped := *p
+	scoped.refs = p.refs.in(docNamespace(doc))
+	return scoped.planScoped(doc)
+}
+
+// planScoped resolves one document with a planner whose references are already scoped to it
+func (p *planner) planScoped(doc manifestDoc) (*objectPlan, error) {
 	if doc.crd {
 		switch doc.kind.name {
 		case "stream":

@@ -168,7 +168,7 @@ func runCompositeCreate(file, folder string, crd bool) error {
 		if folder != "" {
 			folderRef = folder
 		}
-		body, err := compositeWrite(ctx, s.client, s.org, &spec, refs)
+		body, err := compositeWrite(ctx, s.client, s.org, &spec, refs.in(obj.Namespace))
 		if err != nil {
 			return fmt.Errorf("composite alert '%s': %w", spec.Name, err)
 		}
@@ -239,7 +239,7 @@ func runCompositeUpdate(ref, folder, file string, crd bool) error {
 	}
 	if crd {
 		spec := objs[0].Spec
-		w, err := compositeWrite(ctx, s.client, s.org, &spec, refs)
+		w, err := compositeWrite(ctx, s.client, s.org, &spec, refs.in(objs[0].Namespace))
 		if err != nil {
 			return fmt.Errorf("composite alert '%s': %w", spec.Name, err)
 		}
@@ -405,6 +405,9 @@ func readRawObject(file string) (map[string]interface{}, []byte, error) {
 			return nil, nil, fmt.Errorf("%s is not JSON; it looks like a Kubernetes CRD, so pass --crd", file)
 		}
 		return nil, nil, fmt.Errorf("%s is not a JSON object: %w", file, err)
+	}
+	if body == nil {
+		return nil, nil, fmt.Errorf("%s is not a JSON object: it holds null", file)
 	}
 	return body, data, nil
 }

@@ -41,35 +41,54 @@ func oneLine(s string) string {
 	return strings.Join(strings.Fields(s), " ")
 }
 
-// index records a CRD document by kind and metadata.name for references between documents
+// index records a CRD document by kind, metadata.name and namespace for references between documents
 func (r *manifestRefs) index(doc manifestDoc) {
 	if !doc.crd || doc.kind.kind == secretKind.kind {
 		return
 	}
-	var meta struct {
-		Metadata struct {
-			Name string `json:"name"`
-		} `json:"metadata"`
-	}
-	if json.Unmarshal(doc.raw, &meta) != nil || meta.Metadata.Name == "" {
+	name, ns := docMeta(doc)
+	if name == "" {
 		return
 	}
 	if r.named[doc.kind.name] == nil {
-		r.named[doc.kind.name] = map[string]manifestDoc{}
+		r.named[doc.kind.name] = map[string]map[string]manifestDoc{}
 	}
-	r.named[doc.kind.name][meta.Metadata.Name] = doc
+	if r.named[doc.kind.name][name] == nil {
+		r.named[doc.kind.name][name] = map[string]manifestDoc{}
+	}
+	r.named[doc.kind.name][name][ns] = doc
 }
 
-// namedDoc decodes the document of kind whose metadata.name is name into obj
+// namedDoc decodes the document of kind whose metadata.name is name, seen from the references' namespace, into obj
 func (r *manifestRefs) namedDoc(kind, name string, obj interface{}) (bool, error) {
 	if r == nil || r.named == nil {
 		return false, nil
 	}
-	doc, ok := r.named[kind][name]
+	doc, ok, err := inNamespace(r.named[kind][name], r.ns, kindOf(kind).kind+" "+name)
 	if !ok {
-		return false, nil
+		return false, err
 	}
 	return true, decodeCRD(doc, obj)
+}
+
+// docMeta is a CRD document's metadata.name and metadata.namespace, empty when it has none
+func docMeta(doc manifestDoc) (string, string) {
+	var meta struct {
+		Metadata struct {
+			Name      string `json:"name"`
+			Namespace string `json:"namespace"`
+		} `json:"metadata"`
+	}
+	if json.Unmarshal(doc.raw, &meta) != nil {
+		return "", ""
+	}
+	return meta.Metadata.Name, meta.Metadata.Namespace
+}
+
+// docNamespace is a CRD document's metadata.namespace
+func docNamespace(doc manifestDoc) string {
+	_, ns := docMeta(doc)
+	return ns
 }
 
 // exporting reports whether kind is exported in the same run

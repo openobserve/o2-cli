@@ -11,6 +11,7 @@ permissions:
 
 # Actions are pinned to commits and tools to exact versions, so a newly
 # published version never runs here before it has been reviewed.
+# The repository variable O2_OPERATOR_REF picks the operator branch or commit the replace builds against until main has it.
 
 defaults:
   run:
@@ -40,7 +41,7 @@ jobs:
         if: steps.replace.outputs.local == 'true'
         with:
           repository: openobserve/o2-k8s-operator
-          ref: main
+          ref: ${{ vars.O2_OPERATOR_REF || 'main' }}
           path: o2-k8s-operator
       - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
         with:
@@ -79,7 +80,7 @@ jobs:
         if: steps.replace.outputs.local == 'true'
         with:
           repository: openobserve/o2-k8s-operator
-          ref: main
+          ref: ${{ vars.O2_OPERATOR_REF || 'main' }}
           path: o2-k8s-operator
       - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
         with:
@@ -112,7 +113,7 @@ jobs:
         if: steps.replace.outputs.local == 'true'
         with:
           repository: openobserve/o2-k8s-operator
-          ref: main
+          ref: ${{ vars.O2_OPERATOR_REF || 'main' }}
           path: o2-k8s-operator
       - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
         with:
@@ -147,7 +148,7 @@ jobs:
         if: steps.replace.outputs.local == 'true'
         with:
           repository: openobserve/o2-k8s-operator
-          ref: main
+          ref: ${{ vars.O2_OPERATOR_REF || 'main' }}
           path: o2-k8s-operator
       - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
         with:
@@ -189,7 +190,7 @@ jobs:
         if: steps.replace.outputs.local == 'true'
         with:
           repository: openobserve/o2-k8s-operator
-          ref: main
+          ref: ${{ vars.O2_OPERATOR_REF || 'main' }}
           path: o2-k8s-operator
       - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
         with:
@@ -227,7 +228,7 @@ jobs:
         if: steps.replace.outputs.local == 'true'
         with:
           repository: openobserve/o2-k8s-operator
-          ref: main
+          ref: ${{ vars.O2_OPERATOR_REF || 'main' }}
           path: o2-k8s-operator
       - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
         with:

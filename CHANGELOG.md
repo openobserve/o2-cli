@@ -123,8 +123,48 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `remote.d`; `make e2e` also runs the Enterprise kinds against
   OpenObserve Enterprise in Docker.
 
+### Fixed
+
+- A raw API file holding the JSON `null` is refused as not a JSON object;
+  `o2 alert create -f FILE --folder F` used to crash on it.
+- `test/e2e/remote.sh` deletes nothing when it stops before its preflight has
+  passed; before, a run that found objects with its prefix already on the
+  server, and aborted to leave them alone, deleted them in its teardown.
+
 ### Security
 
+- **Updates and deletes stay in the organization and folder they name.**
+  `o2 destination update --crd` and `o2 pipeline update --crd` look the
+  object up only in the target organization and fail when it is not there;
+  before, they deleted a same-named object in another organization and
+  re-created it in the target one, restoring the original from the new file
+  if that failed. `o2 delete dashboard -f FILE` and both forms of `o2 delete
+  alert -f FILE` search only the file's folder (`folderName`, else `folderId`) and refuse
+  a `--folder` that names another folder; before, `--folder` was ignored for a
+  dashboard and the alert's folder was dropped, so a same-named object
+  elsewhere was deleted.
+- **`o2 apply` refuses an organization-wide change it has not confirmed.** An
+  organization-wide object that the check before the run found unchanged but
+  that differs when it is applied is refused without `--yes`; before, it was
+  written.
+- **A profile's credentials stay with its endpoint.** `o2 configure set
+  endpoint` with a different endpoint clears the stored password and token
+  and sets `tls_verify` back to `true`, and `o2 configure` with a new endpoint
+  sets `tls_verify` back to `true`. Endpoints compare their paths with case,
+  so a profile for `https://host/TeamA` keeps nothing for
+  `OPENOBSERVE_ENDPOINT=https://host/teama`.
+- **A config file that does not parse is never overwritten.** Every command
+  that reads it fails with `failed to read config file ...`; before, its
+  profiles were silently ignored and `o2 configure set` replaced the file with
+  the one value set. `o2 configure` saves nothing when stdin ends before every
+  answer; before, it saved blank credentials over the profile.
+- **References in files resolve in the referring document's namespace.** A
+  Secret, Alert or other document named by a reference is taken from the
+  referrer's `metadata.namespace`, else from a document without a namespace;
+  one only in other namespaces is not used, and a reference without a
+  namespace to a name several namespaces hold is refused. Before, the last
+  document of that name in any namespace was used, so a dev Synthetic could be
+  sent a prod Secret's credentials.
 - `o2 diff` and `o2 apply --dry-run` hide every credential the export's
   classifiers recognise; one under a name they do not recognise is shown as it
   is. A list or object that differs as a whole (an element added or removed, a changed length, a map
