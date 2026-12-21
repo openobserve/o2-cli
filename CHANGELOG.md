@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [2.0.1] - 2026-12-21
+
+### Changed
+
+- Requires `github.com/openobserve/o2-k8s-operator/v2` v2.0.1, which brings two fixes to the client the CLI uses: raw
+  dashboard and pipeline updates keep integers above 2^53 exact, and a request stops when its context is cancelled.
+
 ### Fixed
 
 - `o2 diff` and `o2 apply` compare a null that a raw file or a dashboard sets
