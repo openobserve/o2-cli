@@ -21,6 +21,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   a pipeline's `id` when the server lists no `pipeline_id`, as pause, resume
   and raw updates did; a pipeline listed with neither is refused before any
   write.
+- `o2 alert get` shows the trigger frequency and period (`-o wide`, `json`,
+  `yaml`) instead of 0, the same as `o2 alert list`.
+- `o2 rum-token get -o json|yaml` fails when the user has no RUM token, as the
+  table output already did.
+- `-o json` and `-o yaml` print integers above 2^53, such as document counts,
+  exactly instead of rounding them.
+- `o2 alert import-prometheus` and `generate-k8s` refuse a rule file whose
+  `for:` is not a Prometheus duration (such as `5minutes` or `1m1h`) and name
+  the rule, instead of reading part of it or none of it.
+- A profile name with a dot, such as `dev.us`, is saved under its full name
+  and listed by `o2 configure list`. Profiles that earlier versions saved as
+  nested levels are still read, and are rewritten under their full names on
+  the next save.
+- Each run reads only the selected config file, so a missing `--config` file
+  no longer reuses the profiles of a file read earlier in the same process.
+- The README, the command reference and the agent skill no longer promise an
+  `o2 <verb> <resource>` form for resources that have only
+  `o2 <resource> <verb>`, such as `stream` and `synthetic`.
 
 ### Security
 

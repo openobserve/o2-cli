@@ -43,12 +43,14 @@ prints `********` by design; do not try to work around it.
 
 ## Command shape
 
-Every resource command has two equivalent forms: `o2 <verb> <resource>` and
+The resources below have two equivalent forms: `o2 <verb> <resource>` and
 `o2 <resource> <verb>` (`o2 list alert` = `o2 alert list`). Verbs are `list`,
 `get`, `create`, `update`, `delete`. Resources and aliases: `organization`
-(`org`, `orgs`; `organizations` for list), `dashboard` (`dash`), `alert`,
-`template`, `destination` (`dest`), `pipeline` (`pipe`), `function` (`func`),
-`folder`. Extra verbs exist only in the resource-first form:
+(`org`, `orgs`; `organizations` for list; `list`, `get` and `create` only),
+`dashboard` (`dash`), `alert`, `template`, `destination` (`dest`), `pipeline`
+(`pipe`), `function` (`func`), `folder`. Every other resource (`stream`,
+`synthetic`, `slo`, ...) has only the resource-first form (`o2 stream list`).
+Extra verbs exist only in the resource-first form:
 
 | Command | Does |
 |---|---|

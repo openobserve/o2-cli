@@ -186,8 +186,9 @@ func TestGeneratedAlertsGetDistinctK8sNames(t *testing.T) {
 
 func TestPrometheusPendingDurationsKeepMilliseconds(t *testing.T) {
 	for in, want := range map[string]string{"500ms": "500ms", "1s500ms": "1s500ms", "1h30m": "1h30m", "90s": "1m30s"} {
-		if got := formatPrometheusDuration(parsePrometheusDuration(in)); got != want {
-			t.Fatalf("for %s became %s, want %s", in, got, want)
+		d, err := parsePrometheusDuration(in)
+		if got := formatPrometheusDuration(d); err != nil || got != want {
+			t.Fatalf("for %s became %s (%v), want %s", in, got, err, want)
 		}
 	}
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {

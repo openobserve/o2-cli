@@ -24,8 +24,8 @@ import (
 
 // regexp vars for Prometheus import helpers
 var (
-	promAlertNameRe    = regexp.MustCompile(`[^a-zA-Z0-9_-]`)
-	promDurationUnitRe = regexp.MustCompile(`(\d+)(ms|s|m|h|d|w|y)`)
+	promAlertNameRe = regexp.MustCompile(`[^a-zA-Z0-9_-]`)
+	promDurationRe  = regexp.MustCompile(`^(?:(\d+)y)?(?:(\d+)w)?(?:(\d+)d)?(?:(\d+)h)?(?:(\d+)m)?(?:(\d+)s)?(?:(\d+)ms)?$`)
 )
 
 // --- Prometheus import types ---
@@ -177,38 +177,7 @@ func runAlertList(filterFolder string, enabledOnly bool) error {
 			if enabledOnly && !a.Enabled {
 				continue
 			}
-			// Extract query type from condition
-			queryType := "custom"
-			if a.Condition != nil {
-				if condType, ok := a.Condition["type"].(string); ok {
-					queryType = condType
-				}
-			}
-
-			// Extract trigger condition details
-			var frequency, period int64
-			if a.TriggerCondition != nil {
-				if freq, ok := a.TriggerCondition["frequency"].(float64); ok {
-					frequency = int64(freq)
-				}
-				if per, ok := a.TriggerCondition["period"].(float64); ok {
-					period = int64(per)
-				}
-			}
-
-			items = append(items, output.AlertItem{
-				AlertID:     a.AlertID,
-				Name:        a.Name,
-				FolderID:    a.FolderID,
-				FolderName:  a.FolderName,
-				Owner:       a.Owner,
-				Description: a.Description,
-				QueryType:   queryType,
-				Enabled:     a.Enabled,
-				IsRealTime:  a.IsRealTime,
-				Frequency:   frequency,
-				Period:      period,
-			})
+			items = append(items, alertItem(a))
 		}
 	}
 
@@ -218,6 +187,34 @@ func runAlertList(filterFolder string, enabledOnly bool) error {
 	}
 
 	return output.PrintAlerts(items, outputFormat)
+}
+
+// alertItem is the one row conversion list and get share, so both report the same trigger timing
+func alertItem(a openobserve.AlertListItem) output.AlertItem {
+	queryType := "custom"
+	if condType, ok := a.Condition["type"].(string); ok {
+		queryType = condType
+	}
+	var frequency, period int64
+	if freq, ok := a.TriggerCondition["frequency"].(float64); ok {
+		frequency = int64(freq)
+	}
+	if per, ok := a.TriggerCondition["period"].(float64); ok {
+		period = int64(per)
+	}
+	return output.AlertItem{
+		AlertID:     a.AlertID,
+		Name:        a.Name,
+		FolderID:    a.FolderID,
+		FolderName:  a.FolderName,
+		Owner:       a.Owner,
+		Description: a.Description,
+		QueryType:   queryType,
+		Enabled:     a.Enabled,
+		IsRealTime:  a.IsRealTime,
+		Frequency:   frequency,
+		Period:      period,
+	}
 }
 
 func newAlertCreateCmd() *cobra.Command {
@@ -400,26 +397,7 @@ func runAlertGet(alertName string, folder string) error {
 		return fail(fmt.Errorf("alert not found"), alertNotFoundMessage(alertName, folder))
 	}
 
-	queryType := "custom"
-	if alert.Condition != nil {
-		if condType, ok := alert.Condition["type"].(string); ok {
-			queryType = condType
-		}
-	}
-
-	item := output.AlertItem{
-		AlertID:     alert.AlertID,
-		Name:        alert.Name,
-		FolderID:    alert.FolderID,
-		FolderName:  alert.FolderName,
-		Owner:       alert.Owner,
-		Description: alert.Description,
-		QueryType:   queryType,
-		Enabled:     alert.Enabled,
-		IsRealTime:  alert.IsRealTime,
-	}
-
-	items := []output.AlertItem{item}
+	items := []output.AlertItem{alertItem(*alert)}
 	return output.PrintAlerts(items, outputFormat)
 }
 
@@ -1183,10 +1161,14 @@ func loadPrometheusRulesFromFile(file string) ([]importableRule, error) {
 			if r.Alert == "" {
 				continue // skip recording rules
 			}
+			forDuration, err := parsePrometheusDuration(r.For)
+			if err != nil {
+				return nil, fmt.Errorf("alert rule %q in group %q: for: %w", r.Alert, group.Name, err)
+			}
 			rules = append(rules, importableRule{
 				Name:        r.Alert,
 				Expr:        r.Expr,
-				ForDuration: parsePrometheusDuration(r.For),
+				ForDuration: forDuration,
 				Labels:      r.Labels,
 				Annotations: r.Annotations,
 				GroupName:   group.Name,
@@ -1306,33 +1288,29 @@ func formatPrometheusDuration(d time.Duration) string {
 	return b.String()
 }
 
-// parsePrometheusDuration parses a Prometheus duration string (e.g. "10m", "1h30m", "1d") into a time.Duration.
-func parsePrometheusDuration(s string) time.Duration {
-	if s == "" {
-		return 0
+// parsePrometheusDuration parses a Prometheus duration such as "10m", "1h30m" or "1d"; empty means none
+func parsePrometheusDuration(s string) (time.Duration, error) {
+	if s == "" || s == "0" {
+		return 0, nil
 	}
-	matches := promDurationUnitRe.FindAllStringSubmatch(s, -1)
+	// Prometheus's grammar: each unit at most once, largest first, with nothing left over.
+	m := promDurationRe.FindStringSubmatch(s)
+	if m == nil {
+		return 0, fmt.Errorf("not a valid duration string: %q", s)
+	}
+	units := []time.Duration{365 * 24 * time.Hour, 7 * 24 * time.Hour, 24 * time.Hour, time.Hour, time.Minute, time.Second, time.Millisecond}
 	var total time.Duration
-	for _, m := range matches {
-		n, _ := strconv.ParseInt(m[1], 10, 64)
-		switch m[2] {
-		case "ms":
-			total += time.Duration(n) * time.Millisecond
-		case "s":
-			total += time.Duration(n) * time.Second
-		case "m":
-			total += time.Duration(n) * time.Minute
-		case "h":
-			total += time.Duration(n) * time.Hour
-		case "d":
-			total += time.Duration(n) * 24 * time.Hour
-		case "w":
-			total += time.Duration(n) * 7 * 24 * time.Hour
-		case "y":
-			total += time.Duration(n) * 365 * 24 * time.Hour
+	for i, unit := range units {
+		if m[i+1] == "" {
+			continue
 		}
+		n, err := strconv.ParseInt(m[i+1], 10, 64)
+		if err != nil || n > math.MaxInt64/int64(unit) || total > math.MaxInt64-time.Duration(n)*unit {
+			return 0, fmt.Errorf("duration out of range: %q", s)
+		}
+		total += time.Duration(n) * unit
 	}
-	return total
+	return total, nil
 }
 
 // runAlertDeleteWithFolder deletes the target alert by name or ID, confined to folderFlag or else the file's folder when either is set
