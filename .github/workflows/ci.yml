@@ -22,6 +22,29 @@ defaults:
     working-directory: o2-cli
 
 jobs:
+  changes:
+    name: Changes
+    runs-on: ubuntu-latest
+    outputs:
+      code: ${{ steps.diff.outputs.code }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          path: o2-cli
+      - name: Does the change touch code?
+        id: diff
+        env:
+          EVENT: ${{ github.event_name }}
+          BASE: ${{ github.event.pull_request.base.sha }}
+        run: |
+          # Docs, their templates, skills, Markdown and Dependabot settings cannot change what the e2e tests; anything else can.
+          if [[ "$EVENT" != pull_request ]]; then echo "code=true" >> "$GITHUB_OUTPUT"; exit 0; fi
+          changed="$(git diff --name-only "$BASE" HEAD)"
+          code="$(grep -vE '^(docs|templates|skills)/|\.md$|^(LICENSE|NOTICE)$|^\.github/dependabot\.yml$' <<<"$changed" || true)"
+          if [[ -z "$changed" || -n "$code" ]]; then echo "code=true" >> "$GITHUB_OUTPUT"; else echo "code=false" >> "$GITHUB_OUTPUT"; fi
+          echo "files outside docs: ${code:-none}"
+
   build:
     name: Build & Vet
     runs-on: ubuntu-latest
@@ -250,6 +273,9 @@ jobs:
 
   e2e:
     name: End-to-end (OpenObserve in Docker)
+    needs: changes
+    # Docs-only pull requests skip the e2e; CI Pass accepts that skip only then.
+    if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
@@ -292,7 +318,7 @@ jobs:
 
   ci-pass:
     name: CI Pass
-    needs: [build, test, lint, docs, release-check, e2e]
+    needs: [changes, build, test, lint, docs, release-check, e2e]
     runs-on: ubuntu-latest
     if: always()
     defaults:
@@ -302,7 +328,7 @@ jobs:
       - name: Check all jobs passed
         run: |
           results='${{ toJSON(needs) }}'
-          failed=$(echo "$results" | jq -r 'to_entries[] | select(.value.result != "success") | .key' | paste -sd ', ' -)
+          failed=$(echo "$results" | jq -r --arg code '${{ needs.changes.outputs.code }}' 'to_entries[] | select(.value.result != "success" and (.key != "e2e" or .value.result != "skipped" or $code == "true")) | .key' | paste -sd ', ' -)
           if [[ -n "$failed" ]]; then
             echo "Failed jobs: $failed"
             exit 1
