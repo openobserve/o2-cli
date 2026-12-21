@@ -65,8 +65,10 @@ api() {
     # A failed attempt may not write the file, which must then not hand on an earlier request's body.
     rm -f "$out"
     api_status="$(curl_cfg | curl "${args[@]}")" || rc=$?
-    if [[ "$api_status" == 429 && $tries -lt 5 ]]; then
-      tries=$((tries + 1)); echo "        (HTTP 429 on ${method} ${path%%\?*}, retrying in 2s)" >&2; sleep 2; continue
+    # Cloud keeps a per-endpoint limit for minutes, so back off instead of retrying at a fixed pace.
+    if [[ "$api_status" == 429 && $tries -lt 6 ]]; then
+      local wait=$(( 2 ** (tries + 1) )); (( wait > 30 )) && wait=30
+      tries=$((tries + 1)); echo "        (HTTP 429 on ${method} ${path%%\?*}, retrying in ${wait}s)" >&2; sleep "$wait"; continue
     fi
     # A read cut off by the network (connection reset, empty reply) is safe to repeat; a write is not.
     if [[ $rc -ne 0 && "$method" == GET && $tries -lt 3 ]]; then

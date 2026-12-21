@@ -134,7 +134,7 @@ if probe anomaly-alert "$o2" anomaly-alert create -f "${work}/anomaly-probe.json
   if grep -q "^updated anomaly-alert/${P}_anomaly (${an_id})" "${work}/out"; then ok "apply updated the anomaly alert in place"; else bad "anomaly apply: $(cat "${work}/out")"; fi
   rc=0; "$o2" diff -f "${work}/anomaly-v3.yaml" --crd >"${work}/out" 2>"${work}/err" || rc=$?
   ours_only "${work}/out"
-  [[ $rc -eq 0 ]] && ok "diff after apply: no differences" || bad "anomaly diff rc=${rc}: $(head -c 300 "${work}/out")"
+  [[ $rc -eq 0 ]] && ok "diff after apply: no differences" || bad "anomaly diff rc=${rc}: $(head -c 300 "${work}/out") $(head -c 500 "${work}/err")"
   server "still disabled after apply" ".[] | select(.anomaly_id == \"${an_id}\") | .enabled == false" "/api/${org}/anomaly_detection"
   check "anomaly-alert delete" "$o2" anomaly-alert delete "${P}_anomaly"
   fails "anomaly-alert get after delete" "not found" "$o2" anomaly-alert get "${P}_anomaly"
@@ -169,7 +169,7 @@ if probe downtime "$o2" downtime create -f "${work}/downtime-probe.yaml" --crd -
   if grep -q "^updated downtime/${P}_downtime (${dt_id})" "${work}/out"; then ok "apply updated the downtime in place"; else bad "downtime apply: $(cat "${work}/out")"; fi
   rc=0; "$o2" diff -f "${work}/downtime-v3.yaml" --crd >"${work}/out" 2>"${work}/err" || rc=$?
   ours_only "${work}/out"
-  [[ $rc -eq 0 ]] && ok "diff after apply: no differences" || bad "downtime diff rc=${rc}: $(head -c 300 "${work}/out")"
+  [[ $rc -eq 0 ]] && ok "diff after apply: no differences" || bad "downtime diff rc=${rc}: $(head -c 300 "${work}/out") $(head -c 500 "${work}/err")"
   check "downtime move --to-folder ${P}_downtimes_b" "$o2" downtime move "${P}_downtime" --to-folder "${P}_downtimes_b"
   server "it moved, keeping its ID" ".items[] | select(.id == \"${dt_id}\") | .folder_id == \"$(api GET "/api/v2/${org}/folders/downtimes" | jq -r --arg n "${P}_downtimes_b" '.list[]? | select(.name == $n) | .folderId')\"" "/api/v2/${org}/downtimes"
   check "downtime cancel" "$o2" downtime cancel "${P}_downtime"
