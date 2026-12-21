@@ -29,7 +29,7 @@ jobs:
       # This repository goes in a subdirectory so that, while go.mod replaces the
       # operator module with ../o2-k8s-operator, the operator can be checked out
       # next to it inside the workspace.
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           path: o2-cli
       - name: Detect a local operator replace
@@ -41,7 +41,7 @@ jobs:
           else
             echo "local=false" >> "$GITHUB_OUTPUT"
           fi
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         if: steps.replace.outputs.local == 'true'
         with:
           repository: openobserve/o2-k8s-operator
@@ -76,7 +76,7 @@ jobs:
       # This repository goes in a subdirectory so that, while go.mod replaces the
       # operator module with ../o2-k8s-operator, the operator can be checked out
       # next to it inside the workspace.
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           path: o2-cli
       - name: Detect a local operator replace
@@ -88,7 +88,7 @@ jobs:
           else
             echo "local=false" >> "$GITHUB_OUTPUT"
           fi
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         if: steps.replace.outputs.local == 'true'
         with:
           repository: openobserve/o2-k8s-operator
@@ -117,7 +117,7 @@ jobs:
       # This repository goes in a subdirectory so that, while go.mod replaces the
       # operator module with ../o2-k8s-operator, the operator can be checked out
       # next to it inside the workspace.
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           path: o2-cli
       - name: Detect a local operator replace
@@ -129,7 +129,7 @@ jobs:
           else
             echo "local=false" >> "$GITHUB_OUTPUT"
           fi
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         if: steps.replace.outputs.local == 'true'
         with:
           repository: openobserve/o2-k8s-operator
@@ -160,7 +160,7 @@ jobs:
       # This repository goes in a subdirectory so that, while go.mod replaces the
       # operator module with ../o2-k8s-operator, the operator can be checked out
       # next to it inside the workspace.
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           path: o2-cli
       - name: Detect a local operator replace
@@ -172,7 +172,7 @@ jobs:
           else
             echo "local=false" >> "$GITHUB_OUTPUT"
           fi
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         if: steps.replace.outputs.local == 'true'
         with:
           repository: openobserve/o2-k8s-operator
@@ -209,7 +209,7 @@ jobs:
       # This repository goes in a subdirectory so that, while go.mod replaces the
       # operator module with ../o2-k8s-operator, the operator can be checked out
       # next to it inside the workspace.
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           path: o2-cli
           fetch-depth: 0
@@ -222,7 +222,7 @@ jobs:
           else
             echo "local=false" >> "$GITHUB_OUTPUT"
           fi
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         if: steps.replace.outputs.local == 'true'
         with:
           repository: openobserve/o2-k8s-operator
@@ -256,7 +256,7 @@ jobs:
       # This repository goes in a subdirectory so that, while go.mod replaces the
       # operator module with ../o2-k8s-operator, the operator can be checked out
       # next to it inside the workspace.
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           path: o2-cli
       - name: Detect a local operator replace
@@ -268,7 +268,7 @@ jobs:
           else
             echo "local=false" >> "$GITHUB_OUTPUT"
           fi
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         if: steps.replace.outputs.local == 'true'
         with:
           repository: openobserve/o2-k8s-operator
