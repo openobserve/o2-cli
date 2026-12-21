@@ -31,13 +31,16 @@ source server; everything else works on both.
 curl -fsSL https://raw.githubusercontent.com/openobserve/o2-cli/main/install.sh | sh
 ```
 
-Set `VERSION=v2.0.0` to pin a release and `INSTALL_DIR` to install elsewhere.
+Set `VERSION=v2.0.1` to pin a release and `INSTALL_DIR` to install elsewhere.
 
-**Homebrew** (macOS):
+**Homebrew** (macOS, Linux):
 
 ```bash
 brew install --cask openobserve/tap/o2
 ```
+
+From v2, `o2` is a cask. If you installed v1.x with Homebrew, that was a formula of the same name: run
+`brew uninstall o2` first. See [Upgrading to v2](docs/guides/upgrading.md#homebrew).
 
 **Release archives.** Each [release](https://github.com/openobserve/o2-cli/releases) has `o2_<os>_<arch>.tar.gz`
 (`o2_windows_<arch>.zip` on Windows) and `checksums.txt`. Releases up to v1.4.0 used `o2-<os>-<arch>.tar.gz`; see
