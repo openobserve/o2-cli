@@ -23,7 +23,7 @@ o2 alert delete [alert-name] [flags]
 ### Options
 
 ```
-  -f, --file string     extract alert name from file
+  -f, --file string     extract alert name, organization and folder from file
       --folder string   folder to search for the alert (service accounts may need this; with --file, default the file's folderName or folderId, and another folder is refused)
   -h, --help            help for delete
 ```

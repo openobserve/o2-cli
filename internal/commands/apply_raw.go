@@ -167,8 +167,11 @@ func (p *planner) planPipelineRaw(doc manifestDoc) (*objectPlan, error) {
 	}}
 	if found := findNamed(list, d.name, true); found != nil {
 		id, version := pipelineIDAndVersion(found)
+		want := wrapConditionLists(d.body)
+		// The server stores pipeline names in lower case, so a name differing only in case is no change.
+		want["name"] = found["name"]
 		plan.exists = true
-		plan.diffs = rawDiffs(wrapConditionLists(d.body), found, pipelineServerKeys, nil)
+		plan.diffs = rawDiffs(want, found, pipelineServerKeys, nil)
 		plan.update = func(ctx context.Context) error { return p.client.UpdatePipelineRaw(ctx, d.org, id, version, doc.raw) }
 	}
 	return plan, nil
@@ -179,23 +182,37 @@ func (p *planner) planDashboardRaw(doc manifestDoc) (*objectPlan, error) {
 	if err != nil {
 		return nil, err
 	}
+	folderRef, _ := d.body["folder_id"].(string)
+	folderRef = folderOrDefault(folderRef)
 	plan := &objectPlan{label: "dashboard/" + d.name, create: func(ctx context.Context) error {
-		_, err := p.client.CreateDashboardRaw(ctx, d.org, "", doc.raw)
+		folderID, err := requireFolderID(ctx, p.client, d.org, "dashboards", folderRef)
+		if err != nil {
+			return err
+		}
+		_, err = p.client.CreateDashboardRaw(ctx, d.org, folderID, doc.raw)
 		return err
 	}}
 	id, _ := d.body["dashboardId"].(string)
+	knownFolder := ""
 	if id == "" {
-		matches, err := p.client.GetDashboardsByTitle(p.ctx, d.org, "default", d.name)
+		folder, err := findFolder(p.ctx, p.client, d.org, "dashboards", folderRef)
+		if err != nil && !isRefused(err) {
+			return nil, err
+		}
+		if folder == nil {
+			return plan, nil
+		}
+		matches, err := p.client.GetDashboardsByTitle(p.ctx, d.org, folder.FolderID, d.name)
 		if err != nil {
 			return nil, err
 		}
 		if len(matches) > 1 {
-			return nil, fmt.Errorf("%d dashboards titled '%s' are in the default folder; give the file a dashboardId", len(matches), d.name)
+			return nil, fmt.Errorf("%d dashboards titled '%s' are in folder '%s'; give the file a dashboardId", len(matches), d.name, folderRef)
 		}
 		if len(matches) == 0 {
 			return plan, nil
 		}
-		id = matches[0].DashboardID
+		id, knownFolder = matches[0].DashboardID, folder.FolderID
 	}
 	stored, hash, err := p.client.GetDashboardRaw(p.ctx, d.org, id)
 	if err != nil && !isRefused(err) {
@@ -212,7 +229,7 @@ func (p *planner) planDashboardRaw(doc manifestDoc) (*objectPlan, error) {
 	}
 	plan.diffs = rawDiffs(d.body, stored, ignore, nil)
 	plan.update = func(ctx context.Context) error {
-		folderID, err := p.client.FindDashboardFolder(ctx, d.org, id, "")
+		folderID, err := p.client.FindDashboardFolder(ctx, d.org, id, knownFolder)
 		if err != nil {
 			return err
 		}

@@ -39,12 +39,20 @@ type manifestRefs struct {
 	ns string
 	// err is the first Secret reference secret could not resolve unambiguously, since it returns no error
 	err error
+	// specNames are the spec name and organization of every Alert and SLO document, by kind name, to tell names the files repeat
+	specNames map[string][]specName
+}
+
+// specName is a document's spec name and its own organization, before --org and the profile apply
+type specName struct {
+	name string
+	org  string
 }
 
 // collectRefs indexes the Alert and Secret documents and returns the documents without the Secrets, which are never applied
 func collectRefs(docs []manifestDoc) (*manifestRefs, []manifestDoc, error) {
 	refs := &manifestRefs{alerts: map[string]map[string]o2types.OpenObserveAlertSpec{}, secrets: map[string]map[string]map[string]string{},
-		named: map[string]map[string]map[string]manifestDoc{}}
+		named: map[string]map[string]map[string]manifestDoc{}, specNames: map[string][]specName{}}
 	var rest []manifestDoc
 	for _, doc := range docs {
 		refs.index(doc)
@@ -72,11 +80,28 @@ func collectRefs(docs []manifestDoc) (*manifestRefs, []manifestDoc, error) {
 					}
 					refs.alerts[obj.Name][obj.Namespace] = obj.Spec
 				}
+				refs.specNames["alert"] = append(refs.specNames["alert"], specName{name: obj.Spec.Name, org: obj.Spec.Org})
 			}
+		case kindOf("slo").kind:
+			refs.specNames["slo"] = append(refs.specNames["slo"], sloSpecName(doc))
 		}
 		rest = append(rest, doc)
 	}
 	return refs, rest, nil
+}
+
+// sloSpecName is an SLO document's name and organization; a raw body's org is never used
+func sloSpecName(doc manifestDoc) specName {
+	if doc.crd {
+		var obj o2types.OpenObserveSLO
+		_ = decodeCRD(doc, &obj)
+		return specName{name: obj.Spec.Name, org: obj.Spec.Org}
+	}
+	var body struct {
+		Name string `json:"name"`
+	}
+	_ = json.Unmarshal(doc.raw, &body)
+	return specName{name: body.Name}
 }
 
 // in returns the references as seen from a document in namespace ns
@@ -473,6 +498,26 @@ func findSLOByName(ctx context.Context, client *openobserve.Client, org, name, f
 	return nil, fmt.Errorf("SLO name '%s' exists in %d folders; give its folder", name, len(named))
 }
 
+// findManifestSLO finds the SLO a document updates; a name the files repeat in org matches only in folderID
+func (p *planner) findManifestSLO(org, name, folderID string) (*openobserve.SLO, error) {
+	if !p.repeatsName("slo", name, org) {
+		return findSLOByName(p.ctx, p.client, org, name, folderID)
+	}
+	if folderID == "" {
+		return nil, nil
+	}
+	list, err := p.client.ListSLOs(p.ctx, org, "")
+	if err != nil {
+		return nil, err
+	}
+	for _, s := range list {
+		if s.Name == name && sameFolderID(s.FolderID, folderID) {
+			return &s, nil
+		}
+	}
+	return nil, nil
+}
+
 func (p *planner) planSLO(doc manifestDoc) (*objectPlan, error) {
 	var obj o2types.OpenObserveSLO
 	if err := decodeCRD(doc, &obj); err != nil {
@@ -495,7 +540,7 @@ func (p *planner) planSLO(doc manifestDoc) (*objectPlan, error) {
 	if err != nil {
 		return nil, err
 	}
-	current, err := findSLOByName(p.ctx, p.client, org, spec.Name, folderID)
+	current, err := p.findManifestSLO(org, spec.Name, folderID)
 	if err != nil {
 		return nil, err
 	}
@@ -561,7 +606,7 @@ func (p *planner) planSLORaw(doc manifestDoc) (*objectPlan, error) {
 		_, err := p.client.CreateSLORaw(ctx, d.org, doc.raw)
 		return err
 	}}
-	current, err := findSLOByName(p.ctx, p.client, d.org, d.name, folderID)
+	current, err := p.findManifestSLO(d.org, d.name, orDefaultFolder(folderID))
 	if err != nil || current == nil {
 		return plan, err
 	}

@@ -2,9 +2,29 @@ package commands
 
 import (
 	"fmt"
+	"strings"
 
+	"github.com/openobserve/o2-cli/v2/internal/config"
 	"github.com/spf13/cobra"
 )
+
+// deleteTarget is the object a delete command names, with the organization and folders its file gives when it comes from a file
+type deleteTarget struct {
+	name    string
+	org     string
+	folders []string
+}
+
+// orgName is --org, then the file's organization, then the profile's: the precedence create and update use
+func (t deleteTarget) orgName(prof *config.Profile) string {
+	switch {
+	case orgOverride != "":
+		return orgOverride
+	case t.org != "":
+		return t.org
+	}
+	return prof.Organization
+}
 
 func newDeleteCmd() *cobra.Command {
 	cmd := &cobra.Command{
@@ -39,24 +59,15 @@ func newDeleteFunctionCmd() *cobra.Command {
 		Long:    longDeleteFunction,
 		Args:    cobra.MaximumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			var functionName string
-			if len(args) > 0 {
-				functionName = args[0]
-			} else if file != "" {
-				functionData, err := parseFunctionFile(file)
-				if err != nil {
-					return fmt.Errorf("failed to parse function file: %w", err)
-				}
-				functionName = functionData.Spec.Name
-			} else {
-				return fmt.Errorf("either function name or --file must be provided")
+			target, err := functionDeleteTarget(args, file)
+			if err != nil {
+				return err
 			}
-
-			return runFunctionDelete(functionName)
+			return runFunctionDelete(target)
 		},
 	}
 
-	cmd.Flags().StringVarP(&file, "file", "f", "", "extract function name from file")
+	cmd.Flags().StringVarP(&file, "file", "f", "", "extract function name and organization from file")
 
 	return cmd
 }
@@ -70,20 +81,11 @@ func newDeleteTemplateCmd() *cobra.Command {
 		Short:   "Delete a template",
 		Args:    cobra.MaximumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			var templateName string
-			if len(args) > 0 {
-				templateName = args[0]
-			} else if file != "" {
-				templateData, err := parseTemplateFile(file)
-				if err != nil {
-					return fmt.Errorf("failed to parse template file: %w", err)
-				}
-				templateName = templateData.Spec.Name
-			} else {
-				return fmt.Errorf("either template name or --file must be provided")
+			target, err := templateDeleteTarget(args, file)
+			if err != nil {
+				return err
 			}
-
-			return runTemplateDelete(templateName)
+			return runTemplateDelete(target.name)
 		},
 	}
 
@@ -101,24 +103,15 @@ func newDeleteDestinationCmd() *cobra.Command {
 		Short:   "Delete a destination",
 		Args:    cobra.MaximumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			var destName string
-			if len(args) > 0 {
-				destName = args[0]
-			} else if file != "" {
-				destData, err := parseDestinationFile(file)
-				if err != nil {
-					return fmt.Errorf("failed to parse destination file: %w", err)
-				}
-				destName = destData.Spec.Name
-			} else {
-				return fmt.Errorf("either destination name or --file must be provided")
+			target, err := destinationDeleteTarget(args, file)
+			if err != nil {
+				return err
 			}
-
-			return runDestinationDelete(destName)
+			return runDestinationDelete(target)
 		},
 	}
 
-	cmd.Flags().StringVarP(&file, "file", "f", "", "extract destination name from file")
+	cmd.Flags().StringVarP(&file, "file", "f", "", "extract destination name and organization from file")
 
 	return cmd
 }
@@ -132,24 +125,15 @@ func newDeletePipelineCmd() *cobra.Command {
 		Short:   "Delete a pipeline",
 		Args:    cobra.MaximumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			var pipelineName string
-			if len(args) > 0 {
-				pipelineName = args[0]
-			} else if file != "" {
-				pipelineData, err := parsePipelineFile(file)
-				if err != nil {
-					return fmt.Errorf("failed to parse pipeline file: %w", err)
-				}
-				pipelineName = pipelineData.Spec.Name
-			} else {
-				return fmt.Errorf("either pipeline name or --file must be provided")
+			target, err := pipelineDeleteTarget(args, file)
+			if err != nil {
+				return err
 			}
-
-			return runPipelineDelete(pipelineName)
+			return runPipelineDelete(target)
 		},
 	}
 
-	cmd.Flags().StringVarP(&file, "file", "f", "", "extract pipeline name from file")
+	cmd.Flags().StringVarP(&file, "file", "f", "", "extract pipeline name and organization from file")
 
 	return cmd
 }
@@ -165,24 +149,18 @@ func newDeleteDashboardCmd() *cobra.Command {
 		Long:    longDeleteDashboard,
 		Args:    cobra.MaximumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			if len(args) > 0 {
-				// Delete by ID
-				dashboardID := args[0]
-				return runDashboardDelete(dashboardID, folder)
-			} else if file != "" {
-				// Extract title from file, lookup ID, then delete
-				dashboardData, err := parseDashboardFile(file)
-				if err != nil {
-					return fmt.Errorf("failed to parse dashboard file: %w", err)
-				}
-				return runDashboardDeleteByTitle(dashboardData.Spec.Title, dashboardData.Spec.FolderName, folder)
-			} else {
-				return fmt.Errorf("either dashboard ID or --file must be provided")
+			target, err := dashboardDeleteTarget(args, file)
+			if err != nil {
+				return err
 			}
+			if file == "" {
+				return runDashboardDelete(target.name, folder)
+			}
+			return runDashboardDeleteByTitle(target, folder)
 		},
 	}
 
-	cmd.Flags().StringVarP(&file, "file", "f", "", "extract dashboard title from file and lookup ID")
+	cmd.Flags().StringVarP(&file, "file", "f", "", "extract dashboard title, organization and folder from file and lookup ID")
 	cmd.Flags().StringVar(&folder, "folder", "", "folder name or ID (default: found by searching; with --file, the file's folder, and another folder is refused)")
 
 	return cmd
@@ -199,15 +177,15 @@ func newDeleteAlertCmd() *cobra.Command {
 		Long:    longAlertLookup,
 		Args:    cobra.MaximumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			alertName, fileFolders, err := alertDeleteTarget(args, file)
+			target, err := alertDeleteTarget(args, file)
 			if err != nil {
 				return err
 			}
-			return runAlertDeleteWithFolder(alertName, folder, fileFolders...)
+			return runAlertDeleteWithFolder(target, folder)
 		},
 	}
 
-	cmd.Flags().StringVarP(&file, "file", "f", "", "extract alert name from file")
+	cmd.Flags().StringVarP(&file, "file", "f", "", "extract alert name, organization and folder from file")
 	cmd.Flags().StringVar(&folder, "folder", "", "folder to search for the alert (with --file, default the file's folderName or folderId, and another folder is refused)")
 
 	return cmd
@@ -231,17 +209,81 @@ func newDeleteFolderCmd() *cobra.Command {
 	return cmd
 }
 
-// alertDeleteTarget is the alert a delete names, with the file's folderName and folderId when it comes from a file
-func alertDeleteTarget(args []string, file string) (string, []string, error) {
-	if len(args) > 0 {
-		return args[0], nil, nil
+// deleteTargetOf is the object args or file names, where what names the argument; both at once is refused, since the file's organization and folder would not bound the argument
+func deleteTargetOf(args []string, file, what string, fromFile func(string) (deleteTarget, error)) (deleteTarget, error) {
+	switch {
+	case len(args) > 0 && file != "":
+		return deleteTarget{}, fmt.Errorf("pass either the %s or --file, not both", what)
+	case len(args) > 0:
+		return deleteTarget{name: args[0]}, nil
+	case file == "":
+		return deleteTarget{}, fmt.Errorf("either %s or --file must be provided", what)
 	}
-	if file == "" {
-		return "", nil, fmt.Errorf("either alert name or --file must be provided")
-	}
-	alertData, err := parseAlertFile(file)
+	target, err := fromFile(file)
 	if err != nil {
-		return "", nil, fmt.Errorf("failed to parse alert file: %w", err)
+		return deleteTarget{}, fmt.Errorf("failed to parse %s file: %w", strings.Fields(what)[0], err)
 	}
-	return alertData.Spec.Name, []string{alertData.Spec.FolderName, alertData.Spec.FolderID}, nil
+	return target, nil
+}
+
+func alertDeleteTarget(args []string, file string) (deleteTarget, error) {
+	return deleteTargetOf(args, file, "alert name", func(file string) (deleteTarget, error) {
+		a, err := parseAlertFile(file)
+		if err != nil {
+			return deleteTarget{}, err
+		}
+		return deleteTarget{name: a.Spec.Name, org: a.Spec.Org, folders: []string{a.Spec.FolderName, a.Spec.FolderID}}, nil
+	})
+}
+
+// dashboardDeleteTarget's name is the argument's dashboard ID, or the file's title
+func dashboardDeleteTarget(args []string, file string) (deleteTarget, error) {
+	return deleteTargetOf(args, file, "dashboard ID", func(file string) (deleteTarget, error) {
+		d, err := parseDashboardFile(file)
+		if err != nil {
+			return deleteTarget{}, err
+		}
+		return deleteTarget{name: d.Spec.Title, org: d.Spec.Org, folders: []string{d.Spec.FolderName}}, nil
+	})
+}
+
+func destinationDeleteTarget(args []string, file string) (deleteTarget, error) {
+	return deleteTargetOf(args, file, "destination name", func(file string) (deleteTarget, error) {
+		d, err := parseDestinationFile(file)
+		if err != nil {
+			return deleteTarget{}, err
+		}
+		return deleteTarget{name: d.Spec.Name, org: d.Spec.Org}, nil
+	})
+}
+
+func functionDeleteTarget(args []string, file string) (deleteTarget, error) {
+	return deleteTargetOf(args, file, "function name", func(file string) (deleteTarget, error) {
+		f, err := parseFunctionFile(file)
+		if err != nil {
+			return deleteTarget{}, err
+		}
+		return deleteTarget{name: f.Spec.Name, org: f.Spec.Org}, nil
+	})
+}
+
+func pipelineDeleteTarget(args []string, file string) (deleteTarget, error) {
+	return deleteTargetOf(args, file, "pipeline name", func(file string) (deleteTarget, error) {
+		p, err := parsePipelineFile(file)
+		if err != nil {
+			return deleteTarget{}, err
+		}
+		return deleteTarget{name: p.Spec.Name, org: p.Spec.Org}, nil
+	})
+}
+
+// templateDeleteTarget leaves the file's organization out, as template create and update do
+func templateDeleteTarget(args []string, file string) (deleteTarget, error) {
+	return deleteTargetOf(args, file, "template name", func(file string) (deleteTarget, error) {
+		t, err := parseTemplateFile(file)
+		if err != nil {
+			return deleteTarget{}, err
+		}
+		return deleteTarget{name: t.Spec.Name}, nil
+	})
 }

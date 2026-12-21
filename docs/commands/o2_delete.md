@@ -15,6 +15,9 @@ Delete a resource by name, or by the name in a CRD file given with -f.
 Alerts are deleted by name or ID, dashboards by ID. The server refuses to
 delete a template, destination or function that is still in use.
 
+With -f, the file's spec.org is used unless --org is given (templates ignore
+it), and a name given as well is refused.
+
 ### Examples
 
 ```

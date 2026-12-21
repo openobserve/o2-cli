@@ -15,7 +15,7 @@ o2 delete pipeline [pipeline-name] [flags]
 ### Options
 
 ```
-  -f, --file string   extract pipeline name from file
+  -f, --file string   extract pipeline name and organization from file
   -h, --help          help for pipeline
 ```
 

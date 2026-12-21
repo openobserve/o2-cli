@@ -129,15 +129,30 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `o2 alert create -f FILE --folder F` used to crash on it.
 - `test/e2e/remote.sh` deletes nothing when it stops before its preflight has
   passed; before, a run that found objects with its prefix already on the
-  server, and aborted to leave them alone, deleted them in its teardown.
+  server, and aborted to leave them alone, deleted them in its teardown. The
+  preflight also aborts when `/config` or a listing fails (other than a 404, or
+  a 403 saying the API is not supported or blocked), and teardown deletes only
+  kinds the preflight listed; before, a failed listing was reported and the run
+  went on, so teardown could delete an object of the prefix it had not seen.
 - **`o2 fleet create` and `update` name the configuration with `--config-id`.**
   Their `--config` hid the global `--config` (the CLI's config file), so
   `o2 --config stage.yaml fleet create edge` used the default connection and
   tried to roll the fleet to a configuration named `stage.yaml`. `fleet create`
   now refuses `--config-version` without `--config-id`, as `update` does.
-- **`o2 apply` creates same-name alerts of different folders.** When the files
-  hold an alert name in more than one folder, each document matches only the
-  alert in its own folder; before, the second moved the first one's alert.
+- **`o2 apply` creates same-name alerts and SLOs of different folders.** When
+  the files hold an alert or SLO name more than once for one organization,
+  each document matches only the object in its own folder; before, the second
+  moved the first one's alert, and the second SLO moved the first or, from raw
+  JSON, was reported unchanged. The organization is the one each document
+  goes to, so `--org` counts: two alerts whose files name different
+  organizations repeat a name under `--org stage`.
+- **`o2 apply` of a raw dashboard uses its `folder_id`.** A dashboard without
+  `dashboardId` is looked up by title in that folder and created there; before,
+  it was looked up in `default`, so a same-titled dashboard there was
+  overwritten, and created in `default`.
+- **`o2 apply` and `o2 diff` of a raw pipeline whose name has capitals** find it
+  unchanged; the server stores the name in lower case, which was reported, and
+  written, as a change on every run.
 - **`o2 export` includes alerts and composite alerts visible only through a
   folder.** The organization-wide list is merged with every folder's, and a
   folder that cannot be listed fails the export instead of leaving its alerts
@@ -174,7 +189,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   alert -f FILE` search only the file's folder (`folderName`, else `folderId`) and refuse
   a `--folder` that names another folder; before, `--folder` was ignored for a
   dashboard and the alert's folder was dropped, so a same-named object
-  elsewhere was deleted.
+  elsewhere was deleted. `o2 delete <resource> -f FILE` and `o2 <resource>
+  delete -f FILE` use the file's `spec.org` unless `--org` is given (templates
+  ignore it, as their create does), and refuse a name or ID given as well;
+  before, the profile's organization was used, and a name given with `-f`
+  ignored the file and its folder.
 - **`o2 apply` refuses an organization-wide change it has not confirmed.** An
   organization-wide object that the check before the run found unchanged but
   that differs when it is applied is refused without `--yes`; before, it was

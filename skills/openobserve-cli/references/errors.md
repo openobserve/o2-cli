@@ -21,6 +21,7 @@ fragments below.
 | `must be true or false` | Bad `OPENOBSERVE_TLS_VERIFY` | `true` or `false` |
 | `--file is required`, `required flag(s) "file" not set` | No `-f` | Add `-f FILE` |
 | `either <kind> name or --file must be provided` | `delete` with neither | Give a name or `-f` |
+| `pass either the <kind> name or --file, not both` | `delete` with both | Give one; `-f` also selects the file's organization and folder |
 | `failed to parse YAML` | Not valid YAML for `--crd` or `delete -f` | Fix the file |
 | `is not JSON; it looks like a Kubernetes CRD, so pass --crd` | A CRD given to `create` or `update` without `--crd` | Add `--crd` |
 | `composite_invalid_expression` | Bad composite expression | Brace-wrap alert IDs; use `&&`, `||`, `!` |

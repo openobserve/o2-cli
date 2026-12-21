@@ -3,8 +3,8 @@
 # Environment: O2_E2E_ENDPOINT, O2_E2E_ORG, O2_E2E_USERNAME, O2_E2E_PASSWORD (required);
 #   O2_E2E_ALLOW_OSS=1 also accepts an open-source server (to try the harness locally).
 # Safety, enforced below: every object is named with a per-run prefix and created disabled, a preflight
-# aborts on a prefix collision, teardown deletes only prefixed objects and only once the preflight has passed,
-# and the non-prefixed objects must be identical before and after the run.
+# aborts on a prefix collision or a listing that fails, teardown deletes only prefixed objects of the types the
+# preflight listed and only once it has passed, and the non-prefixed objects must be identical before and after the run.
 set -euo pipefail
 set +x
 
@@ -53,6 +53,7 @@ curl_cfg() {
   printf 'user = "%s:%s"\n' "$u" "$p"
 }
 # api METHOD PATH [BODYFILE]: prints the body; returns 1 unless HTTP 2xx or 3xx (status in $api_status, 000 when no reply). Retries 429 every 2s.
+# The status is also written to ${work}/api.status, since api inside $(...) cannot set the caller's $api_status.
 api_status=0
 api() {
   local method="$1" path="$2" body="${3:-}" out="${work}/api.out" tries=0
@@ -75,8 +76,9 @@ api() {
   done
   if [[ $rc -ne 0 ]]; then
     api_status=000
-    return 1
   fi
+  printf '%s' "$api_status" >"${work}/api.status"
+  [[ $rc -eq 0 ]] || return 1
   [[ -f "$out" ]] && cat "$out"
   [[ "$api_status" =~ ^[23][0-9][0-9]$ ]]
 }
@@ -92,14 +94,28 @@ del() {
 }
 
 # --- Snapshot: one "type<TAB>name" line per object, sorted, for every type the run touches.
+# A server without the API (404, or 403 saying it is not supported or blocked) is <unsupported>; any other failure is <HTTP>.
 list_names() {
   local type="$1" path="$2" filter="$3"
   local body
   if body="$(api GET "$path")"; then
     jq -r "$filter" <<<"$body" | sed "s/^/${type}\t/"
+    return
+  fi
+  api_status="$(cat "${work}/api.status")"
+  if [[ "$api_status" == 404 ]] || { [[ "$api_status" == 403 ]] && grep -qiE 'not supported|endpoint is blocked' <<<"$body"; }; then
+    printf '%s\t<unsupported HTTP %s>\n' "$type" "$api_status"
   else
     printf '%s\t<HTTP %s>\n' "$type" "$api_status"
   fi
+}
+# listed TYPE...: every TYPE was inventoried by the preflight, so a ${P}* object of it can only be the run's
+listed() {
+  local t
+  for t in "$@"; do
+    grep -q "^${t}"$'\t''<' "${work}/before.all.tsv" 2>/dev/null && return 1
+  done
+  [[ -s "${work}/before.all.tsv" ]]
 }
 snapshot() {
   {
@@ -158,18 +174,18 @@ teardown() {
   fi
   echo "--- teardown"
   if [[ -x "${o2:-}" ]]; then
-    "$o2" alert composite delete "${P}_composite" >/dev/null 2>&1
-    for s in "${P}_slo" "${P}_slo_raw"; do "$o2" slo delete "$s" >/dev/null 2>&1; done
-    "$o2" synthetic delete "${P}_synthetic" >/dev/null 2>&1
-    for p in "${P}_pipe_raw" "${P}_pipe_crd"; do "$o2" delete pipeline "$p" >/dev/null 2>&1; done
-    for a in "${P}_alert_raw" "${P}_alert_crd" "${P}_prom"; do "$o2" delete alert "$a" >/dev/null 2>&1; done
-    for f in "${P}_fn_raw" "${P}_fn_crd"; do "$o2" delete function "$f" >/dev/null 2>&1; done
-    for d in "${P}_dst_raw" "${P}_dst_crd"; do "$o2" delete destination "$d" >/dev/null 2>&1; done
-    for t in "${P}_tpl_raw" "${P}_tpl_crd"; do "$o2" delete template "$t" >/dev/null 2>&1; done
-    for v in "${P}_view_raw" "${P}_view_crd"; do "$o2" saved-view delete "$v" >/dev/null 2>&1; done
-    "$o2" report delete "${P}_report" >/dev/null 2>&1
-    for s in "${P}_stream_cli" "${P}_stream_crd"; do "$o2" stream delete "$s" --yes >/dev/null 2>&1; done
-    if declare -F ent_cli_cleanup >/dev/null; then ent_cli_cleanup; fi
+    listed alert && "$o2" alert composite delete "${P}_composite" >/dev/null 2>&1
+    listed slo && for s in "${P}_slo" "${P}_slo_raw"; do "$o2" slo delete "$s" >/dev/null 2>&1; done
+    listed synthetic && "$o2" synthetic delete "${P}_synthetic" >/dev/null 2>&1
+    listed pipeline && for p in "${P}_pipe_raw" "${P}_pipe_crd"; do "$o2" delete pipeline "$p" >/dev/null 2>&1; done
+    listed alert && for a in "${P}_alert_raw" "${P}_alert_crd" "${P}_prom"; do "$o2" delete alert "$a" >/dev/null 2>&1; done
+    listed function && for f in "${P}_fn_raw" "${P}_fn_crd"; do "$o2" delete function "$f" >/dev/null 2>&1; done
+    listed destination destination_pipeline && for d in "${P}_dst_raw" "${P}_dst_crd"; do "$o2" delete destination "$d" >/dev/null 2>&1; done
+    listed template && for t in "${P}_tpl_raw" "${P}_tpl_crd"; do "$o2" delete template "$t" >/dev/null 2>&1; done
+    listed saved_view && for v in "${P}_view_raw" "${P}_view_crd"; do "$o2" saved-view delete "$v" >/dev/null 2>&1; done
+    listed report && "$o2" report delete "${P}_report" >/dev/null 2>&1
+    listed stream_logs && for s in "${P}_stream_cli" "${P}_stream_crd"; do "$o2" stream delete "$s" --yes >/dev/null 2>&1; done
+    if [[ "${has_ent:-}" == 1 ]] && declare -F ent_cli_cleanup >/dev/null; then ent_cli_cleanup; fi
   fi
   sweep
   local after="${work}/after.tsv" leftovers
@@ -214,49 +230,49 @@ teardown() {
 
 sweep() {
   local body id name folder t
-  body="$(api GET "/api/${org}/pipelines")" && while IFS=$'\t' read -r id name; do
+  listed pipeline && body="$(api GET "/api/${org}/pipelines")" && while IFS=$'\t' read -r id name; do
     [[ "$name" == "${P}"* ]] && del "$name" "/api/${org}/pipelines/${id}"
   done < <(jq -r '.list[]? | [.pipeline_id, .name] | @tsv' <<<"$body")
   # Composites, then SLOs, go before alerts: the server refuses to delete an alert a composite or an SLO uses.
-  body="$(api GET "/api/${org}/synthetics?page=0&page_size=1000")" && while IFS=$'\t' read -r id name folder; do
+  listed synthetic && body="$(api GET "/api/${org}/synthetics?page=0&page_size=1000")" && while IFS=$'\t' read -r id name folder; do
     [[ "$name" == "${P}"* ]] && del "$name" "/api/${org}/synthetics/${id}?folder=${folder}"
   done < <(jq -r '.checks[]? | [.id, .name, .folder_id] | @tsv' <<<"$body")
-  body="$(api GET "/api/${org}/slos")" && while IFS=$'\t' read -r id name folder; do
+  listed slo && body="$(api GET "/api/${org}/slos")" && while IFS=$'\t' read -r id name folder; do
     [[ "$name" == "${P}"* ]] && del "$name" "/api/${org}/slos/${id}?folder=${folder}"
   done < <(jq -r '.list[]? | [.id, .name, .folder_id] | @tsv' <<<"$body")
-  body="$(api GET "/api/v2/${org}/alerts")" && while IFS=$'\t' read -r _ id name folder; do
+  listed alert && body="$(api GET "/api/v2/${org}/alerts")" && while IFS=$'\t' read -r _ id name folder; do
     [[ "$name" == "${P}"* ]] && del "$name" "/api/v2/${org}/alerts/${id}?folder=${folder}"
   done < <(jq -r '.list[]? | [(if .alert_type == "composite" then 0 else 1 end), .alert_id, .name, .folder_id] | @tsv' <<<"$body" | sort -n)
-  body="$(api GET "/api/v2/${org}/reports")" && while IFS=$'\t' read -r id name; do
+  listed report && body="$(api GET "/api/v2/${org}/reports")" && while IFS=$'\t' read -r id name; do
     [[ "$name" == "${P}"* ]] && del "$name" "/api/v2/${org}/reports/${id}"
   done < <(jq -r '.[]? | [.report_id, .name] | @tsv' <<<"$body")
-  body="$(api GET "/api/${org}/savedviews")" && while IFS=$'\t' read -r id name; do
+  listed saved_view && body="$(api GET "/api/${org}/savedviews")" && while IFS=$'\t' read -r id name; do
     [[ "$name" == "${P}"* ]] && del "$name" "/api/${org}/savedviews/${id}"
   done < <(jq -r '.views[]? | [.view_id, .view_name] | @tsv' <<<"$body")
-  body="$(api GET "/api/v2/${org}/folders/dashboards")" && for folder in $(jq -r '.list[]?.folderId' <<<"$body"); do
+  listed folder_dashboards dashboard && body="$(api GET "/api/v2/${org}/folders/dashboards")" && for folder in $(jq -r '.list[]?.folderId' <<<"$body"); do
     local dash
     dash="$(api GET "/api/${org}/dashboards?folder=${folder}")" || continue
     while IFS=$'\t' read -r id name; do
       [[ "$name" == "${P}"* ]] && del "$name" "/api/${org}/dashboards/${id}?folder=${folder}"
     done < <(jq -r '.dashboards[]? | [.dashboard_id, .title] | @tsv' <<<"$dash")
   done
-  body="$(api GET "/api/${org}/functions")" && for name in $(jq -r '.list[]?.name' <<<"$body"); do
+  listed function && body="$(api GET "/api/${org}/functions")" && for name in $(jq -r '.list[]?.name' <<<"$body"); do
     [[ "$name" == "${P}"* ]] && del "$name" "/api/${org}/functions/${name}"
   done
-  body="$(api GET "/api/${org}/alerts/destinations")" && for name in $(jq -r 'if type == "array" then .[].name else .list[]?.name end' <<<"$body"); do
+  listed destination destination_pipeline && body="$(api GET "/api/${org}/alerts/destinations")" && for name in $(jq -r 'if type == "array" then .[].name else .list[]?.name end' <<<"$body"); do
     [[ "$name" == "${P}"* ]] && del "$name" "/api/${org}/alerts/destinations/${name}"
   done
-  body="$(api GET "/api/${org}/alerts/templates")" && for name in $(jq -r 'if type == "array" then .[].name else .list[]?.name end' <<<"$body"); do
+  listed template && body="$(api GET "/api/${org}/alerts/templates")" && for name in $(jq -r 'if type == "array" then .[].name else .list[]?.name end' <<<"$body"); do
     [[ "$name" == "${P}"* ]] && del "$name" "/api/${org}/alerts/templates/${name}"
   done
   sweep_enterprise
   for t in alerts dashboards reports synthetics downtimes; do
-    body="$(api GET "/api/v2/${org}/folders/${t}")" && while IFS=$'\t' read -r id name; do
+    listed "folder_${t}" && body="$(api GET "/api/v2/${org}/folders/${t}")" && while IFS=$'\t' read -r id name; do
       [[ "$name" == "${P}"* ]] && del "$name" "/api/v2/${org}/folders/${t}/${id}"
     done < <(jq -r '.list[]? | [.folderId, .name] | @tsv' <<<"$body")
   done
   for t in logs metrics traces metadata file_list; do
-    body="$(api GET "/api/${org}/streams?type=${t}&fetchSchema=false")" && for name in $(jq -r '.list[]?.name' <<<"$body"); do
+    listed "stream_${t}" && body="$(api GET "/api/${org}/streams?type=${t}&fetchSchema=false")" && for name in $(jq -r '.list[]?.name' <<<"$body"); do
       # The guard checks the traced stream's name for a trace_time_index_ entry, which must start with the run prefix.
       [[ "$name" == "${P}"* || "$name" == "trace_time_index_${P}"* ]] && del "${name#trace_time_index_}" "/api/${org}/streams/${name}?type=${t}"
     done
@@ -270,6 +286,7 @@ sweep_enterprise() {
   [[ "${has_ent:-}" == 1 ]] || return 0
   # Associations live only on the run's streams; removing them lets the run's patterns be deleted.
   for t in logs metrics traces; do
+    listed "stream_${t}" || continue
     body="$(api GET "/api/${org}/streams?type=${t}&fetchSchema=false")" || continue
     while IFS=$'\t' read -r name assoc; do
       guard "$name" || continue
@@ -277,23 +294,23 @@ sweep_enterprise() {
       if api PUT "/api/${org}/streams/${name}/settings?type=${t}" "${work}/sweep-assoc.json" >/dev/null; then echo "        swept the pattern associations of ${name}"; fi
     done < <(jq -r --arg p "$P" '.list[]? | select((.name | startswith($p)) and ((.pattern_associations // []) | length > 0)) | [.name, (.pattern_associations | tojson)] | @tsv' <<<"$body")
   done
-  body="$(api GET "/api/${org}/re_patterns")" && while IFS=$'\t' read -r id name; do
+  listed regex_pattern && body="$(api GET "/api/${org}/re_patterns")" && while IFS=$'\t' read -r id name; do
     [[ "$name" == "${P}"* ]] && del "$name" "/api/${org}/re_patterns/${id}"
   done < <(jq -r '.patterns[]? | [.id, .name] | @tsv' <<<"$body")
   # Rules go before teams; a rule of the run claims a value that starts with the prefix.
-  body="$(api GET "/api/${org}/oncall/ownership")" && while IFS=$'\t' read -r id name; do
+  listed ownership_rule && body="$(api GET "/api/${org}/oncall/ownership")" && while IFS=$'\t' read -r id name; do
     [[ "$name" == "${P}"* ]] && del "$name" "/api/${org}/oncall/ownership/${id}"
   done < <(jq -r '.[]? | [.id, (.dimensions | [.[]] | sort | join(","))] | @tsv' <<<"$body")
-  body="$(api GET "/api/${org}/oncall/teams")" && while IFS=$'\t' read -r id name; do
+  listed oncall_team && body="$(api GET "/api/${org}/oncall/teams")" && while IFS=$'\t' read -r id name; do
     [[ "$name" == "${P}"* ]] && del "$name" "/api/${org}/oncall/teams/${id}"
   done < <(jq -r '.[]? | [.id, .name] | @tsv' <<<"$body")
-  body="$(api GET "/api/v2/${org}/downtimes")" && while IFS=$'\t' read -r id name status; do
+  listed downtime && body="$(api GET "/api/v2/${org}/downtimes")" && while IFS=$'\t' read -r id name status; do
     [[ "$name" == "${P}"* ]] || continue
     guard "$name" || continue
     if [[ "$status" == active || "$status" == scheduled ]]; then api POST "/api/v2/${org}/downtimes/${id}/cancel" >/dev/null; fi
     del "$name" "/api/v2/${org}/downtimes/${id}"
   done < <(jq -r '.items[]? | [.id, .name, .status] | @tsv' <<<"$body")
-  body="$(api GET "/api/${org}/anomaly_detection")" && while IFS=$'\t' read -r id name; do
+  listed anomaly && body="$(api GET "/api/${org}/anomaly_detection")" && while IFS=$'\t' read -r id name; do
     [[ "$name" == "${P}"* ]] && del "$name" "/api/${org}/anomaly_detection/${id}"
   done < <(jq -r '.[]? | [.anomaly_id, .name] | @tsv' <<<"$body")
   if [[ -s "${work}/incident_ids" ]]; then
@@ -364,18 +381,23 @@ server() {
 alert_json() { api GET "/api/v2/${org}/alerts" | jq --arg n "$1" '[.list[]? | select(.name == $n)] | first // empty'; }
 pipeline_json() { api GET "/api/${org}/pipelines" | jq --arg n "$1" '[.list[]? | select(.name == $n)] | first // empty'; }
 
-# The public /config tells which edition the server is before anything else is read.
+# The public /config tells which edition the server is before anything else is read; unread, the Enterprise kinds would go uninventoried.
 has_ent=0
-case "$(api GET /config | jq -r '.build_type // empty' 2>/dev/null)" in enterprise | cloud) has_ent=1 ;; esac
+config="$(api GET /config)" || { echo "SAFETY: GET /config failed (HTTP $(cat "${work}/api.status")), so the edition is unknown; aborting before creating anything" >&2; exit 1; }
+case "$(jq -r '.build_type // empty' <<<"$config" 2>/dev/null)" in enterprise | cloud) has_ent=1 ;; esac
 
 echo "--- preflight"
 snapshot >"${work}/before.all.tsv"
 if [[ -n "$(ours <"${work}/before.all.tsv")" ]]; then
   echo "SAFETY: objects named ${P}* already exist; aborting before creating anything" >&2; exit 1
 fi
-owned=1
+# A failed listing could hide a ${P}* object, which teardown would then delete as the run's.
 if grep -q '<HTTP' "${work}/before.all.tsv"; then
-  echo "        listing refused for: $(grep '<HTTP' "${work}/before.all.tsv" | tr '\t\n' ' ')"
+  echo "SAFETY: listing failed for: $(grep '<HTTP' "${work}/before.all.tsv" | tr '\t\n' ' '); aborting before creating anything" >&2; exit 1
+fi
+owned=1
+if grep -q '<unsupported' "${work}/before.all.tsv"; then
+  echo "        not offered by this server, so never deleted: $(grep '<unsupported' "${work}/before.all.tsv" | cut -f1 | tr '\n' ' ')"
 fi
 others <"${work}/before.all.tsv" >"${work}/before.tsv"
 echo "        before: $(counts "${work}/before.tsv")"

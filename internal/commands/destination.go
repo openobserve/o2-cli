@@ -370,29 +370,20 @@ func newDestinationDeleteCmd() *cobra.Command {
 		Short: "Delete a destination (by name or from file)",
 		Args:  cobra.MaximumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			var destName string
-			if len(args) > 0 {
-				destName = args[0]
-			} else if file != "" {
-				destData, err := parseDestinationFile(file)
-				if err != nil {
-					return fmt.Errorf("failed to parse destination file: %w", err)
-				}
-				destName = destData.Spec.Name
-			} else {
-				return fmt.Errorf("either destination name or --file must be provided")
+			target, err := destinationDeleteTarget(args, file)
+			if err != nil {
+				return err
 			}
-
-			return runDestinationDelete(destName)
+			return runDestinationDelete(target)
 		},
 	}
 
-	cmd.Flags().StringVarP(&file, "file", "f", "", "extract destination name from file")
+	cmd.Flags().StringVarP(&file, "file", "f", "", "extract destination name and organization from file")
 
 	return cmd
 }
 
-func runDestinationDelete(destName string) error {
+func runDestinationDelete(target deleteTarget) error {
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 
@@ -403,14 +394,11 @@ func runDestinationDelete(destName string) error {
 
 	client := newClient(prof)
 
-	orgName := prof.Organization
-	if orgOverride != "" {
-		orgName = orgOverride
-	}
-	org, err := resolveOrg(ctx, client, orgName)
+	org, err := resolveOrg(ctx, client, target.orgName(prof))
 	if err != nil {
 		return fail(err, fmt.Sprintf("Failed to resolve organization: %v", err))
 	}
+	destName := target.name
 
 	err = client.DeleteDestination(ctx, org, destName)
 	if err != nil {

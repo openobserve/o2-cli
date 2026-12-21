@@ -2,19 +2,19 @@
 # On Cloud and Enterprise every object is the run's own (named ${P}*), disabled or a month ahead, and removed again;
 # incident integrations are never listed, read by name, exported, applied or diffed, only handled by the IDs the run created.
 # On open source each command group must fail with the EnterpriseRequired line and create nothing.
-# Uses remote.sh's P, org, edition, o2, work, here, fixtures and its helpers ok, bad, check, fails, server, guard, render, api, ours_only.
+# Uses remote.sh's P, org, edition, o2, work, here, fixtures and its helpers ok, bad, check, fails, server, guard, listed, render, api, ours_only.
 
 # ent_cli_cleanup is called from remote.sh's teardown before its sweep; every name it touches is the run's.
 ent_cli_cleanup() {
   local id
-  "$o2" regex-pattern dissociate "${P}_pattern" --stream "${P}_logs" --field message >/dev/null 2>&1
-  "$o2" regex-pattern delete "${P}_pattern" >/dev/null 2>&1
-  "$o2" anomaly-alert delete "${P}_anomaly" >/dev/null 2>&1
-  "$o2" downtime delete "${P}_downtime" >/dev/null 2>&1
-  "$o2" oncall team delete "${P}_team" >/dev/null 2>&1
-  "$o2" alert delete "${P}_ent_alert" >/dev/null 2>&1
-  "$o2" destination delete "${P}_ent_dst" >/dev/null 2>&1
-  "$o2" template delete "${P}_ent_tpl" >/dev/null 2>&1
+  listed regex_pattern stream_logs && "$o2" regex-pattern dissociate "${P}_pattern" --stream "${P}_logs" --field message >/dev/null 2>&1
+  listed regex_pattern && "$o2" regex-pattern delete "${P}_pattern" >/dev/null 2>&1
+  listed anomaly && "$o2" anomaly-alert delete "${P}_anomaly" >/dev/null 2>&1
+  listed downtime && "$o2" downtime delete "${P}_downtime" >/dev/null 2>&1
+  listed oncall_team && "$o2" oncall team delete "${P}_team" >/dev/null 2>&1
+  listed alert && "$o2" alert delete "${P}_ent_alert" >/dev/null 2>&1
+  listed destination destination_pipeline && "$o2" destination delete "${P}_ent_dst" >/dev/null 2>&1
+  listed template && "$o2" template delete "${P}_ent_tpl" >/dev/null 2>&1
   if [[ -s "${work}/incident_ids" ]]; then
     while IFS=$'\t' read -r _ id; do "$o2" incident-integration delete "$id" >/dev/null 2>&1; done <"${work}/incident_ids"
   fi
