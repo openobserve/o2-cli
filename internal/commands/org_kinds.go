@@ -67,7 +67,7 @@ func (e *exporter) oncallRouting() ([]exportedObject, error) {
 	}
 	ref := ""
 	if got.DefaultTeamName != nil && e.exporting("oncall-team") && e.keep(*got.DefaultTeamName) {
-		ref = crdResourceName(kindOf("oncall-team"), *got.DefaultTeamName)
+		ref = e.resourceName("oncall-team", *got.DefaultTeamName)
 	}
 	spec, notes, ok := openobserve.OncallRoutingSpecFromServer(*got, ref)
 	if !ok {
@@ -115,7 +115,7 @@ func (e *exporter) fleetConfigs() ([]exportedObject, error) {
 			continue
 		}
 		spec.ConfigRef = e.configRef()
-		out = append(out, exportedObject{kind: kindOf("fleet-config"), name: c.ID, spec: spec, notes: notes})
+		out = append(out, exportedObject{kind: kindOf("fleet-config"), name: c.ID, key: c.ID, spec: spec, notes: notes})
 	}
 	return out, nil
 }
@@ -133,7 +133,7 @@ func (e *exporter) fleets() ([]exportedObject, error) {
 		}
 		ref := ""
 		if d := f.Desired(); d != nil && e.exporting("fleet-config") && e.keep(d.Config) {
-			ref = crdResourceName(kindOf("fleet-config"), d.Config)
+			ref = e.resourceName("fleet-config", d.Config)
 		}
 		spec, notes := openobserve.FleetSpecFromServer(f, ref)
 		spec.ConfigRef = e.configRef()

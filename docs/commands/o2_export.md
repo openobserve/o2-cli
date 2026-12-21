@@ -11,10 +11,14 @@ Export server objects as Kubernetes operator CRDs
 ### Synopsis
 
 Export server objects as the Kubernetes CRDs the OpenObserve operator
-applies, to adopt existing objects into GitOps. Export only reads.
+applies, to adopt existing objects into GitOps. Export sends only reads, but
+listing incident integrations makes the server create its built-in default
+integration when the organization has none.
 
-Every kind is exported unless --kind names some; streams are the logs, metrics
-and traces streams, with their settings. --folder limits alerts, dashboards and
+Without --kind, the kinds of its default (see --kind below) are exported;
+identity kinds, organization-wide settings, fleets and incident integrations
+are exported only when --kind names them. Streams are the logs, metrics and
+traces streams, with their settings. --folder limits alerts, dashboards and
 folders to one folder; --name-prefix limits every kind to names (dashboard
 titles) that start with it. Without --dir the documents are printed
 to stdout as multi-document YAML; with --dir each object is written to
@@ -37,7 +41,7 @@ REDACTED_BY_O2_EXPORT, and header values in their config and the password and
 credential query values of their target URL are replaced by it. Composite
 alerts are exported as CompositeAlert, their children named by alert ID; SLOs as SLO.
 Kinds a server does not have (synthetics switched off) are skipped with a
-warning unless --kind names them, and objects no CRD can express are skipped
+warning unless --kind is given, and objects no CRD can express are skipped
 with a warning.
 
 ```

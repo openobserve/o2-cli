@@ -33,6 +33,16 @@ type exportOptions struct {
 	configRef  string
 	namespace  string
 	namePrefix string
+	// kindsGiven is set when --kind was on the command line, even naming exactly the default kinds
+	kindsGiven bool
+	// names are the metadata.names given out so far, shared by the documents and the references between them
+	names *resourceNames
+}
+
+// resourceNames gives every exported object a metadata.name unique within its kind
+type resourceNames struct {
+	byKey map[string]string
+	used  map[string]bool
 }
 
 // exporter reads server objects of one organization and maps them to CRD specs
@@ -47,6 +57,32 @@ type exporter struct {
 	kinds []crdKind
 }
 
+func newResourceNames() *resourceNames {
+	return &resourceNames{byKey: map[string]string{}, used: map[string]bool{}}
+}
+
+// named returns the metadata.name of the object of kind whose server identity is key, the same on every call
+func (r *resourceNames) named(kind crdKind, key string) string {
+	if name, ok := r.byKey[kind.kind+"/"+key]; ok {
+		return name
+	}
+	name := r.fresh(kind, key)
+	r.byKey[kind.kind+"/"+key] = name
+	return name
+}
+
+// fresh returns an unused metadata.name for name, suffixed -2, -3, ... when two objects map to the same one
+func (r *resourceNames) fresh(kind crdKind, name string) string {
+	base := crdResourceName(kind, name)
+	out := base
+	for i := 2; r.used[kind.kind+"/"+out]; i++ {
+		suffix := fmt.Sprintf("-%d", i)
+		out = strings.TrimRight(base[:min(len(base), 63-len(suffix))], "-") + suffix
+	}
+	r.used[kind.kind+"/"+out] = true
+	return out
+}
+
 func newExportCmd() *cobra.Command {
 	opts := exportOptions{}
 	cmd := &cobra.Command{
@@ -59,6 +95,7 @@ func newExportCmd() *cobra.Command {
   o2 export --kind pipeline --name-prefix team_a_ --namespace observability`,
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
+			opts.kindsGiven = cmd.Flags().Changed("kind")
 			return runExport(opts)
 		},
 	}
@@ -122,6 +159,7 @@ func runExport(opts exportOptions) error {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), exportTimeout)
 	defer cancel()
+	opts.names = newResourceNames()
 	e, err := newExporter(ctx, opts)
 	if err != nil {
 		return err
@@ -134,8 +172,14 @@ func runExport(opts exportOptions) error {
 			continue
 		}
 		got, err := e.collect(k)
-		if err = skipFeatureOff(k, err, explicitKinds(opts.kinds)); err != nil {
+		if err = skipFeatureOff(k, err, opts.kindsGiven); err != nil {
 			return fail(err, fmt.Sprintf("Failed to export %s: %v", k.plural, err))
+		}
+		// Names are given out as objects are collected, so they do not depend on which later kinds refer to them.
+		for _, obj := range got {
+			if obj.key != "" {
+				e.resourceName(k.name, obj.key)
+			}
 		}
 		objs = append(objs, got...)
 	}
@@ -166,16 +210,19 @@ func containsKind(kinds []crdKind, k crdKind) bool {
 
 // writeExport prints the documents to stdout, or writes one file each under --dir
 func writeExport(objs []exportedObject, opts exportOptions) error {
-	used := map[string]bool{}
+	names := opts.names
+	if names == nil {
+		names = newResourceNames()
+	}
 	var stdout []byte
 	for _, obj := range objs {
-		base := crdResourceName(obj.kind, obj.name)
-		name := base
-		// Names collide when two folders hold an alert or dashboard of the same name.
-		for i := 2; used[obj.kind.kind+"/"+name]; i++ {
-			name = fmt.Sprintf("%s-%d", base, i)
+		// Names collide when two folders hold an alert or dashboard of the same name, or two names normalize alike.
+		var name string
+		if obj.key != "" {
+			name = names.named(obj.kind, obj.key)
+		} else {
+			name = names.fresh(obj.kind, obj.name)
 		}
-		used[obj.kind.kind+"/"+name] = true
 		doc, err := renderCRD(obj, name, opts.namespace)
 		if err != nil {
 			return err
@@ -192,7 +239,7 @@ func writeExport(objs []exportedObject, opts exportOptions) error {
 			return fmt.Errorf("failed to create %s: %w", dir, err)
 		}
 		// Exported settings can still identify internal hosts, so files are private like the CLI's config.
-		if err := os.WriteFile(filepath.Join(dir, name+".yaml"), doc, 0o600); err != nil {
+		if err := writePrivateFile(filepath.Join(dir, name+".yaml"), doc); err != nil {
 			return fmt.Errorf("failed to write %s: %w", filepath.Join(dir, name+".yaml"), err)
 		}
 	}
@@ -202,6 +249,24 @@ func writeExport(objs []exportedObject, opts exportOptions) error {
 	}
 	output.PrintSuccess(fmt.Sprintf("Exported %d objects to %s", len(objs), opts.dir))
 	return nil
+}
+
+// writePrivateFile writes data to path with mode 0600, also when path already exists with a wider mode
+func writePrivateFile(path string, data []byte) error {
+	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o600)
+	if err != nil {
+		return err
+	}
+	// An existing file keeps its mode on O_TRUNC, so it is narrowed before anything is written.
+	if err := f.Chmod(0o600); err != nil {
+		_ = f.Close()
+		return err
+	}
+	if _, err := f.Write(data); err != nil {
+		_ = f.Close()
+		return err
+	}
+	return f.Close()
 }
 
 // keep reports whether a name passes --name-prefix
@@ -216,6 +281,14 @@ func (e *exporter) skip(kind, name string, err error) error {
 		return nil
 	}
 	return err
+}
+
+// resourceName is the metadata.name the exported object of kind with server identity key gets, for a reference to it
+func (e *exporter) resourceName(kind, key string) string {
+	if e.opts.names == nil {
+		e.opts.names = newResourceNames()
+	}
+	return e.opts.names.named(kindOf(kind), key)
 }
 
 func (e *exporter) configRef() o2types.ConfigReference {
@@ -417,16 +490,22 @@ func (e *exporter) alerts(only string) ([]exportedObject, error) {
 	return out, nil
 }
 
-// allAlerts lists the organization's alerts, folder by folder when the organization-wide list is refused
+// allAlerts lists the organization's alerts: the organization-wide list, unless refused, merged with every folder's
 func (e *exporter) allAlerts() ([]openobserve.AlertListItem, error) {
+	var all []openobserve.AlertListItem
 	list, err := e.client.ListAlerts(e.org)
-	if err == nil {
-		return list.List, nil
-	}
-	if !strings.Contains(err.Error(), "status 403") {
+	switch {
+	case err == nil:
+		all = list.List
+	case !strings.Contains(err.Error(), "status 403"):
 		return nil, err
 	}
-	return listAlertsByFolder(e.ctx, e.client, e.org)
+	// The organization-wide list omits alerts reachable only through a folder grant.
+	byFolder, err := listAlertsByFolder(e.ctx, e.client, e.org)
+	if err != nil {
+		return nil, err
+	}
+	return mergeAlertLists(all, byFolder), nil
 }
 
 // folderNames maps the folder IDs of folderType to their names

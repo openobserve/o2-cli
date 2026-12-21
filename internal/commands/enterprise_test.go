@@ -8,6 +8,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	k8syaml "sigs.k8s.io/yaml"
 )
 
 // fakeIntegrationValue is the integration token the fake server hands out; no output may contain it unless asked
@@ -435,9 +437,6 @@ func TestRegistryOrderAndDefaultExport(t *testing.T) {
 	if strings.Contains(strings.Join(defaults, ","), "incident-integration") || len(defaults) != len(crdKinds)-explicitOnly {
 		t.Fatalf("default kinds: %v", defaults)
 	}
-	if explicitKinds(defaults) || !explicitKinds(append(append([]string(nil), defaults...), "incident-integration")) || !explicitKinds([]string{"alert"}) {
-		t.Fatal("explicitKinds must be false only for the default list")
-	}
 	if kindOrder(secretKind) <= kindOrder(kindOf("downtime")) {
 		t.Fatal("a kind the CLI does not manage sorts last")
 	}
@@ -541,5 +540,54 @@ func TestSecretInputAndTokenFile(t *testing.T) {
 	var body map[string]interface{}
 	if err := json.Unmarshal([]byte(`{}`), &body); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestExportReferencesFollowCollisionSuffixes(t *testing.T) {
+	fs, srv := newFakeServer(t)
+	fs.json("GET /api/default/oncall/teams", []interface{}{map[string]interface{}{"id": "T1", "name": "ops_a", "timezone": "UTC"},
+		map[string]interface{}{"id": "T2", "name": "ops-a", "timezone": "UTC"}})
+	for _, id := range []string{"T1", "T2"} {
+		fs.json("GET /api/default/oncall/teams/"+id+"/members", []interface{}{})
+		fs.json("GET /api/default/oncall/teams/"+id+"/schedule", nil)
+		fs.json("GET /api/default/oncall/teams/"+id+"/policy", map[string]interface{}{"rungs": []interface{}{}, "destinations": []interface{}{}, "ladder_is_generated": true})
+		fs.json("GET /api/default/oncall/teams/"+id+"/channel", map[string]interface{}{"destinations": []string{}, "source": "team"})
+	}
+	fs.json("GET /api/default/oncall/ownership", []interface{}{map[string]interface{}{"id": "R1", "team_id": "T2", "dimensions": map[string]string{"service": "payments"}}})
+	stdout, stderr, err := runCLI(t, srv.URL, "export", "--kind", "oncall-team,oncall-ownership-rule")
+	if err != nil {
+		t.Fatalf("export: %v %s", err, stderr)
+	}
+	teams, teamRef := map[string]string{}, ""
+	for _, text := range strings.Split(stdout, "\n---\n") {
+		var doc struct {
+			Kind     string
+			Metadata struct{ Name string }
+			Spec     struct{ Name, TeamRef string }
+		}
+		if err := k8syaml.Unmarshal([]byte(text), &doc); err != nil {
+			t.Fatalf("%v:\n%s", err, text)
+		}
+		if doc.Spec.TeamRef != "" {
+			teamRef = doc.Spec.TeamRef
+		} else {
+			teams[doc.Metadata.Name] = doc.Spec.Name
+		}
+	}
+	if len(teams) != 2 || teams[teamRef] != "ops-a" {
+		t.Fatalf("the rule's teamRef %q must name the document of team ops-a; teams %v\n%s", teamRef, teams, stdout)
+	}
+}
+
+func TestExportNamingTheDefaultKindsFailsOnAMissingFeature(t *testing.T) {
+	fs, srv := newFakeServer(t)
+	fs.json("GET /config", map[string]string{"build_type": "opensource"})
+	fs.json("GET /api/default/streams", map[string]interface{}{"list": []interface{}{}})
+	if _, stderr, _ := runCLI(t, srv.URL, "export"); !strings.Contains(stderr, "skipping regex-patterns") {
+		t.Fatalf("a plain export must skip a kind the server lacks: %s", stderr)
+	}
+	_, stderr, err := runCLI(t, srv.URL, "export", "--kind", strings.Join(allKindNames(), ","))
+	if err == nil || strings.Contains(stderr, "skipping") || !strings.Contains(stderr, "Failed to export regex-patterns") {
+		t.Fatalf("--kind naming the default kinds must fail on the first missing feature: %v %s", err, stderr)
 	}
 }

@@ -68,7 +68,9 @@ var secretKind = crdKind{kind: "Secret", name: "secret", plural: "secrets"}
 type exportedObject struct {
 	kind crdKind
 	// name is the object's name or title, from which metadata.name is derived
-	name  string
+	name string
+	// key is the server identity of an object other documents refer to, so its metadata.name is the one they use
+	key   string
 	spec  interface{}
 	notes []openobserve.ExportNote
 }

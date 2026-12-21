@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/openobserve/o2-cli/v2/internal/output"
+	o2types "github.com/openobserve/o2-k8s-operator/v2/api/v1"
 	"github.com/openobserve/o2-k8s-operator/v2/pkg/openobserve"
 	"github.com/spf13/cobra"
 )
@@ -220,9 +221,6 @@ func runFolderList(folderType string) error {
 }
 
 func runFolderGet(folderNameOrID string, folderType string, byID bool) error {
-	if outputFormat == "crd" {
-		return runGetCRD("folder", folderNameOrID, "", folderType)
-	}
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 
@@ -255,7 +253,16 @@ func runFolderGet(folderNameOrID string, folderType string, byID bool) error {
 		return fail(fmt.Errorf("folder not found"), fmt.Sprintf("Folder '%s' not found", folderNameOrID))
 	}
 
-	return output.PrintFolder(folder, outputFormat)
+	if outputFormat == "crd" {
+		// The default folder always exists and cannot be created or deleted, so it has no CRD.
+		if folder.FolderID == "default" {
+			return fail(errors.New("not found"), fmt.Sprintf("folder '%s' not found", folderNameOrID))
+		}
+		spec := openobserve.FolderSpecFromServer(*folder, folderType)
+		spec.ConfigRef = o2types.ConfigReference{Name: crdConfigRef}
+		return writeExport([]exportedObject{{kind: kindOf("folder"), name: folderType + "-" + folder.Name, spec: spec}}, exportOptions{namespace: crdNamespace})
+	}
+	return output.PrintFolder(folder, folderType, outputFormat)
 }
 
 func runFolderCreate(name string, folderType string, description string) error {

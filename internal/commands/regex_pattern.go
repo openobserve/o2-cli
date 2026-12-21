@@ -495,7 +495,7 @@ func (e *exporter) regexPatterns(only string) ([]exportedObject, error) {
 		}
 		spec := openobserve.RegexPatternSpecFromServer(p)
 		spec.ConfigRef = e.configRef()
-		out = append(out, exportedObject{kind: kindOf("regex-pattern"), name: p.Name, spec: spec})
+		out = append(out, exportedObject{kind: kindOf("regex-pattern"), name: p.Name, key: p.Name, spec: spec})
 	}
 	return out, nil
 }
@@ -515,7 +515,7 @@ func (e *exporter) streamPatternAssociations() ([]exportedObject, error) {
 	for _, p := range patterns {
 		names[p.ID] = p.Name
 		if e.exporting("regex-pattern") && e.keep(p.Name) {
-			refs[p.ID] = crdResourceName(kindOf("regex-pattern"), p.Name)
+			refs[p.ID] = e.resourceName("regex-pattern", p.Name)
 		}
 	}
 	var out []exportedObject

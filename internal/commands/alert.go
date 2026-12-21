@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"math"
 	"net/http"
 	"os"
 	"regexp"
@@ -1126,7 +1127,7 @@ func runAlertGenerateK8s(file, prometheusURL string, destinations []string, fold
 
 func buildK8sAlertCRD(r importableRule, streamName, folder, configRef, namespace, org string, destinations []string) k8sAlertCRD {
 	alertName := sanitizeAlertName(r.Name)
-	k8sName := toK8sName(r.Name)
+	k8sName := crdResourceName(kindOf("alert"), r.Name)
 
 	// The Alert CRD has no pending-period field, so `for` cannot be carried; it is never misused as the look-back.
 	if r.ForDuration > 0 {
@@ -1193,16 +1194,15 @@ func buildK8sAlertCRD(r importableRule, streamName, folder, configRef, namespace
 	}
 }
 
-// toK8sName converts a Prometheus alert name to a valid Kubernetes resource name
-// (lowercase, alphanumeric and hyphens only, max 63 chars).
+// toK8sName converts a name to a Kubernetes resource name: lowercase letters, digits and inner hyphens, at most 63 characters
 func toK8sName(name string) string {
 	re := regexp.MustCompile(`[^a-z0-9-]`)
 	k8s := re.ReplaceAllString(strings.ToLower(name), "-")
-	// collapse consecutive hyphens
 	k8s = regexp.MustCompile(`-+`).ReplaceAllString(k8s, "-")
 	k8s = strings.Trim(k8s, "-")
 	if len(k8s) > 63 {
-		k8s = k8s[:63]
+		// A cut can end on a hyphen, which a Kubernetes name may not.
+		k8s = strings.TrimRight(k8s[:63], "-")
 	}
 	return k8s
 }
@@ -1278,7 +1278,7 @@ func loadPrometheusRulesFromAPI(baseURL string) ([]importableRule, error) {
 			rules = append(rules, importableRule{
 				Name:        r.Name,
 				Expr:        r.Query,
-				ForDuration: time.Duration(r.Duration) * time.Second,
+				ForDuration: time.Duration(math.Round(r.Duration * float64(time.Second))),
 				Labels:      r.Labels,
 				Annotations: r.Annotations,
 				GroupName:   group.Name,
@@ -1326,32 +1326,25 @@ func sanitizeAlertName(name string) string {
 	return promAlertNameRe.ReplaceAllString(name, "_")
 }
 
-// formatPrometheusDuration formats a duration into a compact Prometheus-style string (e.g. 10m, 1h30m).
+// formatPrometheusDuration formats a duration into a compact Prometheus-style string (e.g. 10m, 1h30m, 1s500ms).
 func formatPrometheusDuration(d time.Duration) string {
 	if d == 0 {
 		return ""
 	}
-	var parts []string
-	h := int(d.Hours())
-	m := int(d.Minutes()) % 60
-	s := int(d.Seconds()) % 60
-	if h > 0 {
-		parts = append(parts, fmt.Sprintf("%dh", h))
+	var b strings.Builder
+	for _, u := range []struct {
+		unit   time.Duration
+		suffix string
+	}{{time.Hour, "h"}, {time.Minute, "m"}, {time.Second, "s"}, {time.Millisecond, "ms"}} {
+		if n := d / u.unit; n > 0 {
+			fmt.Fprintf(&b, "%d%s", n, u.suffix)
+			d -= n * u.unit
+		}
 	}
-	if m > 0 {
-		parts = append(parts, fmt.Sprintf("%dm", m))
+	if b.Len() == 0 {
+		return "0s"
 	}
-	if s > 0 {
-		parts = append(parts, fmt.Sprintf("%ds", s))
-	}
-	if len(parts) == 0 {
-		return fmt.Sprintf("%ds", int(d.Seconds()))
-	}
-	result := ""
-	for _, p := range parts {
-		result += p
-	}
-	return result
+	return b.String()
 }
 
 // parsePrometheusDuration parses a Prometheus duration string (e.g. "10m", "1h30m", "1d") into a time.Duration.

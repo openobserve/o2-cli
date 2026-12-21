@@ -52,7 +52,7 @@ curl_cfg() {
   u="${u//\"/\\\"}"; p="${p//\"/\\\"}"
   printf 'user = "%s:%s"\n' "$u" "$p"
 }
-# api METHOD PATH [BODYFILE]: prints the body; returns 1 on HTTP >= 400 (status in $api_status). Retries 429 every 2s.
+# api METHOD PATH [BODYFILE]: prints the body; returns 1 unless HTTP 2xx or 3xx (status in $api_status, 000 when no reply). Retries 429 every 2s.
 api_status=0
 api() {
   local method="$1" path="$2" body="${3:-}" out="${work}/api.out" tries=0
@@ -61,6 +61,8 @@ api() {
   local rc
   while :; do
     rc=0
+    # A failed attempt may not write the file, which must then not hand on an earlier request's body.
+    rm -f "$out"
     api_status="$(curl_cfg | curl "${args[@]}")" || rc=$?
     if [[ "$api_status" == 429 && $tries -lt 5 ]]; then
       tries=$((tries + 1)); echo "        (HTTP 429 on ${method} ${path%%\?*}, retrying in 2s)" >&2; sleep 2; continue
@@ -69,11 +71,14 @@ api() {
     if [[ $rc -ne 0 && "$method" == GET && $tries -lt 3 ]]; then
       tries=$((tries + 1)); echo "        (curl error ${rc} on GET ${path%%\?*}, retrying in 2s)" >&2; sleep 2; continue
     fi
-    [[ $rc -ne 0 ]] && api_status=000
     break
   done
-  cat "$out"
-  [[ "$api_status" -lt 400 ]]
+  if [[ $rc -ne 0 ]]; then
+    api_status=000
+    return 1
+  fi
+  [[ -f "$out" ]] && cat "$out"
+  [[ "$api_status" =~ ^[23][0-9][0-9]$ ]]
 }
 
 # --- Prefix guard: the only way the harness deletes anything on the server.

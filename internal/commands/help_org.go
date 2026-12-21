@@ -91,7 +91,7 @@ organization that has none.`
 
 	longFleetUpdate = `Change a fleet. --name renames it. --settings-file replaces all of its
 overrides; a field left out inherits the organization default again.
---config, with --config-version or the configuration's latest version, sets
+--config-id, with --config-version or the configuration's latest version, sets
 what the fleet runs, and the server starts a rollout to it.`
 
 	longFleetConfigGet = `Show a collector configuration, or with --yaml the YAML of its latest version

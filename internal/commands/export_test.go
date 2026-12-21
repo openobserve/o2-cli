@@ -99,7 +99,9 @@ func TestExportThenCreateReproducesDashboardPipelineAndFolder(t *testing.T) {
 	}
 	fs.json("GET /api/default/pipelines", map[string]interface{}{"list": []interface{}{pipeline}})
 	fs.json("POST /api/default/pipelines", map[string]string{})
-	fs.json("GET /api/v2/default/folders/alerts", map[string]interface{}{"list": []map[string]interface{}{{"folderId": "f3", "name": "Ops", "description": "ops alerts", "icon": "🚨"}}})
+	ops := map[string]interface{}{"folderId": "f3", "name": "Ops", "description": "ops alerts", "icon": "🚨"}
+	fs.json("GET /api/v2/default/folders/alerts", map[string]interface{}{"list": []map[string]interface{}{ops}})
+	fs.json("GET /api/v2/default/folders/alerts/name/Ops", ops)
 	fs.json("POST /api/v2/default/folders/alerts", map[string]string{"folderId": "f4"})
 
 	export := func(args ...string) string {
@@ -111,6 +113,8 @@ func TestExportThenCreateReproducesDashboardPipelineAndFolder(t *testing.T) {
 		return writeFile(t, args[1]+".yaml", stdout)
 	}
 	dash, pipe, folder := export("get", "dashboard", "d1"), export("pipeline", "get", "ROUTE"), export("folder", "get", "Ops", "--type", "alerts")
+	// The copies are created as on a server that lacks them.
+	delete(fs.routes, "GET /api/v2/default/folders/alerts/name/Ops")
 
 	if _, stderr, err := runCLI(t, srv.URL, "create", "dashboard", "-f", dash, "--crd"); err != nil {
 		t.Fatalf("create dashboard: %v (%s)", err, stderr)
@@ -295,5 +299,89 @@ func TestMaxRetriesBoundsRateLimitRetries(t *testing.T) {
 		if n := len(fs.find("GET", "/api/default/functions")); n != tc.want {
 			t.Fatalf("%v env %q: sent %d requests, want %d", tc.args, tc.env, n, tc.want)
 		}
+	}
+}
+
+func TestExportIncludesAlertsGrantedThroughAFolder(t *testing.T) {
+	routes := func(failFolder string) (*fakeServer, string) {
+		fs, srv := newFakeServer(t)
+		// The organization-wide list is allowed but empty; cpu and combo are visible only through folder f1.
+		alertRoutes(fs, "default", []map[string]string{}, http.StatusOK, map[string][]map[string]string{"default": {},
+			"f1": {{"alert_id": "a1", "name": "cpu"}, {"alert_id": "C1", "name": "combo", "alert_type": "composite"}}}, failFolder)
+		fs.json("GET /api/v2/default/alerts/a1", storedAlert)
+		fs.json("GET /api/v2/default/alerts/C1", map[string]interface{}{
+			"id": "C1", "alert_type": "composite", "folderId": "f1", "name": "combo", "enabled": false, "destinations": []string{},
+			"trigger_condition": map[string]interface{}{"silence": 5}, "composite_condition": map[string]interface{}{"expression": "{a1}"},
+			"children": []interface{}{map[string]interface{}{"alert_id": "a1", "name": "cpu"}},
+		})
+		return fs, srv.URL
+	}
+	_, url := routes("")
+	stdout, stderr, err := runCLI(t, url, "export", "--kind", "alert,composite-alert")
+	if err != nil || !strings.Contains(stdout, "\n  name: cpu\n") || !strings.Contains(stdout, "\n  name: combo\n") {
+		t.Fatalf("want the folder-granted alert and composite exported: %v (%s)\n%s", err, stderr, stdout)
+	}
+	for _, kind := range []string{"alert", "composite-alert"} {
+		_, url = routes("f1")
+		if _, _, err := runCLI(t, url, "export", "--kind", kind); err == nil {
+			t.Fatalf("export --kind %s must fail when a folder's alerts cannot be listed", kind)
+		}
+	}
+}
+
+func TestReExportNarrowsAWiderFileMode(t *testing.T) {
+	fs, srv := newFakeServer(t)
+	fs.json("GET /api/default/functions", map[string]interface{}{"list": []map[string]interface{}{{"name": "other", "function": "."}}})
+	dir := t.TempDir()
+	path := filepath.Join(dir, "functions", "other.yaml")
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte("old"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	// A checkout from Git leaves files 0644.
+	if err := os.Chmod(path, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, stderr, err := runCLI(t, srv.URL, "export", "--kind", "function", "--dir", dir); err != nil {
+		t.Fatalf("export: %v (%s)", err, stderr)
+	}
+	info, err := os.Stat(path)
+	if data, _ := os.ReadFile(path); err != nil || info.Mode().Perm() != 0o600 || !strings.Contains(string(data), "kind: Function") {
+		t.Fatalf("overwritten export: %v mode %v\n%s", err, info.Mode().Perm(), data)
+	}
+}
+
+func TestFolderGetHonoursByIDAndPrintsItsType(t *testing.T) {
+	fs, srv := newFakeServer(t)
+	stage := map[string]string{"folderId": "f1", "name": "stage"}
+	fs.json("GET /api/v2/default/folders/alerts", map[string]interface{}{"list": []map[string]string{stage}})
+	fs.json("GET /api/v2/default/folders/alerts/f1", stage)
+	fs.json("GET /api/v2/default/folders/alerts/name/stage", stage)
+	if stdout, _, err := runCLI(t, srv.URL, "folder", "get", "stage", "--by-id", "-o", "crd"); err == nil {
+		t.Fatalf("no folder has the ID stage, yet -o crd printed:\n%s", stdout)
+	}
+	stdout, stderr, err := runCLI(t, srv.URL, "folder", "get", "f1", "--by-id", "-o", "crd")
+	if err != nil || !strings.Contains(stdout, "name: alerts-stage") || !strings.Contains(stdout, "type: alerts") {
+		t.Fatalf("folder get f1 --by-id -o crd: %v %s\n%s", err, stderr, stdout)
+	}
+	for format, want := range map[string]string{"json": `"type": "alerts"`, "yaml": "type: alerts"} {
+		stdout, stderr, err := runCLI(t, srv.URL, "folder", "get", "stage", "--type", "alerts", "-o", format)
+		if err != nil || !strings.Contains(stdout, want) {
+			t.Fatalf("folder get -o %s must show the type: %v %s\n%s", format, err, stderr, stdout)
+		}
+	}
+}
+
+func TestExportHelpMatchesTheDefaultKindsAndTheIntegrationSideEffect(t *testing.T) {
+	text := strings.Join(strings.Fields(longExport), " ")
+	for _, want := range []string{"exported only when --kind names them", "create its built-in default integration"} {
+		if !strings.Contains(text, want) {
+			t.Fatalf("export help lacks %q:\n%s", want, longExport)
+		}
+	}
+	if strings.Contains(text, "Every kind is exported") || strings.Contains(text, "Export only reads") {
+		t.Fatalf("export help promises every kind or a read-only export:\n%s", longExport)
 	}
 }

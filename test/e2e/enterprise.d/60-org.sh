@@ -124,10 +124,10 @@ expect "fleet config versions lists both" '[.[].version] == [2, 1] or [.[].versi
 if o2e fleet config get "$cfg" --yaml | grep -q "traces:"; then ok "config get --yaml prints the latest version"; else bad "config get --yaml"; fi
 expect "fleet config list" "[.[] | select(.id == \"${cfg}\" and .latest_version == 2)] | length == 1" o2e fleet config list
 fleet="ent_org_fleet_${RANDOM}"
-check "fleet create running version 1" o2e fleet create "$fleet" --config "$cfg" --config-version 1 --yes
+check "fleet create running version 1" o2e fleet create "$fleet" --config-id "$cfg" --config-version 1 --yes
 expect "the fleet runs version 1" ".state.desired.config == \"${cfg}\" and .state.desired.version == 1" o2e fleet get "$fleet"
 printf '{"heartbeat_interval_secs": 45}\n' >"${work}/overrides.json"
-check "fleet update: overrides and latest version" o2e fleet update "$fleet" --settings-file "${work}/overrides.json" --config "$cfg" --yes
+check "fleet update: overrides and latest version" o2e fleet update "$fleet" --settings-file "${work}/overrides.json" --config-id "$cfg" --yes
 expect "the fleet has the override and runs version 2" '.settings.heartbeat_interval_secs == 45 and .state.desired.version == 2' o2e fleet get "$fleet"
 check "fleet update --name" o2e fleet update "$fleet" --name "${fleet}_2" --yes
 expect "the fleet is renamed" ".name == \"${fleet}_2\"" o2e fleet get "${fleet}_2"

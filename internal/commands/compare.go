@@ -39,7 +39,7 @@ type compareRules struct {
 	redacted *redactedPair
 }
 
-// compareValues lists the fields where file differs from server; a field one side leaves out equals a zero value
+// compareValues lists the fields where file differs from server; a field one side leaves out equals a zero value of any type
 func compareValues(file, server interface{}, rules compareRules) []fieldDiff {
 	var out []fieldDiff
 	compareAt(nil, file, server, rules, &out)
@@ -106,8 +106,9 @@ func clonePath(path []string) []string {
 
 // sameValue compares scalars, taking a missing value as equal to a zero one and numbers by value
 func sameValue(a, b interface{}) bool {
-	if isZeroValue(a) && isZeroValue(b) {
-		return true
+	// Two values that are both present must agree in type too, so 0 and false still differ.
+	if a == nil || b == nil {
+		return isZeroValue(a) && isZeroValue(b)
 	}
 	if af, ok := number(a); ok {
 		bf, ok := number(b)

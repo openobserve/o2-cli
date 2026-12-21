@@ -12,7 +12,7 @@ Rename a fleet, replace its overrides, or roll it to a configuration version
 
 Change a fleet. --name renames it. --settings-file replaces all of its
 overrides; a field left out inherits the organization default again.
---config, with --config-version or the configuration's latest version, sets
+--config-id, with --config-version or the configuration's latest version, sets
 what the fleet runs, and the server starts a rollout to it.
 
 ```
@@ -23,14 +23,14 @@ o2 fleet update <name-or-id> [flags]
 
 ```
   o2 fleet update edge --name edge-eu --yes
-  o2 fleet update edge --config edge-otel --yes
+  o2 fleet update edge --config-id edge-otel --yes
 ```
 
 ### Options
 
 ```
-      --config string          ID of the configuration the fleet runs; setting it starts a rollout
-      --config-version int     with --config: the version to run (default: its latest)
+      --config-id string       ID of the configuration the fleet runs; setting it starts a rollout
+      --config-version int     with --config-id: the version to run (default: its latest)
   -h, --help                   help for update
       --name string            new name of the fleet
       --settings-file string   JSON or YAML of the fleet's overrides, replacing all of them; a field left out inherits the organization default
@@ -40,6 +40,7 @@ o2 fleet update <name-or-id> [flags]
 ### Options inherited from parent commands
 
 ```
+      --config string     config file (default is $HOME/.o2/config.yaml)
       --max-retries int   times a request refused by the server's rate limit (HTTP 429) is sent again, 0 to 100 (env: OPENOBSERVE_MAX_RETRIES) (default 5)
       --max-rps int       most API requests started per second, 0 for no bound (env: OPENOBSERVE_MAX_REQUESTS_PER_SECOND; default 10)
       --org string        organization identifier or name (env: OPENOBSERVE_ORG_ID)

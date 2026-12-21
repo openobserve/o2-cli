@@ -41,12 +41,13 @@ func PrintFolders(folders []openobserve.FolderResponse, folderType string, forma
 	}
 }
 
-// PrintFolder prints a single folder
-func PrintFolder(folder *openobserve.FolderResponse, format string) error {
+// PrintFolder prints a single folder of folderType
+func PrintFolder(folder *openobserve.FolderResponse, folderType string, format string) error {
 	item := FolderItem{
 		FolderID:    folder.FolderID,
 		Name:        folder.Name,
 		Description: folder.Description,
+		Type:        folderType,
 	}
 
 	switch format {
