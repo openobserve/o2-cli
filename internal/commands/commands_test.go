@@ -2,6 +2,7 @@ package commands
 
 import (
 	"bytes"
+	"encoding/csv"
 	"encoding/json"
 	"errors"
 	"io"
@@ -33,6 +34,23 @@ type fakeServer struct {
 	mu       sync.Mutex
 	requests []recordedRequest
 	routes   map[string]func(w http.ResponseWriter, r *http.Request, body string)
+}
+
+// restartedSlice wraps a slice flag whose value was reset, since pflag appends every Set after the first it has ever seen
+type restartedSlice struct {
+	pflag.Value
+	pflag.SliceValue
+	fresh bool
+}
+
+func (r *restartedSlice) Set(val string) error {
+	if r.fresh {
+		r.fresh = false
+		if err := r.Replace(nil); err != nil {
+			return err
+		}
+	}
+	return r.Value.Set(val)
 }
 
 func newFakeServer(t *testing.T) (*fakeServer, *httptest.Server) {
@@ -113,7 +131,8 @@ func runCLI(t *testing.T, endpoint string, args ...string) (string, string, erro
 func resetFlags(cmd *cobra.Command) {
 	reset := func(f *pflag.Flag) {
 		if sv, ok := f.Value.(pflag.SliceValue); ok {
-			_ = sv.Replace(nil)
+			_ = sv.Replace(sliceDefault(f.DefValue))
+			f.Value = restartSlice(f.Value, sv)
 		} else {
 			_ = f.Value.Set(f.DefValue)
 		}
@@ -124,6 +143,28 @@ func resetFlags(cmd *cobra.Command) {
 	for _, c := range cmd.Commands() {
 		resetFlags(c)
 	}
+}
+
+// restartSlice makes the next Set of a reset slice flag replace its default, as in a fresh process
+func restartSlice(v pflag.Value, sv pflag.SliceValue) pflag.Value {
+	if r, ok := v.(*restartedSlice); ok {
+		r.fresh = true
+		return r
+	}
+	return &restartedSlice{Value: v, SliceValue: sv, fresh: true}
+}
+
+// sliceDefault reads a slice flag's DefValue, which pflag renders as "[a,b]" with CSV quoting, back into its items
+func sliceDefault(def string) []string {
+	def = strings.TrimSuffix(strings.TrimPrefix(def, "["), "]")
+	if def == "" {
+		return nil
+	}
+	items, err := csv.NewReader(strings.NewReader(def)).Read()
+	if err != nil {
+		return strings.Split(def, ",")
+	}
+	return items
 }
 
 func writeFile(t *testing.T, name, content string) string {
@@ -563,5 +604,16 @@ func TestConfigureSetSwitchesSecretOnDisk(t *testing.T) {
 				t.Fatalf("old secret still on disk:\n%s", data)
 			}
 		})
+	}
+}
+
+func TestResetFlagsKeepsSliceDefaults(t *testing.T) {
+	// No endpoint is set, so the run fails after parsing --kind, which is all this needs.
+	_, _, _ = runCLI(t, "", "export", "--kind", "alert")
+	resetFlags(rootCmd)
+	exp, _, _ := rootCmd.Find([]string{"export"})
+	got := exp.Flags().Lookup("kind").Value.(pflag.SliceValue).GetSlice()
+	if strings.Join(got, ",") != strings.Join(allKindNames(), ",") {
+		t.Fatalf("after resetFlags a plain export has kinds %v, want %v", got, allKindNames())
 	}
 }

@@ -318,10 +318,7 @@ func (p *planner) planAlert(doc manifestDoc) (*objectPlan, error) {
 		_, err = p.client.CreateAlert(ctx, org, &obj)
 		return err
 	}}
-	existing, err := lookupAlert(p.ctx, p.client, org, name, "")
-	if err != nil && folderRef != "" && strings.Contains(err.Error(), "exists in folders") {
-		existing, err = lookupAlert(p.ctx, p.client, org, name, folderRef)
-	}
+	existing, err := p.lookupManifestAlert(org, name, folderRef, obj.Spec.Org)
 	if err != nil || existing == nil {
 		return plan, err
 	}
@@ -357,6 +354,23 @@ func (p *planner) planAlert(doc manifestDoc) (*objectPlan, error) {
 	return plan, err
 }
 
+// lookupManifestAlert finds the alert a document updates; a name the files repeat matches only in the document's folder
+func (p *planner) lookupManifestAlert(org, name, folderRef, docOrg string) (*openobserve.AlertListItem, error) {
+	if p.refs.repeatsAlertName(name, docOrg) {
+		// Another document of the name may already sit in a different folder, which must not be moved here.
+		folder, err := findFolder(p.ctx, p.client, org, "alerts", folderRef)
+		if err != nil || folder == nil {
+			return nil, err
+		}
+		return lookupAlert(p.ctx, p.client, org, name, folder.FolderID)
+	}
+	existing, err := lookupAlert(p.ctx, p.client, org, name, "")
+	if err != nil && folderRef != "" && strings.Contains(err.Error(), "exists in folders") {
+		existing, err = lookupAlert(p.ctx, p.client, org, name, folderRef)
+	}
+	return existing, err
+}
+
 // updateAlert moves the alert to the spec's folder when it is elsewhere, then updates it in place
 func (p *planner) updateAlert(ctx context.Context, org string, existing *openobserve.AlertListItem, obj *o2types.OpenObserveAlert, folderRef string) error {
 	targetID, err := ensureFolderID(ctx, p.client, org, "alerts", folderRef)
@@ -390,6 +404,20 @@ func (p *planner) folderName(org, folderType, ref, known string) (string, error)
 		return ref, nil
 	}
 	return folder.Name, nil
+}
+
+// repeatsAlertName reports whether the files hold more than one Alert resource of this name and organization
+func (r *manifestRefs) repeatsAlertName(name, org string) bool {
+	if r == nil {
+		return false
+	}
+	n := 0
+	for _, spec := range r.alerts {
+		if spec.Name == name && spec.Org == org {
+			n++
+		}
+	}
+	return n > 1
 }
 
 func folderOrDefault(name string) string {

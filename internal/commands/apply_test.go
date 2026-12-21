@@ -2,10 +2,14 @@ package commands
 
 import (
 	"encoding/json"
+	"fmt"
+	"io"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/openobserve/o2-k8s-operator/v2/pkg/openobserve"
@@ -264,5 +268,108 @@ func TestCompareValuesRules(t *testing.T) {
 	}
 	if d := compareValues(map[string]interface{}{"u": openobserve.SecretPlaceholder}, map[string]interface{}{"u": "real"}, compareRules{}); len(d) != 0 {
 		t.Fatalf("a placeholder stands for the server's value: %v", d)
+	}
+}
+
+// alertStore is a stateful alerts API: folders by name, and alerts that create, move and update change
+type alertStore struct {
+	mu      sync.Mutex
+	folders map[string]string
+	alerts  []map[string]interface{}
+	events  []string
+}
+
+func (st *alertStore) serve(w http.ResponseWriter, r *http.Request) {
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	raw, _ := io.ReadAll(r.Body)
+	folder := r.URL.Query().Get("folder")
+	reply := func(v interface{}) { _ = json.NewEncoder(w).Encode(v) }
+	const folders, alerts = "/api/v2/default/folders/alerts", "/api/v2/default/alerts"
+	switch {
+	case r.Method == "GET" && r.URL.Path == folders:
+		list := []map[string]string{}
+		for name, id := range st.folders {
+			list = append(list, map[string]string{"folderId": id, "name": name})
+		}
+		reply(map[string]interface{}{"list": list})
+	case r.Method == "GET" && strings.HasPrefix(r.URL.Path, folders+"/"):
+		ref := strings.TrimPrefix(strings.TrimPrefix(r.URL.Path, folders+"/"), "name/")
+		for name, id := range st.folders {
+			if ref == name && strings.Contains(r.URL.Path, "/name/") || ref == id && !strings.Contains(r.URL.Path, "/name/") {
+				reply(map[string]string{"folderId": id, "name": name})
+				return
+			}
+		}
+		http.Error(w, `{"message":"not found"}`, http.StatusNotFound)
+	case r.Method == "POST" && r.URL.Path == folders:
+		var body map[string]string
+		_ = json.Unmarshal(raw, &body)
+		st.folders[body["name"]] = "F-" + body["name"]
+		reply(map[string]string{"folderId": "F-" + body["name"], "name": body["name"]})
+	case r.Method == "GET" && r.URL.Path == alerts:
+		list := []map[string]interface{}{}
+		for _, a := range st.alerts {
+			if folder == "" || a["folder_id"] == folder {
+				list = append(list, map[string]interface{}{"alert_id": a["id"], "name": a["name"], "folder_id": a["folder_id"]})
+			}
+		}
+		reply(map[string]interface{}{"list": list})
+	case r.Method == "POST" && r.URL.Path == alerts:
+		var a map[string]interface{}
+		_ = json.Unmarshal(raw, &a)
+		a["id"], a["folder_id"] = fmt.Sprintf("a%d", len(st.alerts)+1), folder
+		st.alerts = append(st.alerts, a)
+		st.events = append(st.events, fmt.Sprintf("create %s/%s", folder, a["name"]))
+		reply(map[string]interface{}{"id": a["id"]})
+	case r.Method == "PATCH" && r.URL.Path == alerts+"/move":
+		st.events = append(st.events, "move from "+folder)
+		reply(map[string]string{})
+	case strings.HasPrefix(r.URL.Path, alerts+"/"):
+		for _, a := range st.alerts {
+			if a["id"] == strings.TrimPrefix(r.URL.Path, alerts+"/") {
+				if r.Method == "PUT" {
+					st.events = append(st.events, fmt.Sprintf("update %s", a["id"]))
+				}
+				reply(a)
+				return
+			}
+		}
+		http.Error(w, `{"message":"not found"}`, http.StatusNotFound)
+	default:
+		http.Error(w, `{"message":"not found"}`, http.StatusNotFound)
+	}
+}
+
+func TestApplySameNameAlertsInTwoFoldersCreatesBoth(t *testing.T) {
+	st := &alertStore{folders: map[string]string{}}
+	srv := httptest.NewServer(http.HandlerFunc(st.serve))
+	t.Cleanup(srv.Close)
+	doc := func(meta, folder string) string {
+		return "apiVersion: openobserve.ai/v1alpha1\nkind: Alert\nmetadata:\n  name: " + meta + "\nspec:\n  name: cpu\n  streamName: k8s\n  streamType: logs\n  folderName: " + folder + "\n"
+	}
+	file := writeFile(t, "alerts.yaml", doc("cpu", "west")+"---\n"+doc("cpu-2", "east"))
+	if _, stderr, err := runCLI(t, srv.URL, "apply", "-f", file, "--crd"); err != nil {
+		t.Fatalf("apply: %v (%s)", err, stderr)
+	}
+	if got := strings.Join(st.events, ", "); got != "create F-west/cpu, create F-east/cpu" {
+		t.Fatalf("want one cpu alert created in each folder, got %s", got)
+	}
+	if out, stderr, err := runCLI(t, srv.URL, "diff", "-f", file, "--crd"); err != nil || strings.Contains(out, "not on the server") {
+		t.Fatalf("a second pass must find each alert in its own folder: %v %q (%s)", err, out, stderr)
+	}
+}
+
+func TestCompareValuesKeepsTypesOfPresentValues(t *testing.T) {
+	server := map[string]interface{}{"data": map[string]interface{}{"value": 0.0, "list": []interface{}{}, "text": ""}}
+	file := map[string]interface{}{"data": map[string]interface{}{"value": false, "list": map[string]interface{}{}, "text": 0.0}}
+	if d := compareValues(file, server, compareRules{}); len(d) != 3 {
+		t.Fatalf("present values of different JSON types must differ, got %v", d)
+	}
+	if d := compareValues(map[string]interface{}{"data": map[string]interface{}{}}, server, compareRules{}); len(d) != 0 {
+		t.Fatalf("a field the file leaves out equals the server's zero value: %v", d)
+	}
+	if d := compareValues(map[string]interface{}{"n": json.Number("0"), "s": "x\n"}, map[string]interface{}{"n": 0.0, "s": "x", "b": false}, compareRules{}); len(d) != 0 {
+		t.Fatalf("numbers compare by value and a missing value equals false: %v", d)
 	}
 }

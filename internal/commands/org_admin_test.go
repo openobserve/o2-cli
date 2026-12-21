@@ -94,7 +94,7 @@ func orgAdminWrites(t *testing.T) [][]string {
 		{"cipher-key", "create", "k2", "--key-file", keyFile},
 		{"cipher-key", "update", "k1", "--key-file", keyFile},
 		{"cipher-key", "delete", "k1"},
-		{"fleet", "create", "new", "--config", "c1"},
+		{"fleet", "create", "new", "--config-id", "c1"},
 		{"fleet", "update", "edge", "--name", "edge2", "--settings-file", overrides},
 		{"fleet", "delete", "edge"},
 		{"fleet", "config", "create", "c2", "-f", collector},
@@ -497,5 +497,25 @@ func TestFleetConfigCredentialsWithheld(t *testing.T) {
 	before := len(fs.writes())
 	if _, stderr, err := runCLI(t, srv.URL, "apply", "-f", fresh, "--crd", "--yes"); err == nil || !strings.Contains(stderr, "does not exist yet") || len(fs.writes()) != before {
 		t.Fatalf("a new configuration with placeholders must be refused before any write: %v %s", err, stderr)
+	}
+}
+
+func TestFleetCreateKeepsTheGlobalConfigFlag(t *testing.T) {
+	fs, srv := newFakeServer(t)
+	orgAdminRoutes(fs)
+	cfg := writeFile(t, "stage.yaml", "profiles:\n  default:\n    endpoint: "+srv.URL+"\n    username: root@example.com\n    password: secret\n")
+	if _, stderr, err := runCLI(t, "", "--config", cfg, "fleet", "create", "new", "--yes"); err != nil {
+		t.Fatalf("--config must name the CLI's config file, not a fleet configuration: %v %s", err, stderr)
+	}
+	if len(fs.find("POST", "/api/default/fleet/fleets")) != 1 || len(fs.find("PUT", "/api/default/fleet/fleets/F2/desired")) != 0 {
+		t.Fatalf("want only the fleet created: %+v", fs.writes())
+	}
+}
+
+func TestFleetCreateRefusesAVersionWithoutAConfiguration(t *testing.T) {
+	fs, srv := newFakeServer(t)
+	orgAdminRoutes(fs)
+	if _, _, err := runCLI(t, srv.URL, "fleet", "create", "new", "--config-version", "2", "--yes"); err == nil || !strings.Contains(err.Error(), "--config-version needs --config-id") || len(fs.writes()) != 0 {
+		t.Fatalf("want a refusal before any write: %v writes %+v", err, fs.writes())
 	}
 }

@@ -66,9 +66,9 @@ func newFleetCreateCmd() *cobra.Command {
 		Use:   "create <name>",
 		Short: "Create a fleet, optionally running a configuration version",
 		Example: `  o2 fleet create edge --yes
-  o2 fleet create edge --config edge-otel --config-version 2 --settings-file overrides.json --yes`,
+  o2 fleet create edge --config-id edge-otel --config-version 2 --settings-file overrides.json --yes`,
 		Args: cobra.ExactArgs(1),
-		RunE: func(cmd *cobra.Command, args []string) error { return runFleetCreate(args[0], t, yes) },
+		RunE: func(cmd *cobra.Command, args []string) error { return runFleetCreate(cmd, args[0], t, yes) },
 	}
 	addFleetTargetFlags(cmd, t)
 	addYesFlag(cmd, &yes, "creating the fleet")
@@ -84,7 +84,7 @@ func newFleetUpdateCmd() *cobra.Command {
 		Short: "Rename a fleet, replace its overrides, or roll it to a configuration version",
 		Long:  longFleetUpdate,
 		Example: `  o2 fleet update edge --name edge-eu --yes
-  o2 fleet update edge --config edge-otel --yes`,
+  o2 fleet update edge --config-id edge-otel --yes`,
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error { return runFleetUpdate(cmd, args[0], rename, t, yes) },
 	}
@@ -108,8 +108,9 @@ func newFleetDeleteCmd() *cobra.Command {
 }
 
 func addFleetTargetFlags(cmd *cobra.Command, t *fleetTarget) {
-	cmd.Flags().StringVar(&t.config, "config", "", "ID of the configuration the fleet runs; setting it starts a rollout")
-	cmd.Flags().Int64Var(&t.version, "config-version", 0, "with --config: the version to run (default: its latest)")
+	// Not --config, which would shadow the global flag naming the CLI's config file.
+	cmd.Flags().StringVar(&t.config, "config-id", "", "ID of the configuration the fleet runs; setting it starts a rollout")
+	cmd.Flags().Int64Var(&t.version, "config-version", 0, "with --config-id: the version to run (default: its latest)")
 	cmd.Flags().StringVar(&t.settingsFile, "settings-file", "", "JSON or YAML of the fleet's overrides, replacing all of them; a field left out inherits the organization default")
 }
 
@@ -375,7 +376,10 @@ func runFleetGet(ref string) error {
 	return nil
 }
 
-func runFleetCreate(name string, t *fleetTarget, yes bool) error {
+func runFleetCreate(cmd *cobra.Command, name string, t *fleetTarget, yes bool) error {
+	if err := t.check(cmd); err != nil {
+		return err
+	}
 	settings, err := t.settings()
 	if err != nil {
 		return err
@@ -399,10 +403,10 @@ func runFleetCreate(name string, t *fleetTarget, yes bool) error {
 
 func runFleetUpdate(cmd *cobra.Command, ref, rename string, t *fleetTarget, yes bool) error {
 	if rename == "" && t.config == "" && t.settingsFile == "" {
-		return errors.New("give --name, --config or --settings-file")
+		return errors.New("give --name, --config-id or --settings-file")
 	}
-	if cmd.Flags().Changed("config-version") && t.config == "" {
-		return errors.New("--config-version needs --config")
+	if err := t.check(cmd); err != nil {
+		return err
 	}
 	settings, err := t.settings()
 	if err != nil {
@@ -458,6 +462,14 @@ func applyFleetTarget(ctx context.Context, s *session, id, name string, t *fleet
 		return fleetFail(err, fmt.Sprintf("roll fleet %s to %s version %d", name, t.config, version))
 	}
 	output.PrintSuccess(fmt.Sprintf("Fleet '%s' runs %s version %d; the server rolls it out", name, t.config, version))
+	return nil
+}
+
+// check refuses a --config-version that has no --config-id to apply to
+func (t *fleetTarget) check(cmd *cobra.Command) error {
+	if cmd.Flags().Changed("config-version") && t.config == "" {
+		return errors.New("--config-version needs --config-id")
+	}
 	return nil
 }
 

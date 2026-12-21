@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 	"strings"
 
 	"github.com/openobserve/o2-cli/v2/internal/output"
@@ -40,13 +41,10 @@ func (t *tokenOutput) check() error {
 	if t.show && t.file != "" {
 		return errors.New("pass --show-token or --token-file, not both")
 	}
-	if t.file == "" || t.force {
+	if t.file == "" {
 		return nil
 	}
-	if _, err := os.Lstat(t.file); err == nil {
-		return fmt.Errorf("%s exists; pass --force to overwrite it", t.file)
-	}
-	return nil
+	return checkOutputFile(t.file, t.force)
 }
 
 // emitToken prints the token with --show-token, writes it with --token-file, and otherwise says it was withheld
@@ -59,6 +57,37 @@ func emitToken(t *tokenOutput, token string) error {
 		return writeTokenFile(t.file, token, t.force)
 	}
 	output.PrintInfo("token withheld; pass --show-token or --token-file")
+	return nil
+}
+
+// checkOutputFile fails, before a credential is minted or rotated, when path could not be written afterwards
+func checkOutputFile(path string, force bool) error {
+	_, err := os.Lstat(path)
+	switch {
+	case err == nil && !force:
+		return fmt.Errorf("%s exists; pass --force to overwrite it", path)
+	case err == nil:
+		var info os.FileInfo
+		if info, err = os.Stat(path); err == nil && !info.Mode().IsRegular() {
+			return fmt.Errorf("cannot write %s: it is not a regular file", path)
+		}
+		if err == nil {
+			var f *os.File
+			if f, err = os.OpenFile(path, os.O_WRONLY, 0); err == nil {
+				err = f.Close()
+			}
+		}
+	case errors.Is(err, os.ErrNotExist):
+		// The probe stands in for the file, so a missing or read-only directory is found before the server is asked.
+		var f *os.File
+		if f, err = os.CreateTemp(filepath.Dir(path), ".o2-probe-*"); err == nil {
+			_ = f.Close()
+			err = os.Remove(f.Name())
+		}
+	}
+	if err != nil {
+		return fmt.Errorf("cannot write %s: %w", path, err)
+	}
 	return nil
 }
 

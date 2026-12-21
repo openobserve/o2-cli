@@ -3,7 +3,6 @@ package commands
 import (
 	"errors"
 	"fmt"
-	"strings"
 
 	"github.com/openobserve/o2-cli/v2/internal/output"
 	"github.com/openobserve/o2-k8s-operator/v2/pkg/openobserve"
@@ -55,7 +54,7 @@ func (e *exporter) compositeAlerts(only string) ([]exportedObject, error) {
 	return out, nil
 }
 
-// typedAlerts lists the alerts of --folder, or of the organization folder by folder when the organization-wide list is refused
+// typedAlerts lists the alerts of --folder, or the organization-wide list, unless refused, merged with every folder's
 func (e *exporter) typedAlerts() ([]openobserve.TypedAlert, error) {
 	if e.opts.folder != "" {
 		folderID, err := requireFolderID(e.ctx, e.client, e.org, "alerts", e.opts.folder)
@@ -65,9 +64,10 @@ func (e *exporter) typedAlerts() ([]openobserve.TypedAlert, error) {
 		return e.client.ListTypedAlerts(e.ctx, e.org, folderID)
 	}
 	list, err := e.client.ListTypedAlerts(e.ctx, e.org, "")
-	if err == nil || !isRefused(err) {
-		return list, err
+	if err != nil && !isRefused(err) {
+		return nil, err
 	}
+	// The organization-wide list omits alerts reachable only through a folder grant.
 	folders, err := e.client.ListFolders(e.ctx, e.org, "alerts")
 	if err != nil {
 		return nil, fmt.Errorf("listing alert folders: %w", err)
@@ -77,6 +77,12 @@ func (e *exporter) typedAlerts() ([]openobserve.TypedAlert, error) {
 	}
 	seen := map[string]bool{}
 	var all []openobserve.TypedAlert
+	for _, a := range list {
+		if !seen[a.AlertID] {
+			seen[a.AlertID] = true
+			all = append(all, a)
+		}
+	}
 	for _, f := range folders {
 		got, err := e.client.ListTypedAlerts(e.ctx, e.org, f.FolderID)
 		if err != nil {
@@ -181,11 +187,6 @@ func skipFeatureOff(k crdKind, err error, explicit bool) error {
 		return nil
 	}
 	return err
-}
-
-// explicitKinds reports whether --kind was given, rather than the default kinds
-func explicitKinds(kinds []string) bool {
-	return strings.Join(kinds, ",") != strings.Join(allKindNames(), ",")
 }
 
 // allKindNames are the kinds a plain export writes: every kind but those exported only when named

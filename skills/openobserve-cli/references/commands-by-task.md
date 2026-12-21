@@ -265,7 +265,7 @@ o2 fleet config validate -f collector.yaml                     # exit 1 on an er
 o2 fleet config create edge-otel -f collector.yaml --yes
 o2 fleet config publish edge-otel -f collector.yaml --message v1 --yes
 o2 fleet config get edge-otel --yaml                          # recognised credentials shown as REDACTED_BY_O2_EXPORT; review before sharing
-o2 fleet create edge --config edge-otel --yes
+o2 fleet create edge --config-id edge-otel --yes
 o2 fleet token create edge-hosts --fleet edge --token-file edge.token --yes
 o2 fleet token revoke 3NjlOvysWViGy1IJKOy24U35wPO --yes
 o2 fleet settings set -f fleet-settings.json --yes

@@ -556,3 +556,27 @@ func TestServiceAccountGetRefusesAMaskedToken(t *testing.T) {
 		t.Fatalf("a masked token must not be printed as one: %v %q %q", err, stdout, stderr)
 	}
 }
+
+func TestRotateTokenChecksTheOutputPathBeforeRotating(t *testing.T) {
+	dir := t.TempDir()
+	readOnly := filepath.Join(dir, "ro")
+	if err := os.Mkdir(readOnly, 0o500); err != nil {
+		t.Fatal(err)
+	}
+	for _, args := range [][]string{
+		{"--token-file", filepath.Join(dir, "missing", "ci.token")},
+		{"--token-file", dir, "--force"},
+		{"--secret-yaml", filepath.Join(dir, "missing", "ci.yaml")},
+		{"--token-file", filepath.Join(readOnly, "ci.token")},
+	} {
+		if os.Geteuid() == 0 && strings.HasPrefix(args[1], readOnly) {
+			continue
+		}
+		fs, srv := newFakeServer(t)
+		identityRoutes(fs, "enterprise")
+		full := append([]string{"service-account", "rotate-token", "ci@example.com", "--yes"}, args...)
+		if _, stderr, err := runCLI(t, srv.URL, full...); err == nil || !strings.Contains(stderr, "cannot write") || len(fs.requests) != 0 {
+			t.Fatalf("%v: the rotation must be refused before any request: %v %s requests %+v", args, err, stderr, fs.requests)
+		}
+	}
+}

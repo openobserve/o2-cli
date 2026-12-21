@@ -130,6 +130,38 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `test/e2e/remote.sh` deletes nothing when it stops before its preflight has
   passed; before, a run that found objects with its prefix already on the
   server, and aborted to leave them alone, deleted them in its teardown.
+- **`o2 fleet create` and `update` name the configuration with `--config-id`.**
+  Their `--config` hid the global `--config` (the CLI's config file), so
+  `o2 --config stage.yaml fleet create edge` used the default connection and
+  tried to roll the fleet to a configuration named `stage.yaml`. `fleet create`
+  now refuses `--config-version` without `--config-id`, as `update` does.
+- **`o2 apply` creates same-name alerts of different folders.** When the files
+  hold an alert name in more than one folder, each document matches only the
+  alert in its own folder; before, the second moved the first one's alert.
+- **`o2 export` includes alerts and composite alerts visible only through a
+  folder.** The organization-wide list is merged with every folder's, and a
+  folder that cannot be listed fails the export instead of leaving its alerts
+  out.
+- **References follow collision suffixes.** When two names map to the same
+  `metadata.name` (`ops_a` and `ops-a`), `teamRef`, `patternRef` and
+  `fleetConfigRef` name the document of the object they mean; a suffixed or
+  cut name never ends in a hyphen, and stays within 63 characters.
+- **Token delivery is checked before a credential is minted or rotated.**
+  `--token-file` and `--secret-yaml` paths in a missing or read-only directory,
+  or naming a directory or other non-regular file, are refused before any
+  request.
+- **`o2 export --dir DIR` makes an existing file mode 0600** when it overwrites it.
+- **`o2 diff` and `o2 apply` see a changed JSON type**: two values present on
+  both sides differ when their types do (`0` and `false`); a field one side
+  leaves out still equals a zero value.
+- **`o2 folder get --by-id -o crd`** matches only the ID, and `-o json` and
+  `-o yaml` show the folder's `type`.
+- **Prometheus `for:` keeps milliseconds** (`500ms`, `1s500ms`), from files and
+  from the Prometheus rules API.
+- **`o2 export --kind KINDS` naming exactly the default kinds** fails on a kind the
+  server lacks, like any other `--kind`; only a plain export skips it. The
+  help says which kinds a plain export leaves out and that listing incident
+  integrations creates the default one.
 
 ### Security
 

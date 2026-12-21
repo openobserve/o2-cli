@@ -224,7 +224,11 @@ Use a service account with the narrowest role that works; its token goes in
   `publish` refuse a file that still holds one.
 - `o2 export --kind org-settings` (and the other org kinds) writes
   `managementPolicy: Observe`; apply then only compares. Change it to `Enforce`
-  to write, and apply with `--yes`.
+  to write, and apply with `--yes`. A plain `o2 export` leaves out identity,
+  org-wide, fleet and incident-integration kinds; name them with `--kind`, and
+  note that listing incident integrations creates the `default` one.
+- `o2 fleet create` and `update` take the configuration as `--config-id`; the
+  global `--config` is always the CLI's config file.
 - `fleet list` makes the server create the built-in `default` fleet, and
   `alert calibration get` creates the config with defaults, on first use.
 

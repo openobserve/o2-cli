@@ -889,7 +889,7 @@ func (e *exporter) oncallTeam(t openobserve.OncallTeam) (exportedObject, error) 
 	}
 	spec, notes := openobserve.OncallTeamSpecFromServer(t, members, sched, policy, channel)
 	spec.ConfigRef = e.configRef()
-	return exportedObject{kind: kindOf("oncall-team"), name: t.Name, spec: spec, notes: notes}, nil
+	return exportedObject{kind: kindOf("oncall-team"), name: t.Name, key: t.Name, spec: spec, notes: notes}, nil
 }
 
 // oncallTeams exports the organization's teams, or the one named or numbered only
@@ -934,7 +934,7 @@ func (e *exporter) oncallOwnershipRules() ([]exportedObject, error) {
 		}
 		ref := ""
 		if team != "" && e.exporting("oncall-team") {
-			ref = crdResourceName(kindOf("oncall-team"), team)
+			ref = e.resourceName("oncall-team", team)
 		}
 		spec := openobserve.OncallOwnershipRuleSpecFromServer(r, ref)
 		spec.ConfigRef = e.configRef()

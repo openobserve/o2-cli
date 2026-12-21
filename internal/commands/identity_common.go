@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"os"
 	"regexp"
 	"sort"
 	"strings"
@@ -77,10 +76,7 @@ func (s *secretYAML) check(tok *tokenOutput) error {
 	if s.file == tok.file {
 		return errors.New("--secret-yaml and --token-file must name different files")
 	}
-	if _, err := os.Lstat(s.file); err == nil && !tok.force {
-		return fmt.Errorf("%s exists; pass --force to overwrite it", s.file)
-	}
-	return nil
+	return checkOutputFile(s.file, tok.force)
 }
 
 // write renders the Secret an OpenObserveConfig with credentialsSecretRef.key token reads

@@ -2,8 +2,12 @@ package commands
 
 import (
 	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"regexp"
 	"strings"
 	"testing"
+	"time"
 )
 
 // TestCRDFilesKeepCamelCaseFields guards against decoding CRDs with yaml.v3, which ignores the API types' JSON tags
@@ -109,5 +113,38 @@ func TestImportPrometheusDisabled(t *testing.T) {
 		if body.Enabled != enabled {
 			t.Fatalf("enabled = %v in payload, want %v: %s", body.Enabled, enabled, payload)
 		}
+	}
+}
+
+func TestK8sNamesNeverEndInAHyphen(t *testing.T) {
+	long := strings.Repeat("a", 62) + "_b"
+	valid := regexp.MustCompile(`^[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?$`)
+	if n := toK8sName(long); !valid.MatchString(n) {
+		t.Fatalf("toK8sName(%q) = %q, not a Kubernetes name", long, n)
+	}
+	names := newResourceNames()
+	for i := 0; i < 3; i++ {
+		if n := names.fresh(kindOf("alert"), strings.Repeat("a", 61)+"_b"); !valid.MatchString(n) {
+			t.Fatalf("collision name %q is not a Kubernetes name", n)
+		}
+	}
+	if crd := buildK8sAlertCRD(importableRule{Name: "!!!"}, "s", "", "c", "", "", nil); !valid.MatchString(crd.Metadata.Name) {
+		t.Fatalf("a rule name with no usable characters gave metadata.name %q", crd.Metadata.Name)
+	}
+}
+
+func TestPrometheusPendingDurationsKeepMilliseconds(t *testing.T) {
+	for in, want := range map[string]string{"500ms": "500ms", "1s500ms": "1s500ms", "1h30m": "1h30m", "90s": "1m30s"} {
+		if got := formatPrometheusDuration(parsePrometheusDuration(in)); got != want {
+			t.Fatalf("for %s became %s, want %s", in, got, want)
+		}
+	}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte(`{"status":"success","data":{"groups":[{"name":"g","rules":[{"type":"alerting","name":"r","query":"up == 0","duration":1.5}]}]}}`))
+	}))
+	defer srv.Close()
+	rules, err := loadPrometheusRulesFromAPI(srv.URL)
+	if err != nil || len(rules) != 1 || rules[0].ForDuration != 1500*time.Millisecond {
+		t.Fatalf("an API duration of 1.5 seconds: %v %+v", err, rules)
 	}
 }
