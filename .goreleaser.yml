@@ -72,7 +72,8 @@ homebrew_casks:
       owner: openobserve
       name: homebrew-tap
       branch: 'o2-{{ .Version }}'
-      token: '{{ envOrDefault "HOMEBREW_TAP_TOKEN" "" }}'
+      # Repository tokens are templated without envOrDefault; this is read only when skip_upload is false, which needs the token set.
+      token: '{{ .Env.HOMEBREW_TAP_TOKEN }}'
       pull_request:
         enabled: true
         base:
