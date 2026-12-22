@@ -3,8 +3,9 @@
 # Environment: O2_E2E_ENDPOINT, O2_E2E_ORG, O2_E2E_USERNAME, O2_E2E_PASSWORD (required);
 #   O2_E2E_ALLOW_OSS=1 also accepts an open-source server (to try the harness locally).
 # Safety, enforced below: every object is named with a per-run prefix and created disabled, a preflight
-# aborts on a prefix collision or a listing that fails, teardown deletes only prefixed objects of the types the
-# preflight listed and only once it has passed, and the non-prefixed objects must be identical before and after the run.
+# aborts on a prefix collision or a listing that fails, every object the run creates is recorded by its server ID in
+# the run's ledger, teardown deletes only those (remote-ledger.sh), and the other objects must be identical before and
+# after the run.
 set -euo pipefail
 set +x
 
@@ -57,7 +58,8 @@ curl_cfg() {
 api_status=0
 api() {
   local method="$1" path="$2" body="${3:-}" out="${work}/api.out" tries=0
-  local args=(-sS -X "$method" -o "$out" -w '%{http_code}' -K - "${base}${path}")
+  # --globoff keeps curl from reading [] or {} in a path as a URL pattern.
+  local args=(-sS -g -X "$method" -o "$out" -w '%{http_code}' -K - "${base}${path}")
   [[ -n "$body" ]] && args+=(-H 'Content-Type: application/json' --data-binary "@${body}")
   local rc
   while :; do
@@ -85,23 +87,30 @@ api() {
   [[ "$api_status" =~ ^[23][0-9][0-9]$ ]]
 }
 
-# --- Prefix guard: the only way the harness deletes anything on the server.
+# --- Prefix guard: a name the run gives must start with the run's prefix.
 guard() {
-  [[ -n "$1" && "$1" == "${P}"* ]] || { echo "SAFETY: refusing to delete '$1', which does not start with ${P}" >&2; return 1; }
+  [[ -n "$1" && "$1" == "${P}"* ]] || { echo "SAFETY: refusing '$1', which does not start with ${P}" >&2; return 1; }
 }
-del() {
-  local name="$1" path="$2"
-  guard "$name" || return 1
-  if api DELETE "$path" >/dev/null; then echo "        swept ${name}"; else echo "        could not delete ${name} (HTTP ${api_status})"; fi
-}
+
+# shellcheck source=test/e2e/remote-ledger.sh
+source "${here}/remote-ledger.sh"
+
+# items(LIST): the elements of LIST, failing when the reply has no such array, which an optional .list[]? would read as empty
+inventory_jq='def items(f): if (f | type) == "array" then f[] else error("no list") end;'
 
 # --- Snapshot: one "type<TAB>name" line per object, sorted, for every type the run touches.
 # A server without the API (404, or 403 saying it is not supported or blocked) is <unsupported>; any other failure is <HTTP>.
 list_names() {
   local type="$1" path="$2" filter="$3"
-  local body
+  local body names
   if body="$(api GET "$path")"; then
-    jq -r "$filter" <<<"$body" | sed "s/^/${type}\t/"
+    # An empty or unreadable reply, a reply without its list, or a filter that finds the list incomplete, could hide a ${P}* object,
+    # so it counts as failed.
+    if ! names="$(one_doc "${inventory_jq} ${filter}" <<<"$body")"; then
+      printf '%s\t<HTTP %s: incomplete or unreadable list>\n' "$type" "$(cat "${work}/api.status")"
+      return
+    fi
+    [[ -z "$names" ]] || sed "s/^/${type}\t/" <<<"$names"
     return
   fi
   api_status="$(cat "${work}/api.status")"
@@ -111,7 +120,7 @@ list_names() {
     printf '%s\t<HTTP %s>\n' "$type" "$api_status"
   fi
 }
-# listed TYPE...: every TYPE was inventoried by the preflight, so a ${P}* object of it can only be the run's
+# listed TYPE...: every TYPE was listed by the preflight, so the server offers its API
 listed() {
   local t
   for t in "$@"; do
@@ -121,40 +130,42 @@ listed() {
 }
 snapshot() {
   {
-    list_names alert "/api/v2/${org}/alerts" '.list[]?.name'
-    list_names folder_alerts "/api/v2/${org}/folders/alerts" '.list[]?.name'
-    list_names folder_dashboards "/api/v2/${org}/folders/dashboards" '.list[]?.name'
-    list_names folder_reports "/api/v2/${org}/folders/reports" '.list[]?.name'
+    list_names alert "/api/v2/${org}/alerts" 'items(.list).name'
+    list_names folder_alerts "/api/v2/${org}/folders/alerts" 'items(.list).name'
+    list_names folder_dashboards "/api/v2/${org}/folders/dashboards" 'items(.list).name'
+    list_names folder_reports "/api/v2/${org}/folders/reports" 'items(.list).name'
     local fid
     for fid in $(api GET "/api/v2/${org}/folders/dashboards" | jq -r '.list[]?.folderId'); do
-      list_names dashboard "/api/${org}/dashboards?folder=${fid}" '.dashboards[]?.title'
+      list_names dashboard "/api/${org}/dashboards?folder=${fid}" 'items(.dashboards).title'
     done
-    list_names function "/api/${org}/functions" '.list[]?.name'
-    list_names template "/api/${org}/alerts/templates" 'if type == "array" then .[].name else .list[]?.name end'
-    list_names destination "/api/${org}/alerts/destinations" 'if type == "array" then .[].name else .list[]?.name end'
-    list_names destination_pipeline "/api/${org}/alerts/destinations?module=pipeline" 'if type == "array" then .[].name else .list[]?.name end'
-    list_names pipeline "/api/${org}/pipelines" '.list[]?.name'
-    list_names saved_view "/api/${org}/savedviews" '.views[]?.view_name'
-    list_names report "/api/v2/${org}/reports" '.[]?.name'
-    list_names slo "/api/${org}/slos" '.list[]?.name'
-    list_names folder_synthetics "/api/v2/${org}/folders/synthetics" '.list[]?.name'
-    list_names synthetic "/api/${org}/synthetics?page=0&page_size=1000" '.checks[]?.name'
+    list_names function "/api/${org}/functions" 'items(.list).name'
+    list_names template "/api/${org}/alerts/templates" 'if type == "array" then .[].name else items(.list).name end'
+    list_names destination "/api/${org}/alerts/destinations" 'if type == "array" then .[].name else items(.list).name end'
+    list_names destination_pipeline "/api/${org}/alerts/destinations?module=pipeline" 'if type == "array" then .[].name else items(.list).name end'
+    list_names pipeline "/api/${org}/pipelines" 'items(.list).name'
+    list_names saved_view "/api/${org}/savedviews" 'items(.views).view_name'
+    list_names report "/api/v2/${org}/reports" 'items(.).name'
+    list_names slo "/api/${org}/slos" 'items(.list).name'
+    list_names folder_synthetics "/api/v2/${org}/folders/synthetics" 'items(.list).name'
+    list_names synthetic "/api/${org}/synthetics?page=0&page_size=1000" 'items(.checks).name'
+    # Status pages exist only with synthetics on; a page's custom domains go with it, so only pages are listed.
+    list_names status_page "/api/${org}/status_pages" "${status_pages_jq} | .[].name"
     # Enterprise kinds count as empty on open source, which has no such routes; incident integrations are never listed.
     if [[ "${has_ent:-}" == 1 ]]; then
-      list_names anomaly "/api/${org}/anomaly_detection" '.[]?.name'
-      list_names downtime "/api/v2/${org}/downtimes" '.items[]?.name'
+      list_names anomaly "/api/${org}/anomaly_detection" 'items(.).name'
+      list_names downtime "/api/v2/${org}/downtimes" 'items(.items).name'
       # The server creates the default downtimes folder on first use; it is nobody's to delete.
-      list_names folder_downtimes "/api/v2/${org}/folders/downtimes" '.list[]? | select(.folderId != "default") | .name'
-      list_names regex_pattern "/api/${org}/re_patterns" '.patterns[]?.name'
-      list_names oncall_team "/api/${org}/oncall/teams" '.[]?.name'
+      list_names folder_downtimes "/api/v2/${org}/folders/downtimes" 'items(.list) | select(.folderId != "default") | .name'
+      list_names regex_pattern "/api/${org}/re_patterns" 'items(.patterns).name'
+      list_names oncall_team "/api/${org}/oncall/teams" 'items(.).name'
       # A rule has no name; its sorted dimension values stand in for one, and this run's rules claim service=<P>_...
-      list_names ownership_rule "/api/${org}/oncall/ownership" '.[]? | .dimensions | [.[]] | sort | join(",")'
+      list_names ownership_rule "/api/${org}/oncall/ownership" 'items(.) | .dimensions | [.[]] | sort | join(",")'
     fi
     local t
     # file_list and metadata hold the server's per-stream bookkeeping; trace_time_index_<name> is listed under <name> so it counts as that stream's.
     for t in logs metrics traces metadata file_list; do
       list_names "stream_${t}" "/api/${org}/streams?type=${t}&fetchSchema=false" \
-        '.list[]?.name | if startswith("trace_time_index_") then ltrimstr("trace_time_index_") + " (trace_time_index)" else . end'
+        'items(.list).name | if startswith("trace_time_index_") then ltrimstr("trace_time_index_") + " (trace_time_index)" else . end'
     done
   } | LC_ALL=C sort
 }
@@ -164,32 +175,18 @@ others() { awk -F'\t' 'index($2, "o2e2e_") != 1'; }
 concurrent() { awk -F'\t' -v p="$P" 'index($2, "o2e2e_") == 1 && index($2, p) != 1'; }
 counts() { cut -f1 "$1" | uniq -c | awk '{printf "%s=%s ", $2, $1}'; echo; }
 
-# --- Teardown: CLI deletes first, then a server-side sweep of prefixed objects only, then the snapshot assertion.
+# --- Teardown: the objects of the run's ledger, by ID, then the leftover report and the snapshot assertion.
 teardown() {
   local rc=$?
   set +e
-  # Before the preflight passes, a ${P}* object on the server may be someone else's, so nothing is deleted.
+  # Before the preflight passes, the run has created nothing, so nothing is deleted.
   if [[ "${owned:-0}" != 1 ]]; then
     echo "--- teardown skipped: the run stopped before its preflight passed, so it deleted nothing"
     rm -rf "$work"
     echo; echo "FAILED: stopped before the preflight passed (exit ${rc})"; exit 1
   fi
   echo "--- teardown"
-  if [[ -x "${o2:-}" ]]; then
-    listed alert && "$o2" alert composite delete "${P}_composite" >/dev/null 2>&1
-    listed slo && for s in "${P}_slo" "${P}_slo_raw"; do "$o2" slo delete "$s" >/dev/null 2>&1; done
-    listed synthetic && "$o2" synthetic delete "${P}_synthetic" >/dev/null 2>&1
-    listed pipeline && for p in "${P}_pipe_raw" "${P}_pipe_crd"; do "$o2" delete pipeline "$p" >/dev/null 2>&1; done
-    listed alert && for a in "${P}_alert_raw" "${P}_alert_crd" "${P}_prom"; do "$o2" delete alert "$a" >/dev/null 2>&1; done
-    listed function && for f in "${P}_fn_raw" "${P}_fn_crd"; do "$o2" delete function "$f" >/dev/null 2>&1; done
-    listed destination destination_pipeline && for d in "${P}_dst_raw" "${P}_dst_crd"; do "$o2" delete destination "$d" >/dev/null 2>&1; done
-    listed template && for t in "${P}_tpl_raw" "${P}_tpl_crd"; do "$o2" delete template "$t" >/dev/null 2>&1; done
-    listed saved_view && for v in "${P}_view_raw" "${P}_view_crd"; do "$o2" saved-view delete "$v" >/dev/null 2>&1; done
-    listed report && "$o2" report delete "${P}_report" >/dev/null 2>&1
-    listed stream_logs && for s in "${P}_stream_cli" "${P}_stream_crd"; do "$o2" stream delete "$s" --yes >/dev/null 2>&1; done
-    if [[ "${has_ent:-}" == 1 ]] && declare -F ent_cli_cleanup >/dev/null; then ent_cli_cleanup; fi
-  fi
-  sweep
+  ledger_sweep
   local after="${work}/after.tsv" leftovers
   for _ in 1 2 3 4 5; do
     snapshot >"$after"
@@ -198,6 +195,7 @@ teardown() {
     sleep 5
   done
   if [[ -n "$leftovers" ]]; then
+    # A leftover is reported, never deleted: only the ledger selects what is deleted.
     echo "FAIL    objects of this run are still on the server:"; sed 's/^/          /' <<<"$leftovers"; failed=$((failed + 1))
   else
     ok "teardown left no ${P}* object"
@@ -230,102 +228,6 @@ teardown() {
   echo "FAILED: ${failed} of $((passed + failed)) checks (exit ${rc})"; exit 1
 }
 
-sweep() {
-  local body id name folder t
-  listed pipeline && body="$(api GET "/api/${org}/pipelines")" && while IFS=$'\t' read -r id name; do
-    [[ "$name" == "${P}"* ]] && del "$name" "/api/${org}/pipelines/${id}"
-  done < <(jq -r '.list[]? | [.pipeline_id, .name] | @tsv' <<<"$body")
-  # Composites, then SLOs, go before alerts: the server refuses to delete an alert a composite or an SLO uses.
-  listed synthetic && body="$(api GET "/api/${org}/synthetics?page=0&page_size=1000")" && while IFS=$'\t' read -r id name folder; do
-    [[ "$name" == "${P}"* ]] && del "$name" "/api/${org}/synthetics/${id}?folder=${folder}"
-  done < <(jq -r '.checks[]? | [.id, .name, .folder_id] | @tsv' <<<"$body")
-  listed slo && body="$(api GET "/api/${org}/slos")" && while IFS=$'\t' read -r id name folder; do
-    [[ "$name" == "${P}"* ]] && del "$name" "/api/${org}/slos/${id}?folder=${folder}"
-  done < <(jq -r '.list[]? | [.id, .name, .folder_id] | @tsv' <<<"$body")
-  listed alert && body="$(api GET "/api/v2/${org}/alerts")" && while IFS=$'\t' read -r _ id name folder; do
-    [[ "$name" == "${P}"* ]] && del "$name" "/api/v2/${org}/alerts/${id}?folder=${folder}"
-  done < <(jq -r '.list[]? | [(if .alert_type == "composite" then 0 else 1 end), .alert_id, .name, .folder_id] | @tsv' <<<"$body" | sort -n)
-  listed report && body="$(api GET "/api/v2/${org}/reports")" && while IFS=$'\t' read -r id name; do
-    [[ "$name" == "${P}"* ]] && del "$name" "/api/v2/${org}/reports/${id}"
-  done < <(jq -r '.[]? | [.report_id, .name] | @tsv' <<<"$body")
-  listed saved_view && body="$(api GET "/api/${org}/savedviews")" && while IFS=$'\t' read -r id name; do
-    [[ "$name" == "${P}"* ]] && del "$name" "/api/${org}/savedviews/${id}"
-  done < <(jq -r '.views[]? | [.view_id, .view_name] | @tsv' <<<"$body")
-  listed folder_dashboards dashboard && body="$(api GET "/api/v2/${org}/folders/dashboards")" && for folder in $(jq -r '.list[]?.folderId' <<<"$body"); do
-    local dash
-    dash="$(api GET "/api/${org}/dashboards?folder=${folder}")" || continue
-    while IFS=$'\t' read -r id name; do
-      [[ "$name" == "${P}"* ]] && del "$name" "/api/${org}/dashboards/${id}?folder=${folder}"
-    done < <(jq -r '.dashboards[]? | [.dashboard_id, .title] | @tsv' <<<"$dash")
-  done
-  listed function && body="$(api GET "/api/${org}/functions")" && for name in $(jq -r '.list[]?.name' <<<"$body"); do
-    [[ "$name" == "${P}"* ]] && del "$name" "/api/${org}/functions/${name}"
-  done
-  listed destination destination_pipeline && body="$(api GET "/api/${org}/alerts/destinations")" && for name in $(jq -r 'if type == "array" then .[].name else .list[]?.name end' <<<"$body"); do
-    [[ "$name" == "${P}"* ]] && del "$name" "/api/${org}/alerts/destinations/${name}"
-  done
-  listed template && body="$(api GET "/api/${org}/alerts/templates")" && for name in $(jq -r 'if type == "array" then .[].name else .list[]?.name end' <<<"$body"); do
-    [[ "$name" == "${P}"* ]] && del "$name" "/api/${org}/alerts/templates/${name}"
-  done
-  sweep_enterprise
-  for t in alerts dashboards reports synthetics downtimes; do
-    listed "folder_${t}" && body="$(api GET "/api/v2/${org}/folders/${t}")" && while IFS=$'\t' read -r id name; do
-      [[ "$name" == "${P}"* ]] && del "$name" "/api/v2/${org}/folders/${t}/${id}"
-    done < <(jq -r '.list[]? | [.folderId, .name] | @tsv' <<<"$body")
-  done
-  for t in logs metrics traces metadata file_list; do
-    listed "stream_${t}" && body="$(api GET "/api/${org}/streams?type=${t}&fetchSchema=false")" && for name in $(jq -r '.list[]?.name' <<<"$body"); do
-      # The guard checks the traced stream's name for a trace_time_index_ entry, which must start with the run prefix.
-      [[ "$name" == "${P}"* || "$name" == "trace_time_index_${P}"* ]] && del "${name#trace_time_index_}" "/api/${org}/streams/${name}?type=${t}"
-    done
-  done
-  return 0
-}
-
-# sweep_enterprise deletes this run's Enterprise objects, prefix-guarded; integrations only by the IDs the run recorded.
-sweep_enterprise() {
-  local body id name status t assoc
-  [[ "${has_ent:-}" == 1 ]] || return 0
-  # Associations live only on the run's streams; removing them lets the run's patterns be deleted.
-  for t in logs metrics traces; do
-    listed "stream_${t}" || continue
-    body="$(api GET "/api/${org}/streams?type=${t}&fetchSchema=false")" || continue
-    while IFS=$'\t' read -r name assoc; do
-      guard "$name" || continue
-      printf '{"pattern_associations":{"add":[],"remove":%s}}' "$assoc" >"${work}/sweep-assoc.json"
-      if api PUT "/api/${org}/streams/${name}/settings?type=${t}" "${work}/sweep-assoc.json" >/dev/null; then echo "        swept the pattern associations of ${name}"; fi
-    done < <(jq -r --arg p "$P" '.list[]? | select((.name | startswith($p)) and ((.pattern_associations // []) | length > 0)) | [.name, (.pattern_associations | tojson)] | @tsv' <<<"$body")
-  done
-  listed regex_pattern && body="$(api GET "/api/${org}/re_patterns")" && while IFS=$'\t' read -r id name; do
-    [[ "$name" == "${P}"* ]] && del "$name" "/api/${org}/re_patterns/${id}"
-  done < <(jq -r '.patterns[]? | [.id, .name] | @tsv' <<<"$body")
-  # Rules go before teams; a rule of the run claims a value that starts with the prefix.
-  listed ownership_rule && body="$(api GET "/api/${org}/oncall/ownership")" && while IFS=$'\t' read -r id name; do
-    [[ "$name" == "${P}"* ]] && del "$name" "/api/${org}/oncall/ownership/${id}"
-  done < <(jq -r '.[]? | [.id, (.dimensions | [.[]] | sort | join(","))] | @tsv' <<<"$body")
-  listed oncall_team && body="$(api GET "/api/${org}/oncall/teams")" && while IFS=$'\t' read -r id name; do
-    [[ "$name" == "${P}"* ]] && del "$name" "/api/${org}/oncall/teams/${id}"
-  done < <(jq -r '.[]? | [.id, .name] | @tsv' <<<"$body")
-  listed downtime && body="$(api GET "/api/v2/${org}/downtimes")" && while IFS=$'\t' read -r id name status; do
-    [[ "$name" == "${P}"* ]] || continue
-    guard "$name" || continue
-    if [[ "$status" == active || "$status" == scheduled ]]; then api POST "/api/v2/${org}/downtimes/${id}/cancel" >/dev/null; fi
-    del "$name" "/api/v2/${org}/downtimes/${id}"
-  done < <(jq -r '.items[]? | [.id, .name, .status] | @tsv' <<<"$body")
-  listed anomaly && body="$(api GET "/api/${org}/anomaly_detection")" && while IFS=$'\t' read -r id name; do
-    [[ "$name" == "${P}"* ]] && del "$name" "/api/${org}/anomaly_detection/${id}"
-  done < <(jq -r '.[]? | [.anomaly_id, .name] | @tsv' <<<"$body")
-  if [[ -s "${work}/incident_ids" ]]; then
-    while IFS=$'\t' read -r name id; do
-      guard "$name" || continue
-      api GET "/api/v2/${org}/incidents/integrations/${id}/senders" >/dev/null
-      [[ "$api_status" == 404 ]] && continue
-      del "$name" "/api/v2/${org}/incidents/integrations/${id}"
-    done <"${work}/incident_ids"
-  fi
-  return 0
-}
-
 owned=0
 trap teardown EXIT
 
@@ -353,9 +255,10 @@ render() {
   fi
 }
 
+# check WHAT CMD...: runs CMD; last_ok tells recorded whether it succeeded
 check() {
   local what="$1"; shift
-  if "$@" >"${work}/out" 2>"${work}/err"; then ok "$what"; else bad "${what}: $(tail -n 3 "${work}/err")"; fi
+  if "$@" >"${work}/out" 2>"${work}/err"; then ok "$what"; last_ok=1; else bad "${what}: $(tail -n 3 "${work}/err")"; last_ok=0; fi
 }
 cleanjson() {
   local what="$1"; shift
@@ -397,9 +300,10 @@ fi
 if grep -q '<HTTP' "${work}/before.all.tsv"; then
   echo "SAFETY: listing failed for: $(grep '<HTTP' "${work}/before.all.tsv" | tr '\t\n' ' '); aborting before creating anything" >&2; exit 1
 fi
+: >"$ledger"
 owned=1
 if grep -q '<unsupported' "${work}/before.all.tsv"; then
-  echo "        not offered by this server, so never deleted: $(grep '<unsupported' "${work}/before.all.tsv" | cut -f1 | tr '\n' ' ')"
+  echo "        not offered by this server: $(grep '<unsupported' "${work}/before.all.tsv" | cut -f1 | tr '\n' ' ')"
 fi
 others <"${work}/before.all.tsv" >"${work}/before.tsv"
 echo "        before: $(counts "${work}/before.tsv")"
@@ -424,14 +328,37 @@ echo "--- seed streams of the run"
 now="$(($(date +%s) * 1000000))"
 printf '[{"level":"error","message":"o2 e2e","run":"%s"},{"level":"info","message":"o2 e2e","run":"%s"}]' "$P" "$P" >"${work}/logs.json"
 printf '[{"__name__":"%s_metric","__type__":"gauge","value":1,"_timestamp":%s,"run":"%s"}]' "$P" "$now" "$P" >"${work}/metric.json"
-check "ingest into ${P}_logs" api POST "/api/${org}/${P}_logs/_json" "${work}/logs.json"
-check "ingest into ${P}_logs2" api POST "/api/${org}/${P}_logs2/_json" "${work}/logs.json"
-check "ingest into ${P}_metric" api POST "/api/${org}/ingest/metrics/_json" "${work}/metric.json"
+# new_stream TYPE NAME: a complete listing, read just now, has no stream NAME, so an ingest that succeeds next is what creates it
+new_stream() {
+  local rows
+  if ! rows="$(ledger_rows "stream_$1")"; then
+    bad "stream ${2}: the ${1} streams could not be listed whole, so nothing is ingested into it"
+    return 1
+  fi
+  if awk -F'\t' -v n="$2" '$2 == n { found = 1 } END { exit !found }' <<<"$rows"; then
+    bad "stream ${2} exists although the preflight did not list it; it is not the run's, so nothing is ingested into it"
+    return 1
+  fi
+}
+if new_stream logs "${P}_logs"; then
+  check "ingest into ${P}_logs" api POST "/api/${org}/${P}_logs/_json" "${work}/logs.json"
+  recorded stream_logs "${P}_logs"
+fi
+if new_stream logs "${P}_logs2"; then
+  check "ingest into ${P}_logs2" api POST "/api/${org}/${P}_logs2/_json" "${work}/logs.json"
+  recorded stream_logs "${P}_logs2"
+fi
+if new_stream metrics "${P}_metric"; then
+  check "ingest into ${P}_metric" api POST "/api/${org}/ingest/metrics/_json" "${work}/metric.json"
+  recorded stream_metrics "${P}_metric"
+fi
 
 echo "--- templates"
 render template.json tpl.json; render template.yaml tpl1.yaml v1; render template.yaml tpl2.yaml v2
 check "template create (raw)" "$o2" create template -f "${work}/tpl.json"
+recorded template "${P}_tpl_raw"
 check "template create (CRD)" "$o2" template create -f "${work}/tpl1.yaml" --crd
+recorded template "${P}_tpl_crd"
 check "template get" "$o2" get template "${P}_tpl_crd" -o json
 check "template update (CRD)" "$o2" update template -f "${work}/tpl2.yaml" --crd
 server "template update reached the server" '(if type == "array" then . else .list end) | map(select(.name == ($p + "_tpl_crd")))[0].body | contains("v2")' "/api/${org}/alerts/templates"
@@ -439,7 +366,9 @@ server "template update reached the server" '(if type == "array" then . else .li
 echo "--- destinations"
 render destination.json dst.json; render destination.yaml dst1.yaml v1; render destination.yaml dst2.yaml v2
 check "destination create (raw)" "$o2" create destination -f "${work}/dst.json"
+recorded destination "${P}_dst_raw"
 check "destination create (CRD)" "$o2" destination create -f "${work}/dst1.yaml" --crd
+recorded destination "${P}_dst_crd"
 check "destination get" "$o2" destination get "${P}_dst_crd" -o json
 check "destination update (CRD)" "$o2" update destination -f "${work}/dst2.yaml" --crd
 server "destination update reached the server, URL is example.com" '(if type == "array" then . else .list end) | map(select(.name == ($p + "_dst_crd")))[0].url | startswith("https://example.com/") and endswith("/v2")' "/api/${org}/alerts/destinations"
@@ -447,7 +376,9 @@ server "destination update reached the server, URL is example.com" '(if type == 
 echo "--- functions"
 render function.json fn.json; render function.yaml fn1.yaml v1; render function.yaml fn2.yaml v2
 check "function create (raw)" "$o2" create function -f "${work}/fn.json"
+recorded function "${P}_fn_raw"
 check "function create (CRD)" "$o2" function create -f "${work}/fn1.yaml" --crd
+recorded function "${P}_fn_crd"
 echo '[{"message":"o2 e2e"}]' >"${work}/events.json"
 if [[ "$edition" == cloud ]]; then
   fails "function test is blocked on Cloud, and the CLI says so" "does not allow function test runs" "$o2" function test "${P}_fn_crd" --test-file "${work}/events.json"
@@ -464,7 +395,10 @@ server "the failed update created nothing" '.list | map(select(.name == ($p + "_
 echo "--- alerts (created disabled; the threshold cannot be reached by the run's two rows)"
 render alert.json alert.json; render alert.yaml alert1.yaml v1 "${P}_alerts_a"; render alert.yaml alert2.yaml v2 "${P}_alerts_b"
 check "alert create (raw) into a new folder" "$o2" create alert -f "${work}/alert.json" --folder "${P}_alerts_a"
+recorded folder_alerts "${P}_alerts_a"
+recorded alert "${P}_alert_raw"
 check "alert create (CRD)" "$o2" alert create -f "${work}/alert1.yaml" --crd
+recorded alert "${P}_alert_crd"
 a_raw="$(alert_json "${P}_alert_raw" || true)"; a_crd="$(alert_json "${P}_alert_crd" || true)"
 if [[ -n "$a_raw" && -n "$a_crd" ]] && jq -e '.enabled == false' <<<"$a_raw" >/dev/null && jq -e '.enabled == false' <<<"$a_crd" >/dev/null; then
   ok "both alerts exist on the server and are disabled"
@@ -474,6 +408,7 @@ fi
 crd_id="$(jq -r '.alert_id // empty' <<<"${a_crd:-null}")"
 check "alert get" "$o2" alert get "${P}_alert_crd" -o json
 check "alert folder create (move target)" "$o2" folder create "${P}_alerts_b" --type alerts
+recorded folder_alerts "${P}_alerts_b"
 check "alert update (CRD): new description and folder" "$o2" update alert -f "${work}/alert2.yaml" --crd
 a_crd2="$(alert_json "${P}_alert_crd" || true)"
 if jq -e --arg id "$crd_id" --arg f "${P}_alerts_b" '.alert_id == $id and .folder_name == $f and .enabled == false and (.description | contains("v2"))' <<<"${a_crd2:-null}" >/dev/null; then
@@ -489,7 +424,9 @@ server "alert is disabled again" ".list | map(select(.alert_id == \"${crd_id}\")
 echo "--- pipelines (created disabled; sources are the run's streams)"
 render pipeline.json pipe.json; render pipeline.yaml pipe1.yaml v1; render pipeline.yaml pipe2.yaml v2
 check "pipeline create (raw)" "$o2" create pipeline -f "${work}/pipe.json"
+recorded pipeline "${P}_pipe_raw"
 check "pipeline create (CRD, function node)" "$o2" pipeline create -f "${work}/pipe1.yaml" --crd
+recorded pipeline "${P}_pipe_crd"
 p_raw="$(pipeline_json "${P}_pipe_raw" || true)"; p_crd="$(pipeline_json "${P}_pipe_crd" || true)"
 if jq -e '.enabled == false' <<<"${p_raw:-null}" >/dev/null && jq -e '.enabled == false' <<<"${p_crd:-null}" >/dev/null; then
   ok "both pipelines exist and are disabled"
@@ -508,7 +445,10 @@ fails "deleting a function a pipeline uses names the pipeline" "${P}_pipe_crd" "
 echo "--- dashboards"
 render dashboard.json dash.json; render dashboard.yaml dash1.yaml v1 "${P}_dash_a"; render dashboard.yaml dash2.yaml v2 "${P}_dash_b"
 check "dashboard create (CRD) into a new folder" "$o2" create dashboard -f "${work}/dash1.yaml" --crd --folder "${P}_dash_a"
+recorded folder_dashboards "${P}_dash_a"
+recorded dashboard "${P}_dash_crd"
 check "dashboard create (raw) into the same folder" "$o2" dashboard create -f "${work}/dash.json" --folder "${P}_dash_a"
+recorded dashboard "${P}_dash_raw"
 d_json="$("$o2" list dashboard --folder "${P}_dash_a" -o json 2>/dev/null || true)"
 dash_id="$(jq -r --arg t "${P}_dash_crd" '.[]? | select(.title == $t) | .dashboard_id' <<<"${d_json:-[]}")"
 raw_id="$(jq -r --arg t "${P}_dash_raw" '.[]? | select(.title == $t) | .dashboard_id' <<<"${d_json:-[]}")"
@@ -516,6 +456,7 @@ if [[ -n "$dash_id" && -n "$raw_id" ]]; then
   ok "both dashboards listed in ${P}_dash_a"
   check "dashboard get" "$o2" dashboard get "$dash_id" -o json
   check "dashboard folder create (move target)" "$o2" folder create "${P}_dash_b" --type dashboards
+  recorded folder_dashboards "${P}_dash_b"
   check "dashboard update (CRD) with folder move" "$o2" update dashboard "$dash_id" -f "${work}/dash2.yaml" --crd
   moved="$("$o2" list dashboard --folder "${P}_dash_b" -o json 2>/dev/null || true)"
   if jq -e --arg id "$dash_id" '[.[]?.dashboard_id] | index($id)' <<<"${moved:-[]}" >/dev/null; then
@@ -537,9 +478,11 @@ fi
 
 echo "--- folders"
 check "folder create" "$o2" create folder "${P}_folder" --type dashboards --description "o2 e2e"
+recorded folder_dashboards "${P}_folder"
 fid="$("$o2" folder list --type dashboards -o json 2>/dev/null | jq -r --arg n "${P}_folder" '.[]? | select(.name == $n) | .folder_id' || true)"
 guard "${P}_folder" && [[ -n "$fid" ]] && ok "folder listed with ID ${fid}" || bad "folder ${P}_folder not listed"
 check "folder update (rename within the prefix)" "$o2" folder update "$fid" --type dashboards --name "${P}_folder_renamed"
+recorded folder_dashboards "${P}_folder_renamed"
 server "folder renamed, description kept" ".list | map(select(.folderId == \"${fid}\"))[0] | .name == (\$p + \"_folder_renamed\") and .description == \"o2 e2e\"" "/api/v2/${org}/folders/dashboards"
 check "folder delete" "$o2" delete folder "$fid" --type dashboards
 
@@ -567,9 +510,11 @@ jq '.description = "raw2"' "${work}/pipe.json" >"${work}/pipe-raw2.json"
 check "pipeline update (raw)" "$o2" update pipeline -f "${work}/pipe-raw2.json"
 server "raw pipeline update reached the server and stayed disabled" '.list | map(select(.name == ($p + "_pipe_raw")))[0] | .description == "raw2" and .enabled == false' "/api/${org}/pipelines"
 check "dashboard create (raw) for the raw update" "$o2" dashboard create -f "${work}/dash.json" --folder "${P}_dash_a"
+recorded dashboard "${P}_dash_raw"
 rdash="$("$o2" list dashboard --folder "${P}_dash_a" -o json 2>/dev/null | jq -r --arg t "${P}_dash_raw" '.[]? | select(.title == $t) | .dashboard_id' || true)"
 jq --arg t "${P}_dash_raw2" '.title = $t' "${work}/dash.json" >"${work}/dash-raw2.json"
 check "dashboard update (raw) with --folder move" "$o2" update dashboard "$rdash" -f "${work}/dash-raw2.json" --folder "${P}_dash_b"
+recorded dashboard "${P}_dash_raw2"
 moved="$("$o2" list dashboard --folder "${P}_dash_b" -o json 2>/dev/null || true)"
 if jq -e --arg id "$rdash" --arg t "${P}_dash_raw2" '.[]? | select(.dashboard_id == $id) | .title == $t' <<<"${moved:-[]}" >/dev/null; then
   ok "raw dashboard update kept ID ${rdash}, new title, moved to ${P}_dash_b"
@@ -600,13 +545,12 @@ if "$o2" alert references "${P}_alert_raw" -o json >"${work}/out" 2>"${work}/err
 else
   bad "alert references: $(tail -n 2 "${work}/err")"
 fi
-# The token is a credential, so only its presence is checked and nothing of it is printed.
-if "$o2" rum-token get -o json >"${work}/out" 2>"${work}/err" && jq -e '(.rum_token // "" | length) > 0' "${work}/out" >/dev/null; then
+# The token is a credential, so only its presence is checked, in a pipe: nothing of it is printed or written to a file.
+if "$o2" rum-token get -o json 2>"${work}/err" | jq -e '(.rum_token // "" | length) > 0' >/dev/null; then
   ok "rum-token get returns a token (not printed)"
 else
   bad "rum-token get: $(tail -n 1 "${work}/err")"
 fi
-rm -f "${work}/out"
 check "--max-rps 2 still lists" "$o2" list template --max-rps 2
 fails "--max-rps out of range" "from 0 to 10000" "$o2" list template --max-rps 20000
 
@@ -622,6 +566,7 @@ render composite.yaml composite.yaml v1 "${P}_alerts_a" "s/__RAW__/${raw_id}/"
 guard "${P}_composite" || exit 1
 { cat "${work}/alert2.yaml"; echo "---"; cat "${work}/composite.yaml"; } >"${work}/composite-bundle.yaml"
 check "composite create (CRD; one child by alertRef to the run's Alert document)" "$o2" alert composite create -f "${work}/composite-bundle.yaml" --crd
+recorded alert "${P}_composite"
 comp="$(alert_json "${P}_composite" || true)"
 comp_id="$(jq -r '.alert_id // empty' <<<"${comp:-null}")"
 if jq -e --arg f "${P}_alerts_a" '.alert_type == "composite" and .enabled == false and .folder_name == $f' <<<"${comp:-null}" >/dev/null; then
@@ -677,6 +622,8 @@ if [[ "$edition" == opensource && "$slo_probe" == 404 ]]; then
   guard "${P}_slo" || exit 1
   slo_created=1
   check "slo create (CRD) into a new folder" "$o2" slo create -f "${work}/slo1.yaml" --crd
+  recorded folder_alerts "${P}_slo_a"
+  recorded slo "${P}_slo"
   slo_id="$("$o2" slo list -o json 2>/dev/null | jq -r --arg n "${P}_slo" '.[]? | select(.name == $n) | .id')"
   server "the SLO is on the server, disabled, over the run's stream" ".list | map(select(.name == (\$p + \"_slo\")))[0] | .enabled == false and .config.source.query.stream == (\$p + \"_logs\")" "/api/${org}/slos"
   check "slo enable (the run's SLO; it has no alerts)" "$o2" slo enable "${P}_slo"
@@ -686,6 +633,7 @@ if [[ "$edition" == opensource && "$slo_probe" == 404 ]]; then
   check "slo update (CRD)" "$o2" slo update -f "${work}/slo2.yaml" --crd
   server "the SLO kept its ID and took the description" ".list | map(select(.name == (\$p + \"_slo\")))[0] | .id == \"${slo_id}\" and (.description | contains(\"v2\"))" "/api/${org}/slos"
   check "alerts folder of the run (SLO move target)" "$o2" folder create "${P}_slo_b" --type alerts
+  recorded folder_alerts "${P}_slo_b"
   check "slo move" "$o2" slo move "${P}_slo" --to-folder "${P}_slo_b"
   check "slo groups" "$o2" slo groups "${P}_slo"
   check "slo get -o crd" "$o2" slo get "${P}_slo" -o crd
@@ -701,6 +649,7 @@ if [[ "$edition" == opensource && "$slo_probe" == 404 ]]; then
   "$o2" slo get "${P}_slo" -o json 2>/dev/null | jq --arg n "${P}_slo_raw" '.name = $n | del(.id)' >"${work}/slo-raw.json"
   guard "${P}_slo_raw" || exit 1
   check "slo create (raw)" "$o2" slo create -f "${work}/slo-raw.json" --folder "${P}_slo_a"
+  recorded slo "${P}_slo_raw"
   check "slo delete (raw)" "$o2" slo delete "${P}_slo_raw"
   check "slo delete" "$o2" slo delete "${P}_slo"
   fails "slo get after delete" "not found" "$o2" slo get "${P}_slo"
@@ -722,43 +671,66 @@ fi
 check "synthetic list (read-only)" "$o2" synthetic list -o json
 if [[ -n "$syn_loc" ]]; then
   syn_pass="o2e2e-$(printf '%04x%04x' $((RANDOM)) $((RANDOM)))"
-  render synthetic.yaml syn1.yaml v1 "${P}_syn_a" "s/__LOC__/${syn_loc}/; s/__PASS__/${syn_pass}/"
+  # The rendered file keeps __PASS__; syn1_doc fills the password in with shell builtins on a pipe, so it is in no file
+  # and no process's arguments.
+  render synthetic.yaml syn1.yaml v1 "${P}_syn_a" "s/__LOC__/${syn_loc}/"
+  syn1_doc() { local doc; doc="$(<"${work}/syn1.yaml")"; printf '%s\n' "${doc//__PASS__/$syn_pass}"; }
+  # syn_server WHAT FILTER PATH: server for a GET of the check, whose reply may hold its password, so the reply file is removed at once
+  syn_server() { server "$@"; rm -f "${work}/api.out"; }
   guard "${P}_synthetic" || exit 1
-  check "synthetic create (CRD; credentials from the Secret document)" "$o2" synthetic create -f "${work}/syn1.yaml" --crd
+  check "synthetic create (CRD; credentials from the Secret document)" "$o2" synthetic create -f <(syn1_doc) --crd
+  recorded folder_synthetics "${P}_syn_a"
+  recorded synthetic "${P}_synthetic"
   syn_id="$("$o2" synthetic list -o json 2>/dev/null | jq -r --arg n "${P}_synthetic" '.[]? | select(.name == $n) | .id')"
-  server "the check is on the server, disabled, targeting example.com" ".enabled == false and (.target | startswith(\"https://example.com/\")) and .name == (\$p + \"_synthetic\") and .auth.type == \"basic\"" "/api/${org}/synthetics/${syn_id}"
-  stored_pw="$(api GET "/api/${org}/synthetics/${syn_id}" | jq -r '.auth.password // ""')"
-  if [[ "$stored_pw" == "$syn_pass" ]]; then syn_reads=clear; else syn_reads=redacted; echo "DIFF    synthetic: GET by ID does not return the password (it answers it redacted), so updates cannot keep a placeholder"; fi
+  syn_server "the check is on the server, disabled, targeting example.com" ".enabled == false and (.target | startswith(\"https://example.com/\")) and .name == (\$p + \"_synthetic\") and .auth.type == \"basic\"" "/api/${org}/synthetics/${syn_id}"
+  syn_reads=unknown
+  if stored_pw="$(api GET "/api/${org}/synthetics/${syn_id}" | jq -r '.auth.password // ""')"; then
+    if [[ "$stored_pw" == "$syn_pass" ]]; then syn_reads=clear; else syn_reads=redacted; echo "DIFF    synthetic: GET by ID does not return the password (it answers it redacted), so updates cannot keep a placeholder"; fi
+  else
+    bad "synthetic: the GET by ID that tells whether the password is returned failed (HTTP $(<"${work}/api.status")); the update steps are skipped"
+  fi
+  rm -f "${work}/api.out"
   unset stored_pw
   check "synthetic get -o json" "$o2" synthetic get "${P}_synthetic" -o json
-  if grep -q "$syn_pass" "${work}/out"; then bad "synthetic get printed the password"; else ok "synthetic get never prints the password"; fi
+  if [[ "$(<"${work}/out")" == *"$syn_pass"* ]]; then bad "synthetic get printed the password"; else ok "synthetic get never prints the password"; fi
   cp "${work}/out" "${work}/syn.json"
   jq '.description = "o2 e2e raw v2, disabled: never runs"' "${work}/syn.json" >"${work}/syn2.json"
   if [[ "$syn_reads" == clear ]]; then
     check "synthetic update (raw; the placeholder keeps the server's password)" "$o2" synthetic update "${P}_synthetic" -f "${work}/syn2.json"
-    server "the check kept its ID and password, took the description, stayed disabled" ".id == \"${syn_id}\" and .enabled == false and .auth.password == \"${syn_pass}\" and (.description | contains(\"raw v2\"))" "/api/${org}/synthetics/${syn_id}"
-  else
+    syn_server "the check kept its ID, took the description, stayed disabled" ".id == \"${syn_id}\" and .enabled == false and (.description | contains(\"raw v2\"))" "/api/${org}/synthetics/${syn_id}"
+    # The password is compared in the shell, never in a jq filter's arguments.
+    if ! stored_pw="$(api GET "/api/${org}/synthetics/${syn_id}" | jq -r '.auth.password // ""')"; then
+      bad "the check's password could not be read back (HTTP $(<"${work}/api.status"))"
+    elif [[ "$stored_pw" == "$syn_pass" ]]; then
+      ok "the check kept its password"
+    else
+      bad "the check lost its password"
+    fi
+    rm -f "${work}/api.out"
+    unset stored_pw
+  elif [[ "$syn_reads" == redacted ]]; then
     fails "synthetic update with a placeholder the server cannot fill is refused" "auth.password" "$o2" synthetic update "${P}_synthetic" -f "${work}/syn2.json"
   fi
   jq --arg n "${P}_synthetic_raw" '.name = $n | del(.id)' "${work}/syn.json" >"${work}/syn-raw.json"
   fails "synthetic create with a placeholder is refused before any request" "REDACTED_BY_O2_EXPORT" "$o2" synthetic create -f "${work}/syn-raw.json"
   check "synthetic disable (stays disabled)" "$o2" synthetic disable "${P}_synthetic"
-  server "the check is disabled" ".enabled == false" "/api/${org}/synthetics/${syn_id}"
+  syn_server "the check is disabled" ".enabled == false" "/api/${org}/synthetics/${syn_id}"
   check "synthetics folder of the run (move target)" "$o2" folder create "${P}_syn_b" --type synthetics
+  recorded folder_synthetics "${P}_syn_b"
   check "synthetic move" "$o2" synthetic move "${P}_synthetic" --to-folder "${P}_syn_b"
   check "synthetic list --folder ${P}_syn_b" "$o2" synthetic list --folder "${P}_syn_b" -o json
   if jq -e --arg id "$syn_id" '[.[].id] | index($id)' "${work}/out" >/dev/null; then ok "the moved check kept its ID ${syn_id}"; else bad "check ${syn_id} not in ${P}_syn_b"; fi
   check "synthetic get -o crd" "$o2" synthetic get "${P}_synthetic" -o crd
   cp "${work}/out" "${work}/syn-crd.yaml"
-  if grep -q "$syn_pass" "${work}/syn-crd.yaml" || ! grep -q "name: REDACTED_BY_O2_EXPORT" "${work}/syn-crd.yaml"; then bad "the exported check holds a credential or no placeholder"; else ok "the exported check names its Secret as a placeholder"; fi
+  if [[ "$(<"${work}/syn-crd.yaml")" == *"$syn_pass"* ]] || ! grep -q "name: REDACTED_BY_O2_EXPORT" "${work}/syn-crd.yaml"; then bad "the exported check holds a credential or no placeholder"; else ok "the exported check names its Secret as a placeholder"; fi
   check "diff of the exported check: exit 0" "$o2" diff -f "${work}/syn-crd.yaml" --crd
   ours_only "${work}/out"
   check "apply of the exported check changes nothing" "$o2" apply -f "${work}/syn-crd.yaml" --crd
   ours_only "${work}/out"
   if grep -q "^unchanged synthetic/${P}_synthetic" "${work}/out"; then ok "the check is unchanged"; else bad "synthetic apply: $(cat "${work}/out")"; fi
-  check "apply of the Secret file moves it back and sends the Secret's password" "$o2" apply -f "${work}/syn1.yaml" --crd
+  check "apply of the Secret file moves it back and sends the Secret's password" "$o2" apply -f <(syn1_doc) --crd
   ours_only "${work}/out"
-  server "the check is back in ${P}_syn_a with its ID, disabled" ".id == \"${syn_id}\" and .enabled == false" "/api/${org}/synthetics/${syn_id}"
+  syn_server "the check is back in ${P}_syn_a with its ID, disabled" ".id == \"${syn_id}\" and .enabled == false" "/api/${org}/synthetics/${syn_id}"
   check "synthetic delete" "$o2" synthetic delete "${P}_synthetic"
   fails "synthetic get after delete" "not found" "$o2" synthetic get "${P}_synthetic"
 else
@@ -778,6 +750,8 @@ echo "--- Prometheus rules"
 render rules.yaml rules.yaml
 check "import-prometheus --dry-run" "$o2" alert import-prometheus -f "${work}/rules.yaml" --destination "${P}_dst_raw" --dry-run
 check "import-prometheus --disabled into ${P}_prom_folder" "$o2" alert import-prometheus -f "${work}/rules.yaml" --destination "${P}_dst_raw" --folder "${P}_prom_folder" --stream "${P}_metric" --disabled
+recorded folder_alerts "${P}_prom_folder"
+recorded alert "${P}_prom"
 a_prom="$(alert_json "${P}_prom" || true)"
 if jq -e --arg f "${P}_prom_folder" '.enabled == false and .folder_name == $f' <<<"${a_prom:-null}" >/dev/null; then
   ok "imported alert ${P}_prom is disabled, in ${P}_prom_folder"
@@ -804,6 +778,7 @@ check "stream get (the run's stream)" "$o2" stream get "${P}_logs" -o json
 sname="${P}_stream_cli"
 guard "$sname" || exit 1
 check "stream create ${sname}" "$o2" stream create "$sname"
+recorded stream_logs "$sname"
 server "the stream exists, with default settings" '.name == ($p + "_stream_cli") and (.settings.full_text_search_keys | length) == 0' "/api/${org}/streams/${sname}/schema?type=logs"
 fails "stream create of an existing stream changes nothing" "already exists" "$o2" stream create "$sname"
 # Newer servers refuse a partition key that is also a full-text search field.
@@ -833,13 +808,16 @@ server "the stream still exists" '.name == ($p + "_stream_cli")' "/api/${org}/st
 guard "${P}_stream_crd" || exit 1
 sed -e "s/${sname}/${P}_stream_crd/" -e 's/name: logs-o2e2e-.*/name: o2e2e-stream-crd/' "${work}/stream5.yaml" >"${work}/stream-crd.yaml"
 check "stream create from a Stream CRD" "$o2" stream create -f "${work}/stream-crd.yaml" --crd
+recorded stream_logs "${P}_stream_crd"
 server "the CRD stream has the file's settings" '.settings.data_retention == 5 and .settings.full_text_search_keys == ["message"]' "/api/${org}/streams/${P}_stream_crd/schema?type=logs"
 fails "stream get of a missing stream" "not found" "$o2" stream get "${P}_nostream"
 
 echo "--- saved views (only the run's)"
 render savedview.json view.json v1; render savedview.json view2.json v2; render savedview.yaml view1.yaml v1; render savedview.yaml view2.yaml v2
 check "saved-view create (raw)" "$o2" saved-view create -f "${work}/view.json"
+recorded saved_view "${P}_view_raw"
 check "saved-view create (CRD, traces)" "$o2" saved-view create -f "${work}/view1.yaml" --crd
+recorded saved_view "${P}_view_crd"
 fails "saved-view create of a taken name" "already exists" "$o2" saved-view create -f "${work}/view.json"
 view_id="$(api GET "/api/${org}/savedviews" | jq -r --arg n "${P}_view_raw" '.views[]? | select(.view_name == $n) | .view_id')"
 [[ -n "$view_id" ]] && ok "raw view has ID ${view_id}" || bad "raw view not listed"
@@ -875,10 +853,12 @@ fi
 rm -f "${work}/out"
 jq --arg t "${P}_dash_rep" '.title = $t' "${work}/dash.json" >"${work}/dash-rep.json"
 check "dashboard for the report" "$o2" dashboard create -f "${work}/dash-rep.json" --folder "${P}_dash_a"
+recorded dashboard "${P}_dash_rep"
 rep_dash="$("$o2" list dashboard --folder "${P}_dash_a" -o json 2>/dev/null | jq -r --arg t "${P}_dash_rep" '.[]? | select(.title == $t) | .dashboard_id' | head -1)"
 rep_dfolder="$(api GET "/api/v2/${org}/folders/dashboards" | jq -r --arg n "${P}_dash_a" '.list[]? | select(.name == $n) | .folderId')"
 render report.json report.json v1 "" "s/__START__/$(($(date +%s) * 1000000 + 86400000000))/; s/__DASH__/${rep_dash}/; s/__DFOLDER__/${rep_dfolder}/"
 check "reports folder of the run" "$o2" folder create "${P}_reports" --type reports
+recorded folder_reports "${P}_reports"
 rc=0; "$o2" report create -f "${work}/report.json" --folder "${P}_reports" >"${work}/out" 2>"${work}/err" || rc=$?
 if [[ $rc -ne 0 ]] && grep -qE "Chrome|report user|SMTP|ENVs not set|blocked" "${work}/err"; then
   ok "the server refuses to save reports without its report setup: $(cut -c1-200 "${work}/err")"
@@ -886,6 +866,7 @@ elif [[ $rc -ne 0 ]]; then
   bad "report create: $(tail -n 2 "${work}/err")"
 else
   ok "report create: $(cut -c1-120 "${work}/err")"
+  record report "${P}_report"
   rep="$(api GET "/api/v2/${org}/reports" | jq -c --arg n "${P}_report" '[.[]? | select(.name == $n)] | first // empty')"
   rep_id="$(jq -r '.report_id // empty' <<<"${rep:-null}")"
   if jq -e --arg f "${P}_reports" '.enabled == false and .folder_name == $f' <<<"${rep:-null}" >/dev/null; then ok "the report is disabled, in ${P}_reports"; else bad "report on the server: $(jq -c '{enabled,folder_name}' <<<"${rep:-null}")"; fi
@@ -945,11 +926,20 @@ if grep -q "^unchanged alert/${P}_alert_crd" "${work}/out"; then ok "a second ap
 roundtrip() {
   local what="$1" name="$2" file="${work}/rt-${1}.yaml"
   guard "$name" || exit 1
-  if "$o2" get "$what" "$name" -o crd >"$file" 2>"${work}/err" && "$o2" delete "$what" "$name" >/dev/null 2>>"${work}/err" &&
-    "$o2" create "$what" -f "$file" --crd >/dev/null 2>>"${work}/err" && "$o2" diff -f "$file" --crd >"${work}/out" 2>>"${work}/err"; then
+  if ! { "$o2" get "$what" "$name" -o crd >"$file" 2>"${work}/err" && "$o2" delete "$what" "$name" >/dev/null 2>>"${work}/err"; }; then
+    bad "${what} ${name} round trip, get or delete: $(tail -n 2 "${work}/err")"
+    return 0
+  fi
+  if ! "$o2" create "$what" -f "$file" --crd >/dev/null 2>>"${work}/err"; then
+    bad "${what} ${name} round trip, create: $(tail -n 2 "${work}/err")"
+    return 0
+  fi
+  # The replacement is the run's from the moment its create succeeds, so it is recorded before anything else can fail.
+  record "$what" "$name"
+  if "$o2" diff -f "$file" --crd >"${work}/out" 2>>"${work}/err"; then
     ok "${what} ${name}: get -o crd, delete, create --crd, diff: no differences"
   else
-    bad "${what} ${name} round trip: $(tail -n 3 "${work}/out") $(tail -n 2 "${work}/err")"
+    bad "${what} ${name} round trip, diff: $(tail -n 3 "${work}/out") $(tail -n 2 "${work}/err")"
   fi
 }
 roundtrip pipeline "${P}_pipe_crd"
@@ -960,6 +950,7 @@ if jq -e --arg f "${P}_alerts_b" '.enabled == false and .folder_name == $f' <<<"
 fails "create from an export with a header placeholder is refused before any request" "still holds REDACTED_BY_O2_EXPORT" "$o2" create destination -f "$dst_file" --crd
 render dashboard.yaml dash-rt.yaml rt "${P}_dash_a"
 check "dashboard for the export round trip" "$o2" create dashboard -f "${work}/dash-rt.yaml" --crd
+recorded dashboard "${P}_dash_crd"
 check "export the run's dashboards (--folder)" "$o2" export --kind dashboard --folder "${P}_dash_a" --name-prefix "$P" --dir "${work}/dash-crds"
 dash_file="$(find "${work}/dash-crds/dashboards" -name '*.yaml' | head -1)"
 check "diff of the exported dashboard: exit 0" "$o2" diff -f "${dash_file:-/nonexistent}" --crd
@@ -967,6 +958,7 @@ ours_only "${work}/out"
 rt_id="$("$o2" list dashboard --folder "${P}_dash_a" -o json 2>/dev/null | jq -r --arg t "${P}_dash_crd" '.[]? | select(.title == $t) | .dashboard_id' | head -1)"
 check "dashboard delete (export round trip)" "$o2" delete dashboard "$rt_id"
 check "dashboard create from the export" "$o2" create dashboard -f "$dash_file" --crd
+recorded dashboard "${P}_dash_crd"
 check "diff of the recreated dashboard: exit 0" "$o2" diff -f "$dash_file" --crd
 rt_id="$("$o2" list dashboard --folder "${P}_dash_a" -o json 2>/dev/null | jq -r --arg t "${P}_dash_crd" '.[]? | select(.title == $t) | .dashboard_id' | head -1)"
 check "dashboard delete (recreated)" "$o2" delete dashboard "$rt_id"

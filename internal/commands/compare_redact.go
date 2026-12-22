@@ -140,6 +140,19 @@ func hiddenValue(v interface{}) interface{} {
 	return openobserve.SecretPlaceholder
 }
 
+// shownEndpoint is an endpoint as it may be printed: without user, password, query or fragment, or a placeholder when it does not parse
+func shownEndpoint(endpoint string) string {
+	u, err := neturl.Parse(endpoint)
+	if err != nil || u.Host == "" {
+		if strings.ContainsAny(endpoint, "@?#") {
+			return "(endpoint withheld: it does not parse as a URL)"
+		}
+		return endpoint
+	}
+	u.User, u.RawQuery, u.ForceQuery, u.Fragment, u.RawFragment = nil, "", false, "", ""
+	return u.String()
+}
+
 // redactURLs replaces URL passwords, token user names, credential query values and secret webhook paths in s
 func redactURLs(s string) string {
 	if !strings.Contains(s, "://") {

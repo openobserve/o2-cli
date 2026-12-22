@@ -6,7 +6,7 @@
 
 Manage [OpenObserve](https://openobserve.ai) from the command line: dashboards, alerts, alert templates,
 destinations, pipelines, functions, folders, streams, saved views, reports, composite alerts, SLOs, synthetic checks and
-organizations. `o2` talks to the OpenObserve HTTP API directly, so
+organizations, and read status pages, which the operator writes. `o2` talks to the OpenObserve HTTP API directly, so
 it suits ad-hoc work, scripts and CI jobs. For the same resources managed declaratively in Kubernetes, see the
 [OpenObserve Kubernetes operator](https://github.com/openobserve/o2-k8s-operator); `o2 create <resource> --crd` reads its
 resource files too.
@@ -31,7 +31,7 @@ source server; everything else works on both.
 curl -fsSL https://raw.githubusercontent.com/openobserve/o2-cli/main/install.sh | sh
 ```
 
-Set `VERSION=v2.0.3` to pin a release and `INSTALL_DIR` to install elsewhere.
+Set `VERSION=v2.1.0` to pin a release and `INSTALL_DIR` to install elsewhere.
 
 **Homebrew** (macOS, Linux):
 
@@ -159,8 +159,10 @@ release workflow refuses to release while that `replace` is there.
 `make e2e-remote` runs the same lifecycle against an existing Enterprise or Cloud organization, given
 `O2_E2E_ENDPOINT`, `O2_E2E_ORG`, `O2_E2E_USERNAME` and `O2_E2E_PASSWORD`. It is safe on a shared organization:
 every object it creates is named `o2e2e_<UTC time>_<random>...`, alerts and pipelines are created disabled and read
-only the run's own streams, destinations point at example.com, it aborts if the prefix is already taken, and its
-teardown deletes only prefixed objects and fails the run if anything else in the organization changed. Credentials
+only the run's own streams, destinations point at example.com, it aborts if the prefix is already taken, it records
+the server ID of every object it creates, its teardown deletes only those, by ID, and only while they still carry the
+recorded name (it never deletes by prefix or from a listing), and it fails the run if anything else in the
+organization changed. Credentials
 are passed to `curl` on stdin and scrubbed from the output. See [test/e2e/remote.sh](test/e2e/remote.sh).
 
 `docs/commands/` and `docs/index.md` are generated: change the command's help text in `internal/commands/` or

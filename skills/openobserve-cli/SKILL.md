@@ -1,6 +1,6 @@
 ---
 name: openobserve-cli
-description: Drive the o2 command-line interface for OpenObserve to create, list, inspect, update, move, enable, disable, pause, test and delete dashboards, alerts, alert templates, destinations, pipelines, VRL functions, folders, stream settings, saved views, reports, composite alerts, SLOs, synthetic checks and organizations; configure profiles and OPENOBSERVE_* environment variables; choose between raw API JSON and operator CRD YAML files; import Prometheus alerting rules; and decode o2 and OpenObserve API errors. Use whenever a task mentions the o2 CLI, an `o2 ...` command, ~/.o2/config.yaml, or scripting OpenObserve from a shell or CI job.
+description: Drive the o2 command-line interface for OpenObserve to create, list, inspect, update, move, enable, disable, pause, test and delete dashboards, alerts, alert templates, destinations, pipelines, VRL functions, folders, stream settings, saved views, reports, composite alerts, SLOs, synthetic checks and organizations; list, inspect and export status pages and their custom domains (read-only in the CLI); configure profiles and OPENOBSERVE_* environment variables; choose between raw API JSON and operator CRD YAML files; import Prometheus alerting rules; and decode o2 and OpenObserve API errors. Use whenever a task mentions the o2 CLI, an `o2 ...` command, ~/.o2/config.yaml, or scripting OpenObserve from a shell or CI job.
 ---
 
 # OpenObserve CLI (`o2`)
@@ -68,6 +68,7 @@ Extra verbs exist only in the resource-first form:
 | `o2 alert composite create -f composite.yaml --crd` | Composite alert over child alerts (`alertRef` or `alertId`) |
 | `o2 slo list`, `o2 slo enable NAME`, `o2 slo move NAME --to-folder F` | Service level objectives |
 | `o2 synthetic list`, `o2 synthetic locations` | Synthetic checks and the locations they probe from |
+| `o2 status-page list`, `o2 status-page domain list PAGE` | Status pages, and the custom domains of one with the DNS record each needs (read-only: the operator writes them) |
 | `o2 apply -f ./crds --crd [--dry-run]` | Create or update from files in dependency order; unchanged objects are left alone |
 | `o2 diff -f ./crds --crd` | Field-level comparison with the server; exit 0 same, 1 different, 2 error |
 | `o2 pipeline pause NAME` / `resume NAME` | Disable or enable a pipeline |
@@ -147,6 +148,16 @@ Task-by-task recipes: [commands-by-task](references/commands-by-task.md).
   and credential query values) as `REDACTED_BY_O2_EXPORT`, and `o2 synthetic list` withholds the
   same target URL parts in every format; an update keeps the server's value for
   a placeholder, or fails naming the field when the server does not return it.
+- Status pages and their custom domains are read-only in the CLI: `o2 status-page
+  list`, `get`, `domain list`, `domain verify` (a DNS re-check) and `o2 export`.
+  They are written through the o2-k8s-operator's `StatusPage` and
+  `StatusPageDomain` resources; `o2 apply` and `o2 diff` skip those documents
+  with one warning each, write nothing for them, and do the rest of the files. The server never returns a page password: `get`
+  shows only whether one is set, and an export keeps `visibility: password` and
+  names a Secret `<page>-<ID hash>-password`, labelled
+  `openobserve.ai/status-page-password=true`, to create for the operator. Status
+  pages need synthetics on and OpenObserve v1.1.0 or later; custom domains need
+  Enterprise or Cloud with `ZO_STATUS_PAGE_DOMAIN_TLS`.
 - Deleting an SLO deletes the SLO alerts that watch it; an alert a composite or
   an SLO uses cannot be deleted first.
 - An alert on a stream with no data fails: `Stream <name> not found`. Ingest
@@ -228,7 +239,7 @@ Use a service account with the narrowest role that works; its token goes in
 - `o2 export --kind org-settings` (and the other org kinds) writes
   `managementPolicy: Observe`; apply then only compares. Change it to `Enforce`
   to write, and apply with `--yes`. Any other spelling is refused before a request. A plain `o2 export` leaves out identity,
-  org-wide, fleet and incident-integration kinds; name them with `--kind`, and
+  org-wide, fleet, incident-integration and status-page-domain kinds; name them with `--kind`, and
   note that listing incident integrations creates the `default` one.
 - `o2 fleet create` and `update` take the configuration as `--config-id`; the
   global `--config` is always the CLI's config file.

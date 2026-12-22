@@ -70,7 +70,7 @@ the OpenObserve operator applies, without a token.`,
 }
 
 func newIncidentCreateCmd() *cobra.Command {
-	var name, sourceType, configFile string
+	var name, sourceType, configFile, idFile string
 	var destinations []string
 	var disabled bool
 	var tok *tokenOutput
@@ -82,7 +82,7 @@ func newIncidentCreateCmd() *cobra.Command {
   o2 incident-integration create --name am --source-type alertmanager --destination oncall-hook --show-token`,
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
-			return runIncidentCreate(name, sourceType, configFile, destinations, disabled, tok)
+			return runIncidentCreate(name, sourceType, configFile, idFile, destinations, disabled, tok)
 		},
 	}
 	cmd.Flags().StringVar(&name, "name", "", "integration name, unique in the organization and not default (required)")
@@ -90,6 +90,7 @@ func newIncidentCreateCmd() *cobra.Command {
 	cmd.Flags().StringVar(&configFile, "config-file", "", "JSON object of the integration's settings")
 	cmd.Flags().StringSliceVar(&destinations, "destination", nil, "alert destination notified when this source's alerts open or join an incident, repeatable")
 	cmd.Flags().BoolVar(&disabled, "disabled", false, "create it switched off, refusing alerts until enabled")
+	cmd.Flags().StringVar(&idFile, "id-file", "", "write the new integration's ID to this new file as soon as OpenObserve confirms the create, before any later step")
 	tok = addTokenOutputFlags(cmd)
 	_ = cmd.MarkFlagRequired("name")
 	return cmd
@@ -250,7 +251,7 @@ func runIncidentGet(ref string) error {
 	return nil
 }
 
-func runIncidentCreate(name, sourceType, configFile string, destinations []string, disabled bool, tok *tokenOutput) error {
+func runIncidentCreate(name, sourceType, configFile, idFile string, destinations []string, disabled bool, tok *tokenOutput) error {
 	if !oneOf(sourceType, "auto", "grafana", "alertmanager", "generic") {
 		return fmt.Errorf("unknown --source-type '%s'; use auto, grafana, alertmanager or generic", sourceType)
 	}
@@ -259,6 +260,21 @@ func runIncidentCreate(name, sourceType, configFile string, destinations []strin
 	}
 	if err := tok.check(); err != nil {
 		return err
+	}
+	if idFile != "" {
+		if err := checkOutputFile(idFile, false); err != nil {
+			return err
+		}
+		// The token writer truncates its file, so one path for both would lose the cleanup ID and leave a credential in its place.
+		if tok.file != "" {
+			same, err := sameOutputFile(tok.file, idFile)
+			if err != nil {
+				return err
+			}
+			if same {
+				return errors.New("--id-file and --token-file must name different files")
+			}
+		}
 	}
 	var config json.RawMessage
 	if configFile != "" {
@@ -284,6 +300,24 @@ func runIncidentCreate(name, sourceType, configFile string, destinations []strin
 			return fail(err, fmt.Sprintf("an incident integration named '%s' already exists", name))
 		}
 		return enterpriseFail(err, fmt.Sprintf("create incident integration '%s'", name))
+	}
+	// The ID is the create's own answer, kept apart from any message, so a caller can delete what a later failed step leaves behind.
+	if idFile != "" {
+		// A failed ID write stops the command before the disable and the token output, so the message names both.
+		unfinished := func(done string) string {
+			if disabled {
+				done += "; it was not disabled"
+			}
+			return done + "; its token was not written or shown"
+		}
+		if err := checkServerID("incident integration ID", created.ID); err != nil {
+			done := fmt.Sprintf("incident integration '%s' was created, but its ID was not written to %s", name, idFile)
+			return &partialWriteError{done: unfinished(done), err: err}
+		}
+		if err := writeIDFile(idFile, created.ID); err != nil {
+			done := fmt.Sprintf("incident integration '%s' created with ID %s", name, created.ID)
+			return &partialWriteError{done: unfinished(done), err: err}
+		}
 	}
 	if disabled {
 		if err := s.client.SetIncidentIntegrationEnabled(ctx, s.org, created.ID, false); err != nil {

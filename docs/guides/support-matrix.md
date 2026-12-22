@@ -12,9 +12,10 @@ OpenObserve offers three tools for managing its objects as code:
 - **[o2-k8s-operator](https://github.com/openobserve/o2-k8s-operator)**: the Kubernetes operator, with one custom resource per object.
 - **[o2-cli](https://github.com/openobserve/o2-cli)**: the `o2` command line. It reads raw API JSON and the operator's custom-resource YAML.
 
-This page shows which objects each tool manages. It is the same in all three repositories, as of o2-terraform 1.11.1, o2-k8s-operator 2.0.0 and o2-cli 2.0.0.
+This page shows which objects each tool manages. It is the same in all three repositories, as of o2-terraform 1.11.1, o2-k8s-operator 2.1.0 and o2-cli 2.1.0.
 
-✅ means the tool creates, updates and deletes the object. ❌ means it does not.
+✅ means the tool creates, updates and deletes the object. ❌ means it does not. Read-only means the tool lists, shows
+and exports the object but never writes it.
 
 ## Managed objects
 
@@ -31,7 +32,7 @@ This page shows which objects each tool manages. It is the same in all three rep
 | Data | Stream | ✅ `openobserve_stream` | ✅ `Stream` | ✅ `o2 stream` |
 | | Function | ✅ `openobserve_function` | ✅ `Function` | ✅ `o2 function` |
 | | Pipeline | ✅ `openobserve_pipeline` | ✅ `Pipeline` | ✅ `o2 pipeline` |
-| | Pipeline destination | ✅ `openobserve_pipeline_destination` | ❌ | ❌ |
+| | Pipeline destination ⁴ | ✅ `openobserve_pipeline_destination` | ✅ `Destination` (`type: http` with `destinationTypeName`) | ✅ `o2 destination` |
 | | Regex pattern | ✅ `openobserve_regex_pattern` | ✅ `RegexPattern` | ✅ `o2 regex-pattern` |
 | | Stream pattern association | ✅ `openobserve_stream_pattern_association` | ✅ `StreamPatternAssociation` | ✅ `o2 regex-pattern associate` |
 | Dashboards | Dashboard | ✅ `openobserve_dashboard` | ✅ `Dashboard` | ✅ `o2 dashboard` |
@@ -39,8 +40,8 @@ This page shows which objects each tool manages. It is the same in all three rep
 | | Saved view | ✅ `openobserve_saved_view` | ✅ `SavedView` | ✅ `o2 saved-view` |
 | | Report | ✅ `openobserve_report` | ❌ | ✅ `o2 report` |
 | Synthetics | Synthetic check | ✅ `openobserve_synthetic` | ✅ `Synthetic` | ✅ `o2 synthetic` |
-| | Status page | ✅ `openobserve_status_page` | ❌ | ❌ |
-| | Status page domain | ✅ `openobserve_status_page_domain` | ❌ | ❌ |
+| | Status page | ✅ `openobserve_status_page` | ✅ `StatusPage` | read-only (list, get, export) `o2 status-page` ⁶ |
+| | Status page domain ⁵ | ✅ `openobserve_status_page_domain` | ✅ `StatusPageDomain` | read-only (list, get, export) `o2 status-page domain` ⁶ |
 | On-call and incidents | On-call team | ✅ `openobserve_oncall_team` | ✅ `OncallTeam` | ✅ `o2 oncall team` |
 | | Team members, channel, schedule and escalation policy | ✅ four resources ² | ✅ fields of `OncallTeam` | ✅ `o2 oncall member`, `channel`, `schedule`, `policy` |
 | | Ownership rule | ✅ `openobserve_oncall_ownership_rule` | ✅ `OncallOwnershipRule` | ✅ `o2 oncall ownership` |
@@ -63,11 +64,16 @@ This page shows which objects each tool manages. It is the same in all three rep
 1. An org-wide kind. It is off until a cluster admin turns it on (`O2_ENABLE_ORG_KINDS`, Helm `config.orgKinds`) and the owner of a `Config`'s credentials allows it with the `openobserve.ai/org-wide-kinds` annotation.
 2. `openobserve_oncall_team_member`, `openobserve_oncall_team_channel`, `openobserve_oncall_schedule` and `openobserve_oncall_escalation_policy`.
 3. An identity kind. It is off until a cluster admin turns it on (`O2_ENABLE_IDENTITY_KINDS`, Helm `config.identityKinds`) and the `Config`'s owner allows it with the same annotation (value `identity`).
+4. Enterprise or Cloud only: an open source server refuses pipeline destinations.
+5. Enterprise or Cloud only, with custom domains switched on in the server.
+6. Status pages and their custom domains are written through the o2-k8s-operator. `o2 status-page list` and `get`,
+   `o2 status-page domain list` and `o2 export` read them, `o2 status-page domain verify` asks the server to check a claim's
+   DNS record again, and `o2 apply` and `o2 diff` refuse `StatusPage` and `StatusPageDomain` documents.
 
 ## Reading without managing
 
 - **o2-terraform**: data sources look up existing objects. For example `openobserve_stream`, `openobserve_users`, `openobserve_rum_token`, `openobserve_synthetic_locations` and `openobserve_oncall_schedule_presets`.
-- **o2-cli**: `get` and `list` cover every object above. It also has `o2 rum-token get`, `o2 synthetic locations`, `o2 resources list` and `o2 status`.
+- **o2-cli**: `get` and `list` cover every object above. Status pages and their custom domains are read-only in the CLI (list, get, export). It also has `o2 rum-token get`, `o2 synthetic locations`, `o2 resources list` and `o2 status`.
 - **o2-k8s-operator**: there are no lookups. The org-wide kinds have an `Observe` management policy that only reads: it records the server's values in the resource's status and writes nothing.
 
 ## Only in one tool
@@ -84,5 +90,4 @@ This page shows which objects each tool manages. It is the same in all three rep
 
 ## Not yet supported
 
-- **Pipeline destinations and status pages:** only o2-terraform manages these today.
 - **Users, organizations, cipher keys, password policies and reports:** o2-terraform and o2-cli manage these. The operator does not, because they are administrator-level objects.

@@ -273,7 +273,7 @@ func runSyntheticGet(ref, folder string) error {
 	if err != nil {
 		return err
 	}
-	check, body, err := readSyntheticStored(ctx, s.client, s.org, item.ID)
+	check, body, err := readSyntheticStored(ctx, s.client, s.org, openobserve.SyntheticListItem{ID: item.ID, Name: item.Name, FolderID: item.FolderID})
 	if err != nil {
 		return syntheticFail(err, "Failed to get synthetic")
 	}
@@ -356,7 +356,7 @@ func runSyntheticUpdate(ref, folder, file string, crd bool) error {
 	if err != nil {
 		return err
 	}
-	current, stored, err := readSyntheticStored(ctx, s.client, s.org, item.ID)
+	current, stored, err := readSyntheticStored(ctx, s.client, s.org, openobserve.SyntheticListItem{ID: item.ID, Name: item.Name, FolderID: item.FolderID})
 	if err != nil {
 		return syntheticFail(err, "Failed to get synthetic")
 	}

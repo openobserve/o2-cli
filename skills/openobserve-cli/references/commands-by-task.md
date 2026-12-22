@@ -175,6 +175,29 @@ query values of the target URL, filled in again only while the target keeps its
 origin; give the real Secret names (and the Secret
 documents, for `o2 apply`) before creating the check elsewhere.
 
+## Status pages and custom domains (read-only)
+
+```bash
+o2 status-page list                                         # visibility and whether a password is set, never the password
+o2 status-page get "Acme status"                            # components with their check names
+o2 status-page get "Acme status" -o crd                     # the StatusPage CRD for the operator
+o2 status-page domain list "Acme status"                    # the TXT or CNAME record each claim needs (Enterprise)
+o2 status-page domain verify 2zM0hQ3rVb1nYk8sT5wLd9cXfAe    # DNS re-check now; keeps an unverified claim 7 more days
+o2 export --kind status-page,status-page-domain --dir ./crds  # domains only when named
+```
+
+The CLI never writes status pages or claims: create, change and delete them
+through the o2-k8s-operator's `StatusPage` and `StatusPageDomain` resources.
+`o2 apply` and `o2 diff` skip each document of those kinds, or a raw status page
+or custom domain body, with the warning "<file>: skipped StatusPage <name>:
+status pages are managed by the o2-k8s-operator; the o2 CLI reads them only",
+and apply or compare the rest of the files. A password page is exported
+with `visibility: password` and `passwordSecretRef: {name: <page>-<ID hash>-password}`,
+a Secret of its own whatever the export's order or filter; create that Secret,
+labelled `openobserve.ai/status-page-password=true`, before the operator applies
+the page. A page whose list entry and read disagree on its visibility or password
+fails the export and `get`.
+
 ## Enterprise kinds: anomaly alerts, downtimes, regex patterns, on-call, incident integrations
 
 ```bash

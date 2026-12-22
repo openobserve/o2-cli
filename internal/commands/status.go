@@ -54,7 +54,7 @@ func runStatus() error {
 
 	report := statusReport{
 		Profile:      prof.Name,
-		Endpoint:     client.BaseURL,
+		Endpoint:     shownEndpoint(client.BaseURL),
 		Organization: prof.Organization,
 		Username:     prof.Username,
 	}

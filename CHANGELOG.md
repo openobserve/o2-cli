@@ -7,6 +7,61 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [2.1.0] - 2026-12-22
+
+### Added
+
+- **Status pages, read-only.** `o2 status-page list` and `get` (every output format, `-o crd` included) show status
+  pages and their components with the names of their checks, and `o2 export` writes them as `StatusPage` CRDs. Status
+  pages are written through the o2-k8s-operator only: the CLI has no `status-page create`, `update` or `delete`, and
+  `o2 apply` and `o2 diff` skip every `StatusPage` or `StatusPageDomain` document, and every raw status page or custom
+  domain body, with one warning per document ("<file>: skipped StatusPage <name>: status pages are managed by the
+  o2-k8s-operator; the o2 CLI reads them only"), write nothing for it, and apply or compare the rest, so a default
+  `o2 export` directory still applies. The server never returns a page password, so `get` and `list` show only
+  whether one is set. A password page is exported with `visibility: password`, never public, and
+  `passwordSecretRef: {name: <page>-<hash of its ID>-password}`, with a warning to create that Secret with the label
+  `openobserve.ai/status-page-password=true` before the operator applies the page; the hash keeps one page's Secret
+  from unlocking another in a later export. A page whose list entry and read disagree on its visibility or password,
+  or whose read's component count disagrees with its components, fails `get` and the export. A page given by name
+  that a read shows renamed is refused. Pages whose names map to one metadata.name get a hash of their ID in it, and
+  pages that share a name are exported with a warning. A published page's public URL never shows the endpoint's user,
+  password or query, and is not shown when the server's slug is not one path segment. Status pages need OpenObserve
+  v1.1.0 or later with synthetics on. Every refused status page or domain request is reported by its HTTP status and a
+  fixed message, never with the server's reply.
+- **Status page custom domains (Enterprise and Cloud), read-only.** `o2 status-page domain list` shows a page's claims
+  with the TXT or CNAME record each needs, and `domain verify` asks the server to check a claim's DNS record now, which
+  keeps an unverified claim for 7 more days and changes nothing else; a refused verify is reported as a missing claim
+  only when the request was refused and no page lists the claim. `o2 export --kind status-page-domain` writes claims as
+  `StatusPageDomain` (never by default, since applying a claim to another server starts a second claim), naming the
+  page by `statusPageRef` when the page is exported with it and no other page has its name, else by ID. A claim that a
+  page's claim list returns for another page is refused, and a domain ID must be one path segment of letters, digits,
+  `_` and `-`.
+
+### Changed
+
+- `make e2e-remote` deletes only what the run recorded. Every object it creates goes into a run-local ledger with its
+  server ID once the create succeeded; teardown deletes those by ID after a listing shows the ID still carries the
+  recorded name, and never selects anything by prefix or from a listing, which now only reports leftovers. A missing
+  ledger deletes nothing, and a listing that is empty, unreadable or more than one JSON document counts as failed. On a
+  shared server it only lists status pages, and it keeps credentials out of process arguments and scratch files: the
+  synthetic fixture's password reaches the CLI through a pipe, the RUM token is checked in a pipe, and an incident
+  integration token file is read into memory and removed as soon as it is written.
+
+- `o2 apply`, `o2 diff` and the `--crd` commands refuse files that hold two documents of one kind with the same
+  `metadata.name` and namespace, which Kubernetes holds as one object, since a reference to them could mean either.
+- The support matrix lists pipeline destinations as managed by `o2 destination` (Enterprise or Cloud only), as they
+  have been since v2.0.0, and status pages and their domains as read-only (list, get, export) in the CLI.
+- An error reply to any request, reads and bodyless deletes included, has the request's `Authorization` header, its
+  token and the account password removed before the CLI reads it, and `o2 status` and `o2 configure` show an endpoint
+  without its user, password or query.
+- `o2 apply` checks that a synthetic check read by the ID a listing gave is that check (ID, name and folder) before it
+  writes to it.
+- `incident-integration create --id-file` writes the new integration's ID to a new 0600 file as soon as the create is
+  confirmed, so a later failed step (such as `--disabled`) still leaves the caller the ID to clean up. An `--id-file`
+  that names the `--token-file`'s file is refused before the create.
+- Builds against the unreleased o2-k8s-operator `pkg/openobserve` status page client through a local `replace` in
+  `go.mod`, until the operator is released.
+
 ## [2.0.3] - 2026-12-21
 
 ### Fixed

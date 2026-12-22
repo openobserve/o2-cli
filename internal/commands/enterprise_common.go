@@ -15,8 +15,23 @@ import (
 // enterpriseTimeout bounds one command of the Enterprise kinds
 const enterpriseTimeout = 2 * time.Minute
 
+// partialWriteError is a failed write after an earlier write of the same command succeeded, so something did change
+type partialWriteError struct {
+	done string
+	err  error
+}
+
+func (e *partialWriteError) Error() string { return e.done + ": " + e.err.Error() }
+
+func (e *partialWriteError) Unwrap() error { return e.err }
+
 // enterpriseFail is the one line printed for a failed Enterprise call, naming the server's edition or setting when that is the cause
 func enterpriseFail(err error, action string) error {
+	// The edition messages say nothing was changed, which is false once an earlier write went through.
+	var partial *partialWriteError
+	if errors.As(err, &partial) {
+		return fail(err, fmt.Sprintf("Failed to %s: %s", action, oneLine(err.Error())))
+	}
 	var required *openobserve.EnterpriseRequiredError
 	if errors.As(err, &required) {
 		return fail(err, fmt.Sprintf("%s requires OpenObserve Enterprise; this server is the open source edition or an older release, so nothing was changed", required.Feature))
@@ -41,14 +56,14 @@ func oneLine(s string) string {
 	return strings.Join(strings.Fields(s), " ")
 }
 
-// index records a CRD document by kind, metadata.name and namespace for references between documents
-func (r *manifestRefs) index(doc manifestDoc) {
+// index records a CRD document by kind, metadata.name and namespace for references between documents, refusing a second one
+func (r *manifestRefs) index(doc manifestDoc) error {
 	if !doc.crd || doc.kind.kind == secretKind.kind {
-		return
+		return nil
 	}
 	name, ns := docMeta(doc)
 	if name == "" {
-		return
+		return nil
 	}
 	if r.named[doc.kind.name] == nil {
 		r.named[doc.kind.name] = map[string]map[string]manifestDoc{}
@@ -56,7 +71,13 @@ func (r *manifestRefs) index(doc manifestDoc) {
 	if r.named[doc.kind.name][name] == nil {
 		r.named[doc.kind.name][name] = map[string]manifestDoc{}
 	}
+	// Kubernetes holds one object per kind, namespace and name, so a reference to a repeated one could mean either.
+	if first, dup := r.named[doc.kind.name][name][ns]; dup {
+		return fmt.Errorf("%s: %s %s is in the files twice in namespace %q, also at %s; give each document its own metadata.name",
+			doc.source, doc.kind.kind, name, ns, first.source)
+	}
 	r.named[doc.kind.name][name][ns] = doc
+	return nil
 }
 
 // namedDoc decodes the document of kind whose metadata.name is name, seen from the references' namespace, into obj

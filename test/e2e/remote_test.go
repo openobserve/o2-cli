@@ -35,13 +35,19 @@ while [[ $# -gt 0 ]]; do
   shift
 done
 if [[ -n "${STUB_FAIL_URL:-}" && "$url" == *"$STUB_FAIL_URL"* ]]; then
-  echo "${STUB_FAIL_BODY:-{\}}" >"$out"; printf '%s' "$STUB_FAIL_STATUS"; exit 0
+  printf '%s' "${STUB_FAIL_BODY-{\}}" >"$out"; printf '%s' "$STUB_FAIL_STATUS"; exit 0
 elif [[ "$method" != GET ]]; then
   echo "curl $method $url" >>"$STUB_LOG"; echo '{}' >"$out"
 elif [[ "$url" == *"/streams?type=logs"* ]]; then
   cat "$STUB_STREAMS" >"$out"
-else
+elif [[ "$url" == */status_pages ]]; then
+  echo '{"pages":[],"total":0}' >"$out"
+elif [[ ("$url" == */reports && "$url" != */folders/reports) || "$url" == */anomaly_detection || "$url" == */oncall/teams || "$url" == */oncall/ownership ]]; then
+  echo '[]' >"$out"
+elif [[ "$url" == */config ]]; then
   echo '{}' >"$out"
+else
+  echo '{"list":[],"dashboards":[],"views":[],"checks":[],"items":[],"patterns":[]}' >"$out"
 fi
 printf 200
 `,
@@ -126,14 +132,53 @@ func TestRemoteFailedInventoryDeletesNothing(t *testing.T) {
 	}
 }
 
-// TestRemoteUnsupportedKindIsNeverDeleted lets the preflight pass with an API the server does not offer, then fails the run.
-func TestRemoteUnsupportedKindIsNeverDeleted(t *testing.T) {
+// TestRemoteUnsupportedKindDeletesNothing lets the preflight pass with an API the server does not offer, then fails the run,
+// whose ledger is empty, so teardown deletes nothing.
+func TestRemoteUnsupportedKindDeletesNothing(t *testing.T) {
 	out, calls, _ := runRemote(t, `{"list":[]}`, "STUB_FAIL_URL=/synthetics", "STUB_FAIL_STATUS=404")
-	if !strings.Contains(out, "not offered by this server, so never deleted: folder_synthetics synthetic") || !strings.Contains(out, "--- teardown") {
+	if !strings.Contains(out, "not offered by this server: folder_synthetics synthetic") || !strings.Contains(out, "--- teardown") {
 		t.Fatalf("the preflight must pass and name the kind it could not list:\n%s", out)
 	}
-	d := strings.Join(deletes(calls), "\n")
-	if strings.Contains(d, "synthetic") || !strings.Contains(d, "o2 stream delete") {
-		t.Fatalf("teardown must delete only kinds the preflight listed, got:\n%s\n%s", d, out)
+	if d := deletes(calls); len(d) != 0 {
+		t.Fatalf("teardown deleted what the run's ledger does not hold: %q\n%s", d, out)
+	}
+}
+
+// TestRemotePartialPageInventoryDeletesNothing answers the preflight's page listing with less than all pages, or with no list.
+func TestRemotePartialPageInventoryDeletesNothing(t *testing.T) {
+	for name, body := range map[string]string{
+		"partial":    `{"pages":[{"id":"x1","name":"someone_else"}],"total":2}`,
+		"noList":     `{"total":0}`,
+		"noName":     `{"pages":[{"id":"x1"}],"total":1}`,
+		"notJSON":    `<html>busy</html>`,
+		"notTotal":   `{"pages":[{"id":"x1","name":"someone_else"}],"total":"1"}`,
+		"empty":      ``,
+		"whitespace": "  \n\t",
+		"twoDocs":    `{"pages":[],"total":0}{"pages":[],"total":0}`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			out, calls, err := runRemote(t, `{"list":[]}`, "STUB_FAIL_URL=/status_pages", "STUB_FAIL_STATUS=200", "STUB_FAIL_BODY="+body)
+			if err == nil || !strings.Contains(out, "listing failed for: status_page <HTTP 200") || !strings.Contains(out, "teardown skipped") {
+				t.Fatalf("the preflight must abort on an incomplete page inventory: %v\n%s", err, out)
+			}
+			if d := deletes(calls); len(d) != 0 {
+				t.Fatalf("a run whose page inventory was incomplete deleted %q\n%s", d, out)
+			}
+		})
+	}
+}
+
+// DP-17: a stream listing without its list is a failed inventory, never an empty one, so the run stops before it ingests or deletes.
+func TestRemoteStreamListWithoutItsListDeletesNothing(t *testing.T) {
+	for name, body := range map[string]string{"noList": `{"total":0}`, "notArray": `{"list":{}}`, "empty": `{}`} {
+		t.Run(name, func(t *testing.T) {
+			out, calls, err := runRemote(t, `{"list":[]}`, "STUB_FAIL_URL=/streams?type=logs", "STUB_FAIL_STATUS=200", "STUB_FAIL_BODY="+body)
+			if err == nil || !strings.Contains(out, "listing failed for: stream_logs") || !strings.Contains(out, "teardown skipped") {
+				t.Fatalf("the preflight accepted a stream reply without its list: %v\n%s", err, out)
+			}
+			if d := deletes(calls); len(d) != 0 {
+				t.Fatalf("a run whose stream inventory had no list deleted %q\n%s", d, out)
+			}
+		})
 	}
 }

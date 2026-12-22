@@ -8,7 +8,8 @@ on-call, or any body with a recognised credential), the response is replaced
 by `server reply withheld because the request carried credentials (HTTP <status>;
 ...)`, which keeps only the status, an enumerated code, the trace ID, a fixed
 OpenObserve message, the fixed phrases the CLI acts on (`mentions "already
-exists"`) and the request field names the reply mentions. Match on the
+exists"`) and the request field names the reply mentions. A refused status page
+or custom domain request is shown by its HTTP status only. Match on the
 fragments below.
 
 ## Before any request

@@ -173,6 +173,17 @@ func oncallTeamWrite(ctx context.Context, c *openobserve.Client) error {
 	return c.UpdateOncallTeam(ctx, "default", "T1", "team", "UTC", branchSecret)
 }
 
+func pageSettingsWrite(ctx context.Context, c *openobserve.Client) error {
+	password, visibility := branchSecret, "password"
+	_, err := c.UpdateStatusPage(ctx, "default", "P1", openobserve.StatusPageSettings{Visibility: &visibility, Password: &password})
+	return err
+}
+
+func pageDomainClaim(ctx context.Context, c *openobserve.Client) error {
+	_, err := c.CreateStatusPageDomain(ctx, "default", "P1", "status.example.com")
+	return err
+}
+
 func functionTest(ctx context.Context, c *openobserve.Client) error {
 	_, err := c.TestFunction(ctx, "default", ".a = 1", []interface{}{map[string]interface{}{"password": branchSecret}})
 	return err
@@ -267,6 +278,15 @@ func branchCases() []branchCase {
 		{"on-call needs Enterprise", "PUT /api/default/oncall/teams/T1", replyWith(403, `not supported: %s`), oncallTeamWrite, classified, "enterprise required"},
 		{"incidents off", "POST /api/v2/default/incidents/integrations", replyWith(403, `{"message":"External alert sources not enabled %s"}`), incidentIntegrationWrite, classified, "feature disabled"},
 		{"incident integration own 404", "POST /api/v2/default/incidents/integrations", replyWith(404, `{"message":"Integration not found %s"}`), incidentIntegrationWrite, classified, "error"},
+		{"status page 404 whatever its text, with no page list", "PUT /api/default/status_pages/P1", replyWith(404, `{"code":404,"message":"not found"}`), pageSettingsWrite, classified, "feature disabled"},
+		{"status page 404 text is not a confirmed absence", "PUT /api/default/status_pages/P1", replyWith(404, `{"code":404,"message":"not found"}`), pageSettingsWrite, is(openobserve.IsNotFoundError), "false"},
+		{"status page route missing", "PUT /api/default/status_pages/P1", replyWith(404, `Not Found %s`), pageSettingsWrite, classified, "feature disabled"},
+		{"status page domains need Enterprise", "POST /api/default/status_pages/P1/domains", replyWith(403, `{"code":403,"message":"Notices and Custom Domains require an enterprise license %s"}`), pageDomainClaim, classified, "enterprise required"},
+		{"status page domains off", "POST /api/default/status_pages/P1/domains", replyWith(400, `{"code":400,"message":"validation: custom domains are not enabled on this installation %s"}`), pageDomainClaim, classified, "feature disabled"},
+		{"status page domains off in a Cloud region", "POST /api/default/status_pages/P1/domains", replyWith(400, `{"code":400,"message":"validation: custom domains are being set up for this region %s"}`), pageDomainClaim, classified, "feature disabled"},
+		{"status page domains need a plan", "POST /api/default/status_pages/P1/domains", replyWith(400, `{"code":400,"message":"validation: custom domains need an active subscription %s"}`), pageDomainClaim, classified, "feature disabled"},
+		{"IsStatusPageDomainGone ignores the reply text", "POST /api/default/status_pages/P1/domains", replyWith(400, `{"code":400,"message":"validation: domain not found %s"}`), pageDomainClaim, is(openobserve.IsStatusPageDomainGone), "false"},
+		{"status page domain other 400", "POST /api/default/status_pages/P1/domains", replyWith(400, `{"code":400,"message":"validation: at most 20 %s"}`), pageDomainClaim, classified, "error"},
 		{"CLI notSupportedPattern", dest, replyWith(403, `{"message":"%s is Not Supported"}`), destinationWrite, func(err error) string { return fmt.Sprint(notSupportedPattern.MatchString(err.Error())) }, "true"},
 		{"CLI blockedPattern", dest, replyWith(403, `{"message":"access to this endpoint is blocked: %s"}`), destinationWrite, func(err error) string { return fmt.Sprint(blockedPattern.MatchString(err.Error())) }, "true"},
 		{"CLI unauthorizedPattern", dest, replyWith(403, `{"message":"Unauthorized Access"}`), destinationWrite, func(err error) string { return fmt.Sprint(unauthorizedPattern.MatchString(err.Error())) }, "true"},

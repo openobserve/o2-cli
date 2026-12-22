@@ -51,10 +51,11 @@ o2 create dashboard -f examples/dashboards/raw/dashboard.json
 
 The same files the [OpenObserve Kubernetes operator](https://github.com/openobserve/o2-k8s-operator) applies:
 `apiVersion: openobserve.ai/v1alpha1`, a `kind`, `metadata` and `spec`. The CLI reads `spec` by its camelCase field
-names and converts it with the operator's own code, so a file behaves the same in both. It ignores `metadata`,
-`spec.configRef` and anything the operator does at admission, such as running a function's `test` events; the
+names and converts it with the operator's own code, so a file behaves the same in both. It does not connect by
+`spec.configRef`, and ignores anything the operator does at admission, such as running a function's `test` events; the
 connection comes from your profile or the `OPENOBSERVE_*` variables. `create`, `update` and `delete` read only the
-first document of a multi-document file; `apply` and `diff` read them all.
+first document of a multi-document file; `apply` and `diff` read them all. A file is at most 64 MiB, the files of one
+command at most 256 MiB together and 10000 documents.
 
 ```bash
 o2 create alert -f examples/alerts/scheduled-sql-logs-alert.yaml --crd
@@ -146,12 +147,28 @@ is not in the files keeps the server's value when the server returns it; a serve
 refuses the update and names the field. To create the check, name real Secrets and add them to the files as
 Kubernetes `Secret` documents (`data` or `stringData`); `o2 apply` reads them and never applies them.
 
+Status pages are read-only in the CLI: `o2 status-page list` and `get`, `o2 status-page domain list` and `o2 export`
+read them, and they are written through the o2-k8s-operator. `o2 apply` and `o2 diff` skip every `StatusPage` or
+`StatusPageDomain` document, and every raw status page or custom domain body, with one warning per document
+(`<file>: skipped StatusPage <name>: status pages are managed by the o2-k8s-operator; the o2 CLI reads them only`), and
+write nothing for it. They apply or compare the other documents, so a default `o2 export` directory, which holds status
+pages, applies as a whole; files that hold only status pages, custom domains or Secrets fail with "nothing to apply".
+Status pages are exported as `StatusPage` for the operator, their components naming checks by ID (`syntheticIds`).
+OpenObserve never returns a page password, so a password page keeps `visibility: password`, never public, and names a
+Secret `<page>-<hash of its ID>-password` (key `password`, label `openobserve.ai/status-page-password=true`) that must
+be created before the operator applies the page. A page whose list entry and read disagree on its visibility or
+password fails the export. Pages that share a name are exported with a warning, since a page is matched by name when
+it is applied. Custom domain claims (`StatusPageDomain`) are exported only with `--kind status-page-domain`, because
+applying a claim to another server starts a second claim with a new DNS record; a claim names its page by
+`statusPageRef` when the page is exported with it and no other page has its name, and by `statusPageId` otherwise.
+
 `o2 apply` creates what is missing and updates what differs, in dependency order: streams, templates,
 destinations, functions, folders, alerts, composite alerts, SLOs, pipelines, dashboards, saved views, synthetic checks.
 A composite child's or SLO alert indicator's `alertRef` names an `Alert` document of the same files by
 `metadata.name`. Objects are matched by name (streams by
 name and type, dashboards by title in their folder); an update keeps the ID, and an object that already matches is
-not written, so a second apply changes nothing. A stream's settings that the file leaves out keep their value, and
+not written, so a second apply changes nothing. Two documents of one kind with the same `metadata.name` in one
+namespace are refused, since a reference to them could mean either. A stream's settings that the file leaves out keep their value, and
 its lists are changed by adding and removing entries, as the operator does.
 `--dry-run` lists what would change, field by field.
 

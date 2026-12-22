@@ -55,6 +55,10 @@ type exporter struct {
 	withComposites bool
 	// kinds are the kinds being exported, so one kind can refer to another exported with it
 	kinds []crdKind
+	// statusPageRefs are the metadata.names of the exported pages whose name no other page has, by page ID, for their domains
+	statusPageRefs map[string]string
+	// statusPagesExported are the IDs of the pages this export wrote, whose domains it exports; nil when it exports no pages
+	statusPagesExported map[string]bool
 }
 
 func newResourceNames() *resourceNames {
@@ -63,12 +67,17 @@ func newResourceNames() *resourceNames {
 
 // named returns the metadata.name of the object of kind whose server identity is key, the same on every call
 func (r *resourceNames) named(kind crdKind, key string) string {
-	if name, ok := r.byKey[kind.kind+"/"+key]; ok {
-		return name
+	return r.namedAs(kind, key, key)
+}
+
+// namedAs is named for an object whose server identity key is not its name, deriving the metadata.name from name on the first call
+func (r *resourceNames) namedAs(kind crdKind, key, name string) string {
+	if out, ok := r.byKey[kind.kind+"/"+key]; ok {
+		return out
 	}
-	name := r.fresh(kind, key)
-	r.byKey[kind.kind+"/"+key] = name
-	return name
+	out := r.fresh(kind, name)
+	r.byKey[kind.kind+"/"+key] = out
+	return out
 }
 
 // fresh returns an unused metadata.name for name, suffixed -2, -3, ... when two objects map to the same one
@@ -285,10 +294,15 @@ func (e *exporter) skip(kind, name string, err error) error {
 
 // resourceName is the metadata.name the exported object of kind with server identity key gets, for a reference to it
 func (e *exporter) resourceName(kind, key string) string {
+	return e.names().named(kindOf(kind), key)
+}
+
+// names are the metadata.names given out in this export
+func (e *exporter) names() *resourceNames {
 	if e.opts.names == nil {
 		e.opts.names = newResourceNames()
 	}
-	return e.opts.names.named(kindOf(kind), key)
+	return e.opts.names
 }
 
 func (e *exporter) configRef() o2types.ConfigReference {
