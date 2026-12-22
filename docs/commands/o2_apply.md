@@ -31,6 +31,14 @@ folder is created.
 
 A composite child's or an SLO alert indicator's alertRef names an Alert
 document of the same files (by metadata.name); alertId names a server alert.
+Two documents of one kind with the same metadata.name in one namespace are
+refused, since a reference to them could mean either.
+Status pages are managed by the o2-k8s-operator; the o2 CLI reads them only
+(list, get, export). A StatusPage or StatusPageDomain document, or a raw
+status page or custom domain body, is skipped with one warning per document,
+and nothing is written for it; the other documents of the files are applied or
+compared, so a default export applies as a whole. Files that hold nothing else
+fail with "nothing to apply".
 Kubernetes Secret documents in the files are never applied: they only give the
 credentials a Synthetic's secretRef and valueFrom name. A Secret that is not
 in the files, or REDACTED_BY_O2_EXPORT, keeps the server's value on an update

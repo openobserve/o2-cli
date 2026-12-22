@@ -13,12 +13,21 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/openobserve/o2-cli/v2/internal/output"
 	o2types "github.com/openobserve/o2-k8s-operator/v2/api/v1"
 	"github.com/openobserve/o2-k8s-operator/v2/pkg/openobserve"
 	"gopkg.in/yaml.v3"
 	k8syaml "sigs.k8s.io/yaml"
+)
+
+// maxManifestBytes bounds one file read, maxManifestTotal all files of one command, and maxManifestDocuments their documents,
+// each enforced while reading so an oversized input is refused before it is copied again
+const (
+	maxManifestBytes     = 64 << 20
+	maxManifestTotal     = 256 << 20
+	maxManifestDocuments = 10000
 )
 
 // crdAPIVersion is the apiVersion of every operator CRD the CLI reads and writes
@@ -255,14 +264,18 @@ func loadManifests(paths []string, crd bool) ([]manifestDoc, error) {
 		files = append(files, found...)
 	}
 	var docs []manifestDoc
+	total := 0
 	for _, f := range files {
 		data, err := readManifestFile(f)
 		if err != nil {
 			return nil, err
 		}
+		if total += len(data); total > maxManifestTotal {
+			return nil, fmt.Errorf("the files hold more than %d MiB; apply them in parts", maxManifestTotal>>20)
+		}
 		var parsed []manifestDoc
 		if crd {
-			parsed, err = parseCRDDocuments(f, data)
+			parsed, err = parseCRDDocuments(f, data, maxManifestDocuments-len(docs))
 		} else {
 			parsed, err = parseRawDocument(f, data)
 		}
@@ -270,6 +283,9 @@ func loadManifests(paths []string, crd bool) ([]manifestDoc, error) {
 			return nil, err
 		}
 		docs = append(docs, parsed...)
+		if len(docs) > maxManifestDocuments {
+			return nil, fmt.Errorf("the files hold more than %d documents; apply them in parts", maxManifestDocuments)
+		}
 	}
 	if len(docs) == 0 {
 		return nil, fmt.Errorf("no objects found in %s", strings.Join(paths, ", "))
@@ -279,23 +295,30 @@ func loadManifests(paths []string, crd bool) ([]manifestDoc, error) {
 	return docs, nil
 }
 
-// readManifestFile reads a file, or stdin for "-"
+// readManifestFile reads a file, or stdin for "-", refusing one over maxManifestBytes without reading past the limit
 func readManifestFile(path string) ([]byte, error) {
-	var data []byte
-	var err error
-	if path == "-" {
-		data, err = io.ReadAll(os.Stdin)
-	} else {
-		data, err = os.ReadFile(path)
+	var in io.Reader = os.Stdin
+	if path != "-" {
+		f, err := os.Open(path)
+		if err != nil {
+			return nil, fmt.Errorf("failed to read %s: %w", path, err)
+		}
+		defer f.Close()
+		in = f
 	}
+	data, err := io.ReadAll(io.LimitReader(in, maxManifestBytes+1))
 	if err != nil {
 		return nil, fmt.Errorf("failed to read %s: %w", path, err)
+	}
+	if len(data) > maxManifestBytes {
+		return nil, fmt.Errorf("%s is larger than %d MiB", path, maxManifestBytes>>20)
 	}
 	return data, nil
 }
 
-// parseCRDDocuments splits multi-document YAML into operator CRDs, skipping kinds the CLI does not manage
-func parseCRDDocuments(source string, data []byte) ([]manifestDoc, error) {
+// parseCRDDocuments splits multi-document YAML into operator CRDs, skipping kinds the CLI does not manage; a document kept beyond
+// limit is refused
+func parseCRDDocuments(source string, data []byte, limit int) ([]manifestDoc, error) {
 	dec := yaml.NewDecoder(bytes.NewReader(data))
 	var docs []manifestDoc
 	for i := 1; ; i++ {
@@ -311,6 +334,10 @@ func parseCRDDocuments(source string, data []byte) ([]manifestDoc, error) {
 			continue
 		}
 		where := fmt.Sprintf("%s#%d", source, i)
+		// JSON has no bytes that are not text, so a !!binary or escaped value would reach the server changed to U+FFFD.
+		if path, bad := invalidText(obj, ""); bad {
+			return nil, fmt.Errorf("%s: %s is not UTF-8 text", where, orDefaultString(path, "a key"))
+		}
 		apiVersion, _ := obj["apiVersion"].(string)
 		kindName, _ := obj["kind"].(string)
 		kind, known := kindByName(kindName)
@@ -323,6 +350,9 @@ func parseCRDDocuments(source string, data []byte) ([]manifestDoc, error) {
 			output.PrintWarning(fmt.Sprintf("%s: skipping %s %s, which o2 does not manage", where, apiVersion, kindName))
 			continue
 		}
+		if len(docs) >= limit {
+			return nil, fmt.Errorf("%s: the files hold more than %d documents; apply them in parts", source, maxManifestDocuments)
+		}
 		raw, err := json.Marshal(obj)
 		if err != nil {
 			return nil, fmt.Errorf("%s: %w", where, err)
@@ -332,6 +362,30 @@ func parseCRDDocuments(source string, data []byte) ([]manifestDoc, error) {
 	return docs, nil
 }
 
+// invalidText finds a key or string in a decoded YAML value that is not UTF-8, returning its path
+func invalidText(v interface{}, path string) (string, bool) {
+	switch x := v.(type) {
+	case string:
+		return path, !utf8.ValidString(x)
+	case map[string]interface{}:
+		for k, item := range x {
+			if !utf8.ValidString(k) {
+				return path, true
+			}
+			if p, bad := invalidText(item, path+"."+k); bad {
+				return p, true
+			}
+		}
+	case []interface{}:
+		for i, item := range x {
+			if p, bad := invalidText(item, fmt.Sprintf("%s[%d]", path, i)); bad {
+				return p, true
+			}
+		}
+	}
+	return "", false
+}
+
 // parseRawDocument reads one raw API JSON object and works out its kind from the fields only that kind has
 func parseRawDocument(source string, data []byte) ([]manifestDoc, error) {
 	var obj map[string]interface{}
@@ -339,7 +393,7 @@ func parseRawDocument(source string, data []byte) ([]manifestDoc, error) {
 		if strings.Contains(string(data), "apiVersion:") {
 			return nil, fmt.Errorf("%s is not JSON; it looks like a Kubernetes CRD, so pass --crd", source)
 		}
-		return nil, fmt.Errorf("%s is not a JSON object: %w", source, err)
+		return nil, fmt.Errorf("%s is not a JSON object: %w", source, jsonValueFreeError(err))
 	}
 	if _, ok := obj["apiVersion"]; ok {
 		return nil, fmt.Errorf("%s is a Kubernetes CRD, so pass --crd", source)

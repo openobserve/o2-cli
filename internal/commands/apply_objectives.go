@@ -55,7 +55,9 @@ func collectRefs(docs []manifestDoc) (*manifestRefs, []manifestDoc, error) {
 		named: map[string]map[string]map[string]manifestDoc{}, specNames: map[string][]specName{}}
 	var rest []manifestDoc
 	for _, doc := range docs {
-		refs.index(doc)
+		if err := refs.index(doc); err != nil {
+			return nil, nil, err
+		}
 		switch doc.kind.kind {
 		case secretKind.kind:
 			name, values, err := decodeSecret(doc)
@@ -659,14 +661,19 @@ func findSyntheticByName(ctx context.Context, client *openobserve.Client, org, n
 	return nil, fmt.Errorf("%d synthetics are named '%s'; o2 cannot tell which one the file means", len(found), name)
 }
 
-// readSyntheticStored reads a check as GET returns it, in the generic form the credential helpers take
-func readSyntheticStored(ctx context.Context, client *openobserve.Client, org, id string) (*openobserve.Synthetic, map[string]interface{}, error) {
-	stored, err := client.GetSynthetic(ctx, org, id)
+// readSyntheticStored reads a check as GET returns it, in the generic form the credential helpers take; the read must be the listed check
+func readSyntheticStored(ctx context.Context, client *openobserve.Client, org string, listed openobserve.SyntheticListItem) (*openobserve.Synthetic, map[string]interface{}, error) {
+	stored, err := client.GetSynthetic(ctx, org, listed.ID)
 	if err != nil {
 		return nil, nil, err
 	}
 	if stored == nil {
-		return nil, nil, fmt.Errorf("synthetic %s is gone", id)
+		return nil, nil, fmt.Errorf("synthetic %s is gone", listed.ID)
+	}
+	// A read naming another check would send this file, its credentials and its folder move to that check.
+	if stored.ID != listed.ID || stored.Name != listed.Name || (listed.FolderID != "" && !sameFolderID(stored.FolderID, listed.FolderID)) {
+		return nil, nil, fmt.Errorf("OpenObserve listed synthetic %s as '%s', but reading it returned check %s '%s'; nothing was written, run the command again",
+			listed.ID, listed.Name, stored.ID, stored.Name)
 	}
 	body, err := openobserve.SyntheticBody(stored)
 	return stored, body, err
@@ -735,7 +742,7 @@ func (p *planner) planSynthetic(doc manifestDoc) (*objectPlan, error) {
 	if found == nil {
 		return plan, nil
 	}
-	current, stored, err := readSyntheticStored(p.ctx, p.client, org, found.ID)
+	current, stored, err := readSyntheticStored(p.ctx, p.client, org, *found)
 	if err != nil {
 		return nil, err
 	}
@@ -828,7 +835,7 @@ func (p *planner) planSyntheticRaw(doc manifestDoc) (*objectPlan, error) {
 	if err != nil || found == nil {
 		return plan, err
 	}
-	current, stored, err := readSyntheticStored(p.ctx, p.client, d.org, found.ID)
+	current, stored, err := readSyntheticStored(p.ctx, p.client, d.org, *found)
 	if err != nil {
 		return nil, err
 	}

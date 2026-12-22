@@ -404,7 +404,7 @@ func readRawObject(file string) (map[string]interface{}, []byte, error) {
 		if strings.Contains(string(data), "apiVersion:") {
 			return nil, nil, fmt.Errorf("%s is not JSON; it looks like a Kubernetes CRD, so pass --crd", file)
 		}
-		return nil, nil, fmt.Errorf("%s is not a JSON object: %w", file, err)
+		return nil, nil, fmt.Errorf("%s is not a JSON object: %w", file, jsonValueFreeError(err))
 	}
 	if body == nil {
 		return nil, nil, fmt.Errorf("%s is not a JSON object: it holds null", file)

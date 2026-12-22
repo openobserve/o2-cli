@@ -29,6 +29,11 @@ type objectPlan struct {
 	secrets []string
 }
 
+// Format prints a plan with every verb, %#v included, as its label and counts, so a printed plan never holds a credential it carries.
+func (p objectPlan) Format(f fmt.State, _ rune) {
+	fmt.Fprintf(f, "objectPlan{label: %q, exists: %t, diffs: %d, secrets: %d withheld}", p.label, p.exists, len(p.diffs), len(p.secrets))
+}
+
 // planner resolves documents against the server: their organization, the stored object and the differences
 type planner struct {
 	ctx    context.Context
@@ -246,7 +251,7 @@ func runDiff(files []string, crd bool) (bool, error) {
 	return changed, nil
 }
 
-// loadApplyDocs reads the documents to apply or compare, setting aside the Secrets they refer to
+// loadApplyDocs reads the documents to apply or compare, setting aside the Secrets they refer to and skipping status pages
 func loadApplyDocs(files []string, crd bool) ([]manifestDoc, *manifestRefs, error) {
 	docs, err := loadManifests(files, crd)
 	if err != nil {
@@ -256,7 +261,11 @@ func loadApplyDocs(files []string, crd bool) ([]manifestDoc, *manifestRefs, erro
 	if err != nil {
 		return nil, nil, err
 	}
-	if len(docs) == 0 {
+	docs, skipped := skipStatusPageDocs(docs)
+	switch {
+	case len(docs) == 0 && skipped > 0:
+		return nil, nil, fmt.Errorf("%s hold only status pages, custom domains or Secrets, none of which the o2 CLI writes; nothing to apply", strings.Join(files, ", "))
+	case len(docs) == 0:
 		return nil, nil, fmt.Errorf("%s hold only Secrets; nothing to apply", strings.Join(files, ", "))
 	}
 	return docs, refs, nil

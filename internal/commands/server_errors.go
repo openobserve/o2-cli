@@ -2,6 +2,7 @@ package commands
 
 import (
 	"bytes"
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -37,7 +38,7 @@ const cipherKeyNotFound = "Key (name withheld) not found"
 // credentialSegments are API path segments of objects that carry credentials, so every write to them is credential-bearing
 var credentialSegments = map[string]bool{
 	"destinations": true, "synthetics": true, "fleet": true, "cipher_keys": true, "service_accounts": true,
-	"ingestion-tokens": true, "integrations": true, "users": true, "rumtoken": true, "oncall": true,
+	"ingestion-tokens": true, "integrations": true, "users": true, "rumtoken": true, "oncall": true, "status_pages": true,
 }
 
 // fixedServerMessages are OpenObserve messages built from no input; one followed by ": detail" is shown without the detail
@@ -55,6 +56,8 @@ var fixedServerMessages = []string{
 	"Failed to list roles", "Something went wrong", "Failed to get role permissions", "Failed to update role",
 	"Failed to delete role", "Failed to list groups", "Failed to create group", "Failed to update group",
 	"Failed to get group", "Failed to delete group",
+	// Several routes answer a missing object with exactly this; the status page client confirms a 404 by a listing instead.
+	"not found",
 }
 
 // replyMarkers are the phrases pkg/openobserve and the CLI look for in an error reply; a sanitised reply keeps each it held
@@ -69,6 +72,7 @@ var replyMarkers = []string{
 	"child_referenced", "child_not_eligible", "child_is_composite", "composite_too_deep", "composite_cycle",
 	"child_not_accessible", "composite_writes_disabled", "composite_super_cluster_unsupported",
 	"composite_graph_lock_unavailable", "(status 400)", "(status 403)", "(status 404)", "(status 409)", "status 403",
+	"require an enterprise license", "not enabled on this installation", "being set up for this region", "need an active subscription",
 }
 
 // replyMarkerPatterns find each marker in any case, since some checks lower-case the reply and others do not
@@ -385,8 +389,14 @@ func (t *replyGuard) RoundTrip(req *http.Request) (*http.Response, error) {
 	if base == nil {
 		base = http.DefaultTransport
 	}
+	// Every request carries the account's credentials in its headers, and a server may repeat them in an error reply.
+	auth := authSecrets(req.Header)
 	if req.Method == http.MethodGet || req.Method == http.MethodHead {
-		return base.RoundTrip(req)
+		resp, err := base.RoundTrip(req)
+		if err != nil || resp.StatusCode < http.StatusBadRequest {
+			return resp, err
+		}
+		return withoutAuthSecrets(resp, auth), nil
 	}
 	body, err := requestBody(req)
 	if err != nil {
@@ -398,8 +408,9 @@ func (t *replyGuard) RoundTrip(req *http.Request) (*http.Response, error) {
 	}
 	r, ok := credentialWrite(req, body)
 	if !ok {
-		return resp, nil
+		return withoutAuthSecrets(resp, auth), nil
 	}
+	r.secrets = append(r.secrets, auth...)
 	// A failed read sanitises what arrived; nothing past the limit reaches the client.
 	raw, _ := io.ReadAll(io.LimitReader(resp.Body, maxKeptReply+1))
 	_ = resp.Body.Close()
@@ -421,6 +432,76 @@ func (t *replyGuard) RoundTrip(req *http.Request) (*http.Response, error) {
 		resp.Header.Del("Content-Encoding")
 	}
 	return resp, nil
+}
+
+// withoutAuthSecrets replaces the request's header credentials in an error reply, and has every later printed line scrubbed of them
+func withoutAuthSecrets(resp *http.Response, auth []string) *http.Response {
+	if len(auth) == 0 || resp.Body == nil {
+		return resp
+	}
+	raw, _ := io.ReadAll(io.LimitReader(resp.Body, maxKeptReply+1))
+	_ = resp.Body.Close()
+	cut := len(raw) > maxKeptReply
+	raw = raw[:min(len(raw), maxKeptReply)]
+	reply := credentialRequest{secrets: auth}.scrubbedReply(raw, cut)
+	if reply != string(raw) {
+		refusedWrites.add(refusedWrite{secrets: auth})
+	}
+	resp.Body = io.NopCloser(strings.NewReader(reply))
+	resp.ContentLength = int64(len(reply))
+	if resp.Header != nil {
+		resp.Header.Set("Content-Length", strconv.Itoa(len(reply)))
+		resp.Header.Del("Content-Encoding")
+	}
+	return resp
+}
+
+// authSecrets are the credentials of a request's authentication headers in every form a server may repeat: the header value,
+// its token, and a Basic token's decoded user:password and password
+func authSecrets(h http.Header) []string {
+	var out []string
+	for _, name := range []string{"Authorization", "Proxy-Authorization"} {
+		for _, v := range h.Values(name) {
+			out = append(out, v)
+			scheme, token, ok := strings.Cut(strings.TrimSpace(v), " ")
+			if !ok {
+				continue
+			}
+			token = strings.TrimSpace(token)
+			out = append(out, token)
+			if !strings.EqualFold(scheme, "basic") {
+				continue
+			}
+			if decoded, err := base64.StdEncoding.DecodeString(token); err == nil {
+				out = append(out, string(decoded))
+				if _, pass, ok := strings.Cut(string(decoded), ":"); ok {
+					out = append(out, pass)
+				}
+			}
+		}
+	}
+	out = append(out, readCookies(h)...)
+	var kept []string
+	for _, s := range out {
+		if s != "" {
+			kept = append(kept, s)
+		}
+	}
+	return kept
+}
+
+// readCookies is every Cookie header and each cookie's value
+func readCookies(h http.Header) []string {
+	var out []string
+	for _, v := range h.Values("Cookie") {
+		out = append(out, v)
+		for _, part := range strings.Split(v, ";") {
+			if _, value, ok := strings.Cut(part, "="); ok {
+				out = append(out, strings.TrimSpace(value))
+			}
+		}
+	}
+	return out
 }
 
 // guardReplies installs the reply guard; the client's own HTTP client is copied, never shared
@@ -470,11 +551,14 @@ func credentialWrite(req *http.Request, body []byte) (credentialRequest, bool) {
 			r.values[val] = true
 		}
 	}
-	segment := false
+	segment, statusPage := false, false
 	for _, s := range strings.Split(req.URL.Path, "/") {
 		segment = segment || credentialSegments[s]
+		statusPage = statusPage || s == "status_pages"
 	}
-	return r, (segment && len(leaves) > 0) || len(r.secrets) > 0
+	// A status page write is withheld whenever it has a body, as documented, even one without strings such as components [].
+	bodied := statusPage && len(bytes.TrimSpace(body)) > 0
+	return r, (segment && (len(leaves) > 0 || bodied)) || len(r.secrets) > 0
 }
 
 // requestSecrets lists the credential strings of a request body by the export classifiers, and those of its kind
@@ -486,6 +570,9 @@ func requestSecrets(path string, v interface{}) []string {
 	}
 	if strings.Contains(path, "/synthetics") {
 		out = append(out, syntheticSecrets(m)...)
+	}
+	if pw, ok := m["password"].(string); ok && pw != "" && strings.Contains(path, "/status_pages") {
+		out = append(out, pw)
 	}
 	if text, ok := m["yaml"].(string); ok {
 		out = append(out, collectorYAMLSecrets(text)...)

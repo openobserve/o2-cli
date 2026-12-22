@@ -59,10 +59,11 @@ rc=0
 # The open source server is done; removing it first leaves Docker the memory the Enterprise one needs.
 [[ "${KEEP:-}" == 1 ]] || docker rm -f "$name" >/dev/null 2>&1 || true
 
-# The same settings as the operator's test/e2e/openobserve-enterprise.yaml: example.com hosts, SMTP for email destinations, incidents on.
+# The same settings as the operator's test/e2e/openobserve-enterprise.yaml: example.com hosts, SMTP for email destinations, incidents on, status page domains in proxy TLS mode.
 docker run -d --name "$ent_name" -p 127.0.0.1:0:5080 \
   -e ZO_ROOT_USER_EMAIL="$user" -e ZO_ROOT_USER_PASSWORD="$pass" -e ZO_SKIP_SSRF_CHECKS=true \
   -e ZO_SMTP_ENABLED=true -e ZO_SMTP_HOST=localhost -e ZO_SMTP_FROM_EMAIL=alerts@example.com -e O2_INCIDENTS_ENABLED=true \
+  -e ZO_STATUS_PAGE_DOMAIN_TLS=proxy \
   "$ent_image" >/dev/null
 ent_port=""
 for _ in $(seq 1 15); do

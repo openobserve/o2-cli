@@ -2,30 +2,23 @@
 # On Cloud and Enterprise every object is the run's own (named ${P}*), disabled or a month ahead, and removed again;
 # incident integrations are never listed, read by name, exported, applied or diffed, only handled by the IDs the run created.
 # On open source each command group must fail with the EnterpriseRequired line and create nothing.
-# Uses remote.sh's P, org, edition, o2, work, here, fixtures and its helpers ok, bad, check, fails, server, guard, listed, render, api, ours_only.
+# Uses remote.sh's P, org, edition, o2, work, here, fixtures and its helpers ok, bad, check, fails, server, guard, render, api,
+# ours_only, record and recorded; every object created here goes into the run's ledger, which teardown deletes from.
 
-# ent_cli_cleanup is called from remote.sh's teardown before its sweep; every name it touches is the run's.
-ent_cli_cleanup() {
-  local id
-  listed regex_pattern stream_logs && "$o2" regex-pattern dissociate "${P}_pattern" --stream "${P}_logs" --field message >/dev/null 2>&1
-  listed regex_pattern && "$o2" regex-pattern delete "${P}_pattern" >/dev/null 2>&1
-  listed anomaly && "$o2" anomaly-alert delete "${P}_anomaly" >/dev/null 2>&1
-  listed downtime && "$o2" downtime delete "${P}_downtime" >/dev/null 2>&1
-  listed oncall_team && "$o2" oncall team delete "${P}_team" >/dev/null 2>&1
-  listed alert && "$o2" alert delete "${P}_ent_alert" >/dev/null 2>&1
-  listed destination destination_pipeline && "$o2" destination delete "${P}_ent_dst" >/dev/null 2>&1
-  listed template && "$o2" template delete "${P}_ent_tpl" >/dev/null 2>&1
-  if [[ -s "${work}/incident_ids" ]]; then
-    while IFS=$'\t' read -r _ id; do "$o2" incident-integration delete "$id" >/dev/null 2>&1; done <"${work}/incident_ids"
-  fi
-}
+# incident_id_file NAME: where the create of integration NAME writes its ID (--id-file), apart from any message it prints
+incident_id_file() { echo "${work}/incident-${1}.id"; }
 
-# record_incident NAME: notes the ID of the integration the last create printed, so teardown can delete it without a list
+# record_incident NAME: records the integration by the ID its create wrote to its ID file once OpenObserve confirmed the create,
+# a create that failed in a later step (such as --disabled) included; never from message text. Sets incident_id.
 record_incident() {
-  local id
-  id="$(sed -n 's/.*created with ID \([^;]*\);.*/\1/p' "${work}/err" | head -1)"
-  [[ -n "$id" ]] && printf '%s\t%s\n' "$1" "$id" >>"${work}/incident_ids"
-  printf '%s' "$id"
+  local file
+  file="$(incident_id_file "$1")"
+  incident_id=""
+  if [[ -s "$file" ]] && [[ $(grep -c . "$file") -eq 1 ]] && valid_id "$(cat "$file")"; then
+    incident_id="$(cat "$file")"
+    record incident_integration "$1" "" "$incident_id"
+  fi
+  rm -f "$file"
 }
 
 # member_team NAME: an OncallTeam CRD on stdout whose only member is the test account; it is piped, never written to a file
@@ -49,18 +42,25 @@ echo "--- Enterprise kinds: setup (a template, an example.com destination and an
 render template.json ent-tpl.json v1 "" "s/${P}_tpl_raw/${P}_ent_tpl/"
 render destination.json ent-dst.json v1 "" "s/${P}_dst_raw/${P}_ent_dst/; s/${P}_tpl_raw/${P}_ent_tpl/"
 check "template ${P}_ent_tpl" "$o2" create template -f "${work}/ent-tpl.json"
+recorded template "${P}_ent_tpl"
 check "destination ${P}_ent_dst (example.com)" "$o2" create destination -f "${work}/ent-dst.json"
+recorded destination "${P}_ent_dst"
 check "alerts folder ${P}_ent" "$o2" folder create "${P}_ent" --type alerts
+recorded folder_alerts "${P}_ent"
 check "downtimes folder ${P}_downtimes" "$o2" folder create "${P}_downtimes" --type downtimes
+recorded folder_downtimes "${P}_downtimes"
 check "downtimes folder ${P}_downtimes_b" "$o2" folder create "${P}_downtimes_b" --type downtimes
+recorded folder_downtimes "${P}_downtimes_b"
 
-# probe KIND CREATE... -- GET... -- DELETE...: a throwaway create, get and delete; a kind whose probe fails is skipped
+# probe KIND LEDGER-KIND NAME CREATE... -- GET... -- DELETE...: a throwaway create, get and delete of NAME; a kind whose probe
+# fails is skipped, and the throwaway goes into the ledger once created, so a failed delete leaves it to teardown
 probe() {
-  local kind="$1" step=create part=() rc=0
-  shift
+  local kind="$1" lkind="$2" name="$3" step=create part=() rc=0
+  shift 3
   for arg in "$@" --; do
     if [[ "$arg" == -- ]]; then
       if ! "${part[@]}" >"${work}/out" 2>"${work}/err"; then rc=1; break; fi
+      [[ "$step" == create ]] && record "$lkind" "$name"
       part=()
       [[ "$step" == create ]] && step=get || step=delete
       continue
@@ -77,9 +77,10 @@ probe() {
 
 echo "--- regex patterns and stream associations (only on the run's stream)"
 render pattern.json pattern-probe.json v1 "" "s/${P}_pattern/${P}_probe_pattern/"
-if probe regex-pattern "$o2" regex-pattern create -f "${work}/pattern-probe.json" -- "$o2" regex-pattern get "${P}_probe_pattern" -- "$o2" regex-pattern delete "${P}_probe_pattern"; then
+if probe regex-pattern regex_pattern "${P}_probe_pattern" "$o2" regex-pattern create -f "${work}/pattern-probe.json" -- "$o2" regex-pattern get "${P}_probe_pattern" -- "$o2" regex-pattern delete "${P}_probe_pattern"; then
   render pattern.json pattern.json
   check "regex-pattern create" "$o2" regex-pattern create -f "${work}/pattern.json"
+  recorded regex_pattern "${P}_pattern"
   rp_id="$("$o2" regex-pattern get "${P}_pattern" -o json 2>/dev/null | jq -r '.id // empty')"
   [[ -n "$rp_id" ]] && ok "regex-pattern get: ID ${rp_id}" || bad "regex-pattern get"
   jq '.pattern = "o2e2e[0-9]{8}"' "${work}/pattern.json" >"${work}/pattern2.json"
@@ -110,9 +111,10 @@ fi
 
 echo "--- anomaly alerts (disabled, one training day, no retraining, the run's stream and folder)"
 render anomaly.json anomaly-probe.json v1 "" "s/${P}_anomaly/${P}_probe_anomaly/"
-if probe anomaly-alert "$o2" anomaly-alert create -f "${work}/anomaly-probe.json" --folder "${P}_ent" -- "$o2" anomaly-alert get "${P}_probe_anomaly" -- "$o2" anomaly-alert delete "${P}_probe_anomaly"; then
+if probe anomaly-alert anomaly "${P}_probe_anomaly" "$o2" anomaly-alert create -f "${work}/anomaly-probe.json" --folder "${P}_ent" -- "$o2" anomaly-alert get "${P}_probe_anomaly" -- "$o2" anomaly-alert delete "${P}_probe_anomaly"; then
   render anomaly.json anomaly.json v1; render anomaly.json anomaly2.json v2
   check "anomaly-alert create into ${P}_ent" "$o2" anomaly-alert create -f "${work}/anomaly.json" --folder "${P}_ent"
+  recorded anomaly "${P}_anomaly"
   an="$(api GET "/api/${org}/anomaly_detection" | jq -c --arg n "${P}_anomaly" '[.[]? | select(.name == $n)] | first // empty')"
   an_id="$(jq -r '.anomaly_id // empty' <<<"${an:-null}")"
   if jq -e --arg f "${P}_ent" '.enabled == false and .training_window_days == 1 and .retrain_interval_days == 0 and (.folder_name == $f or .folder_id != "default")' <<<"${an:-null}" >/dev/null; then
@@ -147,8 +149,10 @@ render downtime.yaml downtime.yaml v1 "${P}_ent" "s/__START__/${dt_start}/; s/__
 render downtime.yaml downtime-probe.yaml v1 "${P}_ent" "s/__START__/${dt_start}/; s/__END__/${dt_end}/; s/${P}_downtime\"/${P}_probe_downtime\"/"
 awk '/^---$/ { exit } { print }' "${work}/downtime.yaml" >"${work}/downtime-alert.yaml"
 check "the run's disabled alert for the downtime" "$o2" alert create -f "${work}/downtime-alert.yaml" --crd
-if probe downtime "$o2" downtime create -f "${work}/downtime-probe.yaml" --crd -- "$o2" downtime get "${P}_probe_downtime" -- "$o2" downtime delete "${P}_probe_downtime"; then
+recorded alert "${P}_ent_alert"
+if probe downtime downtime "${P}_probe_downtime" "$o2" downtime create -f "${work}/downtime-probe.yaml" --crd -- "$o2" downtime get "${P}_probe_downtime" -- "$o2" downtime delete "${P}_probe_downtime"; then
   check "downtime create --crd (alertRefs, folderNames)" "$o2" downtime create -f "${work}/downtime.yaml" --crd
+  recorded downtime "${P}_downtime"
   ent_alert_id="$("$o2" alert list --folder "${P}_ent" -o json 2>/dev/null | jq -r --arg n "${P}_ent_alert" '.[]? | select(.name == $n) | .alert_id')"
   dt="$(api GET "/api/v2/${org}/downtimes" | jq -c --arg n "${P}_downtime" '[.items[]? | select(.name == $n)] | first // empty')"
   dt_id="$(jq -r '.id // empty' <<<"${dt:-null}")"
@@ -180,7 +184,7 @@ fi
 check "delete the downtime's alert" "$o2" alert delete "${P}_ent_alert"
 
 echo "--- on-call (the test account is the only member; the only channel destination is the run's)"
-if member_team "${P}_probe_team" | "$o2" oncall team create -f - --crd >"${work}/out" 2>"${work}/err" &&
+if member_team "${P}_probe_team" | "$o2" oncall team create -f - --crd >"${work}/out" 2>"${work}/err" && record oncall_team "${P}_probe_team" &&
   "$o2" oncall team get "${P}_probe_team" >"${work}/out" 2>>"${work}/err" && "$o2" oncall team delete "${P}_probe_team" >"${work}/out" 2>>"${work}/err"; then
   ok "oncall-team: throwaway create, get and delete"
   oncall=on
@@ -189,7 +193,12 @@ else
   oncall=off
 fi
 if [[ "$oncall" == on ]]; then
-  if member_team "${P}_team" | "$o2" oncall team create -f - --crd >"${work}/out" 2>"${work}/err"; then ok "oncall team create (CRD on stdin, the test account as member)"; else bad "team create: $(tail -n 1 "${work}/err")"; fi
+  if member_team "${P}_team" | "$o2" oncall team create -f - --crd >"${work}/out" 2>"${work}/err"; then
+    ok "oncall team create (CRD on stdin, the test account as member)"
+    record oncall_team "${P}_team"
+  else
+    bad "team create: $(tail -n 1 "${work}/err")"
+  fi
   team_id="$(api GET "/api/${org}/oncall/teams" | jq -r --arg n "${P}_team" '.[]? | select(.name == $n) | .id')"
   [[ -n "$team_id" ]] && ok "oncall team list: ${P}_team has ID ${team_id}" || bad "team not listed"
   if "$o2" oncall team get "${P}_team" -o json 2>"${work}/err" | jq -e --arg u "$O2_E2E_USERNAME" '.members == [$u]' >/dev/null; then ok "the team's only member is the test account"; else bad "team members: $(tail -n 1 "${work}/err")"; fi
@@ -209,10 +218,12 @@ if [[ "$oncall" == on ]]; then
   if jq -n --arg d "${P}_ent_dst" '{destinations: [$d]}' | "$o2" oncall channel set --team "${P}_team" -f - >"${work}/out" 2>"${work}/err"; then ok "oncall channel set (the run's destination)"; else bad "channel set: $(tail -n 1 "${work}/err")"; fi
   if "$o2" oncall channel get --team "${P}_team" -o json 2>/dev/null | jq -e --arg d "${P}_ent_dst" '.destinations == [$d]' >/dev/null; then ok "oncall channel get"; else bad "channel get"; fi
   check "oncall ownership create (service=${P}_svc)" "$o2" oncall ownership create --team "${P}_team" --dimension "service=${P}_svc"
+  recorded ownership_rule "${P}_svc"
   rule_id="$(api GET "/api/${org}/oncall/ownership" | jq -r --arg t "$team_id" '[.[]? | select(.team_id == $t)][0].id // empty')"
   [[ -n "$rule_id" ]] && ok "oncall ownership list: rule ${rule_id}" || bad "rule not listed"
   check "oncall ownership list --team" "$o2" oncall ownership list --team "${P}_team" -o json
   check "oncall ownership update" "$o2" oncall ownership update "$rule_id" --dimension "service=${P}_svc2"
+  recorded ownership_rule "${P}_svc2"
   server "the update kept the ID" ".[] | select(.id == \"${rule_id}\") | .dimensions == {\"service\": \"${P}_svc2\"}" "/api/${org}/oncall/ownership"
   check "oncall team get -o crd (written to the work dir, never printed)" "$o2" oncall team get "${P}_team" -o crd
   sed -e 's/description: o2 e2e v2/description: o2 e2e v3/' "${work}/out" >"${work}/team-v3.yaml"
@@ -232,8 +243,10 @@ if [[ "$oncall" == on ]]; then
 fi
 
 echo "--- incident integrations (created disabled, recorded by ID; never listed, read by name, exported, applied or diffed)"
-rc=0; "$o2" incident-integration create --name "${P}_probe_ii" --disabled --token-file "${work}/probe.token" >"${work}/out" 2>"${work}/err" || rc=$?
-probe_id="$(record_incident "${P}_probe_ii")"
+rc=0; "$o2" incident-integration create --name "${P}_probe_ii" --disabled --token-file "${work}/probe.token" --id-file "$(incident_id_file "${P}_probe_ii")" >"${work}/out" 2>"${work}/err" || rc=$?
+# A live token stays on disk no longer than the command that wrote it.
+rm -f "${work}/probe.token"
+record_incident "${P}_probe_ii"; probe_id="$incident_id"
 if [[ $rc -eq 0 && -n "$probe_id" ]] && "$o2" incident-integration senders "$probe_id" >/dev/null 2>"${work}/err" && "$o2" incident-integration delete "$probe_id" >/dev/null 2>>"${work}/err"; then
   ok "incident-integration: throwaway create, senders and delete"
   incidents=on
@@ -241,23 +254,37 @@ else
   echo "SKIP    incident-integration: the throwaway create, senders or delete failed, so the kind is skipped: $(tail -n 1 "${work}/err" | cut -c1-200)"
   incidents=off
 fi
-rm -f "${work}/probe.token"
 if [[ "$incidents" == on ]]; then
-  check "incident-integration create --disabled --token-file" "$o2" incident-integration create --name "${P}_ii" --source-type grafana --disabled --token-file "${work}/ii.token"
-  ii_id="$(record_incident "${P}_ii")"
-  if [[ -s "${work}/ii.token" && -n "$(find "${work}/ii.token" -perm 600)" ]]; then ok "the token file is non-empty, mode 0600 (not printed)"; else bad "token file"; fi
-  if grep -qF "$(cat "${work}/ii.token")" "${work}/out" "${work}/err"; then bad "create printed the token"; else ok "create printed no token, and the events path without it"; fi
+  check "incident-integration create --disabled --token-file" "$o2" incident-integration create --name "${P}_ii" --source-type grafana --disabled --token-file "${work}/ii.token" --id-file "$(incident_id_file "${P}_ii")"
+  ii_ok="$last_ok"
+  # The token is checked for its mode, read into memory and its file removed at once; every later check is in the shell.
+  ii_mode=bad ii_token=""
+  [[ -s "${work}/ii.token" && -n "$(find "${work}/ii.token" -perm 600)" ]] && ii_mode=ok
+  [[ -f "${work}/ii.token" ]] && ii_token="$(<"${work}/ii.token")"
+  rm -f "${work}/ii.token"
+  record_incident "${P}_ii"; ii_id="$incident_id"
+  # A create that failed stops every later change to the integration; teardown deletes it when its ID was recorded.
+  [[ "$ii_ok" == 1 ]] || ii_id=""
+fi
+if [[ "$incidents" == on && -n "${ii_id:-}" ]]; then
+  if [[ "$ii_mode" == ok && -n "$ii_token" ]]; then ok "the token file is non-empty, mode 0600 (not printed)"; else bad "token file"; fi
+  if [[ -n "$ii_token" && ( "$(<"${work}/out")" == *"$ii_token"* || "$(<"${work}/err")" == *"$ii_token"* ) ]]; then
+    bad "create printed the token"
+  else
+    ok "create printed no token, and the events path without it"
+  fi
   check "incident-integration update" "$o2" incident-integration update "$ii_id" --name "${P}_ii" --destination "${P}_ent_dst"
   check "incident-integration enable" "$o2" incident-integration enable "$ii_id"
   check "incident-integration disable" "$o2" incident-integration disable "$ii_id"
-  cp "${work}/ii.token" "${work}/ii.old"
   check "incident-integration rotate --token-file --force" "$o2" incident-integration rotate "$ii_id" --token-file "${work}/ii.token" --force
-  if [[ -s "${work}/ii.token" ]] && ! cmp -s "${work}/ii.token" "${work}/ii.old"; then ok "rotate wrote a different token (not printed)"; else bad "rotated token"; fi
-  rm -f "${work}/ii.old"
+  ii_new=""
+  [[ -f "${work}/ii.token" ]] && ii_new="$(<"${work}/ii.token")"
+  rm -f "${work}/ii.token"
+  if [[ -n "$ii_new" && "$ii_new" != "$ii_token" ]]; then ok "rotate wrote a different token (not printed)"; else bad "rotated token"; fi
+  unset ii_token ii_new
   check "incident-integration senders" "$o2" incident-integration senders "$ii_id" -o json
   check "incident-integration delete" "$o2" incident-integration delete "$ii_id"
   fails "senders after delete: not found" "not found" "$o2" incident-integration senders "$ii_id"
-  rm -f "${work}/ii.token"
 fi
 
 echo "--- read-only export of the Enterprise kinds of the whole organization (parsed and counted, never printed)"

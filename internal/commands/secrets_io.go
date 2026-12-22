@@ -146,6 +146,19 @@ func writeTokenFile(path, token string, force bool) error {
 	return nil
 }
 
+// writeIDFile writes a created object's ID to a new file only the user can read
+func writeIDFile(path, id string) error {
+	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	if err != nil {
+		return fmt.Errorf("failed to write the ID to %s: %w", path, err)
+	}
+	if _, err := f.WriteString(id + "\n"); err != nil {
+		_ = f.Close()
+		return fmt.Errorf("failed to write the ID to %s: %w", path, err)
+	}
+	return f.Close()
+}
+
 // readSecretInput reads a secret from the file fileFlag names or from stdin, never from a flag value; one final newline is dropped
 func readSecretInput(fileFlag string, stdinFlag bool) (string, error) {
 	var r io.Reader

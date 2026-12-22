@@ -35,6 +35,7 @@ o2 incident-integration create [flags]
       --disabled              create it switched off, refusing alerts until enabled
       --force                 with --token-file: overwrite an existing file
   -h, --help                  help for create
+      --id-file string        write the new integration's ID to this new file as soon as OpenObserve confirms the create, before any later step
       --name string           integration name, unique in the organization and not default (required)
       --show-token            print the token on stdout; it is a credential, keep it out of logs
       --source-type string    auto, grafana, alertmanager or generic (default "auto")

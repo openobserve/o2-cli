@@ -128,13 +128,13 @@ listing incident integrations makes the server create its built-in default
 integration when the organization has none.
 
 Without --kind, the kinds of its default (see --kind below) are exported;
-identity kinds, organization-wide settings, fleets and incident integrations
-are exported only when --kind names them. Streams are the logs, metrics and
-traces streams, with their settings. --folder limits alerts, dashboards and
-folders to one folder; --name-prefix limits every kind to names (dashboard
-titles) that start with it. Without --dir the documents are printed
-to stdout as multi-document YAML; with --dir each object is written to
-DIR/<kind>/<name>.yaml (mode 0600).
+identity kinds, organization-wide settings, fleets, incident integrations and
+status page custom domains are exported only when --kind names them. Streams
+are the logs, metrics and traces streams, with their settings. --folder limits
+alerts, dashboards and folders to one folder; --name-prefix limits every kind
+to names (dashboard titles; for a custom domain, its page's name) that start
+with it. Without --dir the documents are printed to stdout as multi-document
+YAML; with --dir each object is written to DIR/<kind>/<name>.yaml (mode 0600).
 
 Settings at their server default are left out, so applying the file keeps
 whatever the server holds for them. Redaction is classification-based:
@@ -152,6 +152,19 @@ Secrets of their credentials (auth, cookies, variables) as
 REDACTED_BY_O2_EXPORT, and header values in their config and the password and
 credential query values of their target URL are replaced by it. Composite
 alerts are exported as CompositeAlert, their children named by alert ID; SLOs as SLO.
+Status pages are exported as StatusPage and their custom domains as
+StatusPageDomain for the o2-k8s-operator, which writes them; 'o2 apply' and
+'o2 diff' skip both kinds with a warning, since the o2 CLI reads status pages
+only, and apply or compare the rest of the export. A page's
+components name their checks by ID, and pages whose names map to one
+metadata.name get a hash of their ID in it. A password page keeps visibility
+password, never public, and names a Secret <page>-<hash of its ID>-password,
+with the label openobserve.ai/status-page-password=true, to create before the
+operator applies it, since OpenObserve never returns the password; the hash
+keeps one page's Secret from unlocking another in a later export. A page whose
+list entry and read disagree on its visibility or password fails the export.
+A custom domain claim names its page by statusPageRef when the page is
+exported with it and no other page has its name, else by ID.
 Kinds a server does not have (synthetics switched off) are skipped with a
 warning unless --kind is given, and objects no CRD can express are skipped
 with a warning.`
@@ -177,6 +190,14 @@ folder is created.
 
 A composite child's or an SLO alert indicator's alertRef names an Alert
 document of the same files (by metadata.name); alertId names a server alert.
+Two documents of one kind with the same metadata.name in one namespace are
+refused, since a reference to them could mean either.
+Status pages are managed by the o2-k8s-operator; the o2 CLI reads them only
+(list, get, export). A StatusPage or StatusPageDomain document, or a raw
+status page or custom domain body, is skipped with one warning per document,
+and nothing is written for it; the other documents of the files are applied or
+compared, so a default export applies as a whole. Files that hold nothing else
+fail with "nothing to apply".
 Kubernetes Secret documents in the files are never applied: they only give the
 credentials a Synthetic's secretRef and valueFrom name. A Secret that is not
 in the files, or REDACTED_BY_O2_EXPORT, keeps the server's value on an update

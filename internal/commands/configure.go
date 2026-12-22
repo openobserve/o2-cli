@@ -160,7 +160,7 @@ func listProfiles(cmd *cobra.Command, args []string) error {
 
 		fmt.Printf("  %s:\n", name)
 		fmt.Printf("    Type: %s\n", accountType)
-		fmt.Printf("    Endpoint: %s\n", endpoint)
+		fmt.Printf("    Endpoint: %s\n", shownEndpoint(endpoint))
 		fmt.Printf("    Organization: %s\n", org)
 		fmt.Printf("    Username: %s\n", username)
 	}
