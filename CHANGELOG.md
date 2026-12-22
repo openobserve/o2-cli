@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [2.1.0] - 2026-12-22
+
 ### Added
 
 - **Status pages, read-only.** `o2 status-page list` and `get` (every output format, `-o crd` included) show status

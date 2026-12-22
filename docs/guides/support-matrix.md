@@ -12,7 +12,7 @@ OpenObserve offers three tools for managing its objects as code:
 - **[o2-k8s-operator](https://github.com/openobserve/o2-k8s-operator)**: the Kubernetes operator, with one custom resource per object.
 - **[o2-cli](https://github.com/openobserve/o2-cli)**: the `o2` command line. It reads raw API JSON and the operator's custom-resource YAML.
 
-This page shows which objects each tool manages. It is the same in all three repositories, as of o2-terraform 1.11.1 and the o2-k8s-operator and o2-cli changes not yet released after 2.0.0.
+This page shows which objects each tool manages. It is the same in all three repositories, as of o2-terraform 1.11.1, o2-k8s-operator 2.1.0 and o2-cli 2.1.0.
 
 ✅ means the tool creates, updates and deletes the object. ❌ means it does not. Read-only means the tool lists, shows
 and exports the object but never writes it.
