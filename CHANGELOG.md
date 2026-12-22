@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- The release workflow failed at its last step, the Homebrew cask, as soon as `HOMEBREW_TAP_TOKEN` was set: the
+  cask's repository token used a template function GoReleaser does not offer there. Releases now open the tap pull
+  request themselves.
+
 ## [2.1.0] - 2026-12-22
 
 ### Added
