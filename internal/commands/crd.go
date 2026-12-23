@@ -93,6 +93,11 @@ type manifestDoc struct {
 	raw []byte
 }
 
+// Format prints a document with every verb, %#v included, without its contents, which may be a Secret or a credential
+func (d manifestDoc) Format(f fmt.State, _ rune) {
+	fmt.Fprintf(f, "manifestDoc{source: %q, kind: %q, crd: %t, raw: %d bytes withheld}", d.source, d.kind.kind, d.crd, len(d.raw))
+}
+
 // kindByName returns the kind for a CLI resource name, CRD kind or export directory, ignoring case
 func kindByName(name string) (crdKind, bool) {
 	for _, k := range crdKinds {
@@ -146,11 +151,11 @@ func renderCRD(obj exportedObject, resourceName, namespace string) ([]byte, erro
 	doc := map[string]interface{}{"apiVersion": crdAPIVersion, "kind": obj.kind.kind, "metadata": metadata, "spec": spec}
 	text, err := k8syaml.Marshal(doc)
 	if err != nil {
-		return nil, fmt.Errorf("failed to render %s %q: %w", obj.kind.kind, obj.name, err)
+		return nil, fmt.Errorf("failed to render %s %q: %w", obj.kind.kind, obj.name, yamlValueFreeError(err))
 	}
 	var root yaml.Node
 	if err := yaml.Unmarshal(text, &root); err != nil {
-		return nil, fmt.Errorf("failed to render %s %q: %w", obj.kind.kind, obj.name, err)
+		return nil, fmt.Errorf("failed to render %s %q: %w", obj.kind.kind, obj.name, yamlValueFreeError(err))
 	}
 	useLiteralBlocks(&root)
 	for _, n := range obj.notes {
@@ -160,7 +165,7 @@ func renderCRD(obj exportedObject, resourceName, namespace string) ([]byte, erro
 	enc := yaml.NewEncoder(&buf)
 	enc.SetIndent(2)
 	if err := enc.Encode(&root); err != nil {
-		return nil, fmt.Errorf("failed to render %s %q: %w", obj.kind.kind, obj.name, err)
+		return nil, fmt.Errorf("failed to render %s %q: %w", obj.kind.kind, obj.name, yamlValueFreeError(err))
 	}
 	if err := enc.Close(); err != nil {
 		return nil, err
@@ -265,6 +270,7 @@ func loadManifests(paths []string, crd bool) ([]manifestDoc, error) {
 	}
 	var docs []manifestDoc
 	total := 0
+	budget := newYAMLBudget()
 	for _, f := range files {
 		data, err := readManifestFile(f)
 		if err != nil {
@@ -275,17 +281,17 @@ func loadManifests(paths []string, crd bool) ([]manifestDoc, error) {
 		}
 		var parsed []manifestDoc
 		if crd {
-			parsed, err = parseCRDDocuments(f, data, maxManifestDocuments-len(docs))
+			parsed, err = parseCRDDocuments(f, data, budget)
 		} else {
-			parsed, err = parseRawDocument(f, data)
+			parsed, err = parseRawDocument(f, data, budget)
 		}
 		if err != nil {
 			return nil, err
 		}
 		docs = append(docs, parsed...)
-		if len(docs) > maxManifestDocuments {
-			return nil, fmt.Errorf("the files hold more than %d documents; apply them in parts", maxManifestDocuments)
-		}
+	}
+	if budget.foreign > maxSkipWarnings || budget.own > maxOwnSkipWarnings {
+		output.PrintWarning(fmt.Sprintf("skipped %d documents in all, of kinds o2 does not manage", budget.skipped))
 	}
 	if len(docs) == 0 {
 		return nil, fmt.Errorf("no objects found in %s", strings.Join(paths, ", "))
@@ -316,50 +322,85 @@ func readManifestFile(path string) ([]byte, error) {
 	return data, nil
 }
 
-// parseCRDDocuments splits multi-document YAML into operator CRDs, skipping kinds the CLI does not manage; a document kept beyond
-// limit is refused
-func parseCRDDocuments(source string, data []byte, limit int) ([]manifestDoc, error) {
-	dec := yaml.NewDecoder(bytes.NewReader(data))
+// parseCRDDocuments splits multi-document YAML into operator CRDs, skipping kinds the CLI does not manage; every document read
+// counts toward budget
+func parseCRDDocuments(source string, data []byte, budget *yamlBudget) ([]manifestDoc, error) {
 	var docs []manifestDoc
-	for i := 1; ; i++ {
-		var obj map[string]interface{}
-		err := dec.Decode(&obj)
-		if errors.Is(err, io.EOF) {
-			break
+	limits := yamlLimits{source: source, bytes: maxManifestBytes, budget: budget}
+	err := decodeYAMLDocuments(data, limits, func(d yamlDocument) error {
+		doc, keep, err := crdDocument(source, d, budget)
+		if keep {
+			docs = append(docs, doc)
 		}
-		if err != nil {
-			return nil, fmt.Errorf("%s: document %d is not valid YAML: %w", source, i, err)
-		}
-		if obj == nil {
-			continue
-		}
-		where := fmt.Sprintf("%s#%d", source, i)
-		// JSON has no bytes that are not text, so a !!binary or escaped value would reach the server changed to U+FFFD.
-		if path, bad := invalidText(obj, ""); bad {
-			return nil, fmt.Errorf("%s: %s is not UTF-8 text", where, orDefaultString(path, "a key"))
-		}
-		apiVersion, _ := obj["apiVersion"].(string)
-		kindName, _ := obj["kind"].(string)
-		kind, known := kindByName(kindName)
-		switch {
-		case apiVersion == "v1" && kindName == "Secret":
-			kind = secretKind
-		case apiVersion == "" && kindName == "":
-			return nil, fmt.Errorf("%s has no apiVersion and kind; without --crd the file is read as raw API JSON", where)
-		case !strings.HasPrefix(apiVersion, o2types.GroupVersion.Group+"/") || !known || kind.kind != kindName:
-			output.PrintWarning(fmt.Sprintf("%s: skipping %s %s, which o2 does not manage", where, apiVersion, kindName))
-			continue
-		}
-		if len(docs) >= limit {
-			return nil, fmt.Errorf("%s: the files hold more than %d documents; apply them in parts", source, maxManifestDocuments)
-		}
-		raw, err := json.Marshal(obj)
-		if err != nil {
-			return nil, fmt.Errorf("%s: %w", where, err)
-		}
-		docs = append(docs, manifestDoc{source: where, kind: kind, crd: true, raw: raw})
+		return err
+	})
+	if err != nil {
+		return nil, err
 	}
 	return docs, nil
+}
+
+// crdDocument decodes one document; keep is false for an empty document and one of a kind o2 does not manage
+func crdDocument(source string, d yamlDocument, budget *yamlBudget) (manifestDoc, bool, error) {
+	where := fmt.Sprintf("%s#%d", source, d.number)
+	var obj map[string]interface{}
+	if err := d.node.Decode(&obj); err != nil {
+		free := yamlValueFreeError(err)
+		if fault, ok := free.(yamlFault); ok && fault.line == 0 {
+			free = fault.locate(d.node)
+		}
+		return manifestDoc{}, false, fmt.Errorf("%s: document %d is not valid YAML: %w", source, d.number, free)
+	}
+	if obj == nil {
+		return manifestDoc{}, false, nil
+	}
+	// JSON has no bytes that are not text, so a !!binary or escaped value would reach the server changed to U+FFFD.
+	if path, bad := invalidText(obj, ""); bad {
+		return manifestDoc{}, false, fmt.Errorf("%s: %s is not UTF-8 text", where, orDefaultString(path, "a key"))
+	}
+	apiVersion, _ := obj["apiVersion"].(string)
+	kindName, _ := obj["kind"].(string)
+	kind, known := kindByName(kindName)
+	switch {
+	case apiVersion == "v1" && kindName == "Secret":
+		kind = secretKind
+	case apiVersion == "" && kindName == "":
+		return manifestDoc{}, false, fmt.Errorf("%s has no apiVersion and kind; without --crd the file is read as raw API JSON", where)
+	case !strings.HasPrefix(apiVersion, o2types.GroupVersion.Group+"/") || !known || kind.kind != kindName:
+		budget.skipped++
+		// openobserve.ai skips have their own cap, so foreign documents read first cannot hide a misspelled kind.
+		var named bool
+		if strings.HasPrefix(apiVersion, o2types.GroupVersion.Group+"/") {
+			budget.own++
+			named = budget.own <= maxOwnSkipWarnings
+		} else {
+			budget.foreign++
+			named = budget.foreign <= maxSkipWarnings
+		}
+		if named {
+			output.PrintWarning(fmt.Sprintf("%s: skipping apiVersion %q, kind %q, which o2 does not manage", where,
+				shortText(apiVersion), shortText(kindName)))
+		}
+		return manifestDoc{}, false, nil
+	}
+	raw, err := json.Marshal(obj)
+	if err != nil {
+		return manifestDoc{}, false, fmt.Errorf("%s: line %d: the document cannot be written as JSON", where, d.line)
+	}
+	return manifestDoc{source: where, kind: kind, crd: true, raw: raw}, true, nil
+}
+
+// shortText cuts a value read from a file to a length a warning can print
+func shortText(s string) string {
+	const limit = 64
+	if len(s) <= limit {
+		return s
+	}
+	cut := limit
+	for cut > 0 && !utf8.RuneStart(s[cut]) {
+		cut--
+	}
+	return s[:cut] + "..."
 }
 
 // invalidText finds a key or string in a decoded YAML value that is not UTF-8, returning its path
@@ -387,7 +428,11 @@ func invalidText(v interface{}, path string) (string, bool) {
 }
 
 // parseRawDocument reads one raw API JSON object and works out its kind from the fields only that kind has
-func parseRawDocument(source string, data []byte) ([]manifestDoc, error) {
+func parseRawDocument(source string, data []byte, budget *yamlBudget) ([]manifestDoc, error) {
+	if budget.documents <= 0 {
+		return nil, fmt.Errorf("%s: the files hold more than %d documents; apply them in parts", source, maxManifestDocuments)
+	}
+	budget.documents--
 	var obj map[string]interface{}
 	if err := json.Unmarshal(data, &obj); err != nil {
 		if strings.Contains(string(data), "apiVersion:") {

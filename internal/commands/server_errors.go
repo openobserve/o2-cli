@@ -4,9 +4,11 @@ import (
 	"bytes"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
+	neturl "net/url"
 	"os"
 	"regexp"
 	"sort"
@@ -25,6 +27,21 @@ const maxKeptReply = 1 << 20
 
 // shortPiece is the length under which a piece of text is matched only as a whole word, so it cannot cut into other words
 const shortPiece = 4
+
+// guardChunk is how much of a reply the credential guard reads at a time
+const guardChunk = 32 << 10
+
+// maxCheckedWriteReply is how much of a write's reply the guard reads before handing it on; the rest is still guarded as read
+const maxCheckedWriteReply = 16 << 20
+
+// neutralWrite is the guidance a refused or cut 2xx reply to a request other than GET or HEAD ends with
+const neutralWrite = "if this request was a write it may have been applied, so check before sending it again"
+
+// escapeContext is how far the guard looks back for an escape before a piece, the length of \uXXXX
+const escapeContext = 6
+
+// minGuardedPlainWord is the length from which a letters-only or digits-only password is guarded bare, since replies rarely hold such words
+const minGuardedPlainWord = 16
 
 // withheldValue stands for a value of a refused reply that the client reads but whose content is not allowlisted
 const withheldValue = "withheld"
@@ -102,6 +119,15 @@ var severityPattern = regexp.MustCompile(`^[a-z]{1,16}$`)
 // refusedWrites are the credential-bearing requests the server refused during the running command
 var refusedWrites refusedLog
 
+// cliRefusal is the first reply of the running command the guard refused or found cut short; Execute ends the command with it
+var cliRefusal refusalLatch
+
+// errRepeatedCredentials fails the read of a reply that holds the request's credentials, before any of them reaches the client
+var errRepeatedCredentials = errors.New("the server reply repeated the request's credentials")
+
+// plainWord is a password of only letters or only digits, which replies may hold as ordinary words, numbers and keys
+var plainWord = regexp.MustCompile(`^(?:[A-Za-z]+|[0-9]+)$`)
+
 // refusedWrite is what is kept of a refused credential-bearing write; the server's reply is never kept
 type refusedWrite struct {
 	// secrets are the request's credential strings, removed from every printed line
@@ -111,12 +137,24 @@ type refusedWrite struct {
 	summary string
 }
 
+// Format prints a refused write with every verb, %#v included, as counts, never its credentials or reply
+func (w refusedWrite) Format(f fmt.State, _ rune) {
+	fmt.Fprintf(f, "refusedWrite{secrets: %d withheld, body: %d bytes withheld, summary: %d bytes withheld}", len(w.secrets), len(w.body),
+		len(w.summary))
+}
+
 // credentialRequest is what a sanitised reply must not show of a credential-bearing request, and the field names it may
 type credentialRequest struct {
 	secrets []string
 	// values are every string the request carried, so no reply part equal to one is shown
 	values map[string]bool
 	fields []string
+}
+
+// Format prints a request with every verb, %#v included, as counts, never its credentials, values or field names
+func (r credentialRequest) Format(f fmt.State, _ rune) {
+	fmt.Fprintf(f, "credentialRequest{secrets: %d withheld, values: %d withheld, fields: %d withheld}", len(r.secrets), len(r.values),
+		len(r.fields))
 }
 
 // sanitise builds the reply the client is handed: allowlisted parts and every marker it branches on, in the reply's JSON shape
@@ -361,6 +399,11 @@ type refusedLog struct {
 	items []refusedWrite
 }
 
+// Format prints the log with every verb, %#v included, as a count; the mutex keeps it from being formatted by value
+func (l *refusedLog) Format(f fmt.State, _ rune) {
+	fmt.Fprintf(f, "refusedLog{items: %d withheld}", len(l.all()))
+}
+
 func (l *refusedLog) add(w refusedWrite) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
@@ -382,9 +425,72 @@ func (l *refusedLog) reset() {
 // replyGuard replaces the reply to a refused credential-bearing write with a sanitised one before the client reads it
 type replyGuard struct {
 	base http.RoundTripper
+	// latch, when set, makes one refused reply stop every later request through any guard sharing it
+	latch *refusalLatch
 }
 
 func (t *replyGuard) RoundTrip(req *http.Request) (*http.Response, error) {
+	path := scrubSecrets(req.URL.Path, authSecrets(req.Header))
+	if first := t.latch.get(); first != nil {
+		// A RoundTripper owns the request body, so one it does not send is closed here.
+		if req.Body != nil {
+			_ = req.Body.Close()
+		}
+		return nil, notSentError{method: req.Method, path: path, first: first}
+	}
+	resp, err := t.roundTrip(req)
+	if err != nil || resp == nil || resp.Body == nil || resp.Body == http.NoBody {
+		return resp, err
+	}
+	// Every reply, of any method and status, is checked; the error paths below already scrubbed what they kept.
+	pieces := replyGuardPieces(req.Header)
+	if len(pieces) == 0 {
+		return resp, nil
+	}
+	outcome := writeOutcome(req.Method, resp.StatusCode)
+	g := newCredentialGuard(resp.Body, pieces)
+	g.latch = t.latch
+	g.fail = repeatedCredentialsError{method: req.Method, path: path, status: resp.StatusCode, outcome: outcome}
+	resp.Body = g
+	if req.Method == http.MethodGet || req.Method == http.MethodHead {
+		return resp, nil
+	}
+	// Some clients check only a write's status, so its reply is read here and a refusal fails the request itself.
+	head, err := io.ReadAll(io.LimitReader(g, maxCheckedWriteReply))
+	if err != nil {
+		_ = g.Close()
+		// A 2xx reply cut short still says the server took the request, so the error keeps its status and guidance.
+		if !errors.Is(err, errRepeatedCredentials) && resp.StatusCode/100 == 2 {
+			err = cutReplyError{method: req.Method, path: path, status: resp.StatusCode, outcome: outcome, err: err}
+			t.latch.set(err)
+		}
+		return nil, err
+	}
+	if len(head) < maxCheckedWriteReply {
+		_ = g.Close()
+		resp.Body = io.NopCloser(bytes.NewReader(head))
+		return resp, nil
+	}
+	resp.Body = struct {
+		io.Reader
+		io.Closer
+	}{io.MultiReader(bytes.NewReader(head), g), g}
+	return resp, nil
+}
+
+// writeOutcome is the guidance for a 2xx reply to a request other than GET or HEAD, which may have changed the server
+func writeOutcome(method string, status int) string {
+	switch {
+	case method == http.MethodGet || method == http.MethodHead || status/100 != 2:
+		return ""
+	case status == http.StatusAccepted:
+		return "the server accepted the request for later processing (HTTP 202), so check whether it took effect before sending it again"
+	}
+	return fmt.Sprintf("the server answered HTTP %d: %s", status, neutralWrite)
+}
+
+// roundTrip sends req and sanitises the reply to a refused credential-bearing write
+func (t *replyGuard) roundTrip(req *http.Request) (*http.Response, error) {
 	base := t.base
 	if base == nil {
 		base = http.DefaultTransport
@@ -434,6 +540,285 @@ func (t *replyGuard) RoundTrip(req *http.Request) (*http.Response, error) {
 	return resp, nil
 }
 
+// authCredential is one credential of a request's headers; chosen marks a password or cookie value, which may be an ordinary word
+type authCredential struct {
+	text   string
+	chosen bool
+}
+
+// repeatedCredentialsError is a reply the guard refused, named by request, with what the user can do about it
+type repeatedCredentialsError struct {
+	method string
+	path   string
+	status int
+	// outcome is writeOutcome's guidance, empty for a read and for a reply that is no 2xx
+	outcome string
+}
+
+func (e repeatedCredentialsError) Error() string {
+	msg := fmt.Sprintf("%s (%s %s): an object in it holds the password or token o2 signs in with, so it is not shown; "+
+		"sign in with another account or credential to read it", errRepeatedCredentials, e.method, e.path)
+	if e.outcome != "" {
+		msg += "; " + e.outcome
+	}
+	return msg
+}
+
+func (e repeatedCredentialsError) Is(target error) bool {
+	return target == errRepeatedCredentials
+}
+
+// cutReplyError is a 2xx reply to a request other than GET or HEAD that ended before its body did
+type cutReplyError struct {
+	method  string
+	path    string
+	status  int
+	outcome string
+	err     error
+}
+
+func (e cutReplyError) Error() string {
+	return fmt.Sprintf("the reply to %s %s was cut short (%v); %s", e.method, e.path, e.err, e.outcome)
+}
+
+func (e cutReplyError) Unwrap() error {
+	return e.err
+}
+
+// notSentError is a request the guard did not send because an earlier reply of the same command was refused or cut short
+type notSentError struct {
+	method string
+	path   string
+	first  error
+}
+
+func (e notSentError) Error() string {
+	return fmt.Sprintf("%s %s was not sent: an earlier reply of this command was refused or cut short: %v", e.method, e.path, e.first)
+}
+
+func (e notSentError) Unwrap() error {
+	return e.first
+}
+
+// latchedError is a command's own error with the refused or cut reply that also ended it
+type latchedError struct {
+	own   error
+	first error
+}
+
+func (e latchedError) Error() string {
+	return fmt.Sprintf("%v; %v", e.own, e.first)
+}
+
+func (e latchedError) Unwrap() []error {
+	return []error{e.own, e.first}
+}
+
+// withLatched is the error a command ends with after the latch caught first: its own when that already holds first
+func withLatched(own, first error) error {
+	switch {
+	case own == nil:
+		return first
+	case errors.Is(own, first):
+		return keptError{own: own, first: first}
+	case strings.Contains(own.Error(), first.Error()):
+		return own
+	}
+	return latchedError{own: own, first: first}
+}
+
+// keptError is a command's own error that already holds the latched one
+type keptError struct {
+	own   error
+	first error
+}
+
+// Error is the command's message with the client's "failed to send" wrapper of the latched reply replaced by it, as that reply arrived
+func (e keptError) Error() string {
+	text := e.own.Error()
+	var transport *neturl.Error
+	if !errors.As(e.own, &transport) {
+		return text
+	}
+	for _, prefix := range []string{"failed to send request: ", "failed to execute request: ", ""} {
+		if wrapped := prefix + transport.Error(); strings.Contains(text, wrapped) {
+			return strings.Replace(text, wrapped, e.first.Error(), 1)
+		}
+	}
+	return text
+}
+
+func (e keptError) Unwrap() error {
+	return e.own
+}
+
+// refusalLatch keeps the first refused or cut reply of one command; a nil latch keeps nothing
+type refusalLatch struct {
+	mu  sync.Mutex
+	err error
+}
+
+func (l *refusalLatch) set(err error) {
+	if l == nil {
+		return
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.err == nil {
+		l.err = err
+	}
+}
+
+func (l *refusalLatch) get() error {
+	if l == nil {
+		return nil
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.err
+}
+
+func (l *refusalLatch) reset() {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.err = nil
+}
+
+// guardPiece is one form of a credential; a whole one fails a reply only where neither neighbour is a letter or digit
+type guardPiece struct {
+	text  []byte
+	whole bool
+}
+
+// credentialGuard passes a reply on while it holds none of the request's credentials, and fails every read once it does
+type credentialGuard struct {
+	body   io.ReadCloser
+	pieces []guardPiece
+	// hold is the longest piece: that many scanned bytes stay back, so a credential cut by a read is seen whole before any passes
+	hold    int
+	pending []byte
+	chunk   []byte
+	// back is the tail of what was passed on, so an escape such as \n or %0A before a piece reads as its boundary
+	back []byte
+	eof  bool
+	err  error
+	// fail is the error a refused reply returns from every read
+	fail error
+	// latch is told of a refusal, so the command stops sending
+	latch *refusalLatch
+}
+
+func newCredentialGuard(body io.ReadCloser, pieces []guardPiece) *credentialGuard {
+	g := &credentialGuard{body: body, pieces: pieces, fail: errRepeatedCredentials}
+	for _, p := range pieces {
+		g.hold = max(g.hold, len(p.text))
+	}
+	return g
+}
+
+func (g *credentialGuard) Read(p []byte) (int, error) {
+	if len(p) == 0 {
+		return 0, nil
+	}
+	for {
+		if g.err != nil {
+			return 0, g.err
+		}
+		ready := len(g.pending) - g.hold
+		if g.eof {
+			ready = len(g.pending)
+		}
+		if ready > 0 {
+			n := copy(p, g.pending[:ready])
+			g.back = append(g.back, g.pending[max(0, n-escapeContext):n]...)
+			g.back = g.back[max(0, len(g.back)-escapeContext):]
+			g.pending = g.pending[n:]
+			return n, nil
+		}
+		if g.eof {
+			return 0, io.EOF
+		}
+		g.fill()
+	}
+}
+
+func (g *credentialGuard) Close() error {
+	return g.body.Close()
+}
+
+// fill reads the next chunk and scans everything held back, failing the reply at the first credential
+func (g *credentialGuard) fill() {
+	if g.chunk == nil {
+		g.chunk = make([]byte, guardChunk)
+	}
+	n, err := g.body.Read(g.chunk)
+	g.pending = append(g.pending, g.chunk[:n]...)
+	switch {
+	case errors.Is(err, io.EOF):
+		g.eof = true
+	case err != nil:
+		g.err = err
+	}
+	if g.holdsCredential() {
+		g.err, g.pending = g.fail, nil
+		g.latch.set(g.fail)
+	}
+}
+
+// holdsCredential is true when the held-back bytes contain a piece; a whole piece whose right neighbour is unread waits
+func (g *credentialGuard) holdsCredential() bool {
+	for _, p := range g.pieces {
+		for from := 0; ; {
+			i := bytes.Index(g.pending[from:], p.text)
+			if i < 0 {
+				break
+			}
+			at := from + i
+			if !p.whole || g.wholeAt(at, len(p.text)) {
+				return true
+			}
+			from = at + 1
+		}
+	}
+	return false
+}
+
+// wholeAt is true when the n bytes at at have no letter or digit on either side, an escape before them counting as a boundary
+func (g *credentialGuard) wholeAt(at, n int) bool {
+	if !g.boundaryBefore(at) {
+		return false
+	}
+	if end := at + n; end < len(g.pending) {
+		return !guardWordByte(g.pending[end])
+	}
+	return g.eof
+}
+
+// boundaryBefore is true when the byte before at is no letter or digit, or ends a JSON escape or a %XX URL escape
+func (g *credentialGuard) boundaryBefore(at int) bool {
+	var ctx []byte
+	if at >= escapeContext {
+		ctx = g.pending[at-escapeContext : at]
+	} else {
+		ctx = append(append([]byte(nil), g.back...), g.pending[:at]...)
+		ctx = ctx[max(0, len(ctx)-escapeContext):]
+	}
+	if len(ctx) == 0 || !guardWordByte(ctx[len(ctx)-1]) {
+		return true
+	}
+	k := len(ctx)
+	switch {
+	// Any backslash counts, escaped or not, so a password after \\n in JSON nested inside a JSON string still fails the reply.
+	case k >= 2 && ctx[k-2] == '\\' && strings.IndexByte("bfnrt", ctx[k-1]) >= 0:
+		return true
+	case k >= 6 && ctx[k-6] == '\\' && ctx[k-5] == 'u' && isHex(ctx[k-4:]):
+		return true
+	case k >= 3 && ctx[k-3] == '%' && isHex(ctx[k-2:]):
+		return true
+	}
+	return false
+}
+
 // withoutAuthSecrets replaces the request's header credentials in an error reply, and has every later printed line scrubbed of them
 func withoutAuthSecrets(resp *http.Response, auth []string) *http.Response {
 	if len(auth) == 0 || resp.Body == nil {
@@ -460,46 +845,74 @@ func withoutAuthSecrets(resp *http.Response, auth []string) *http.Response {
 // its token, and a Basic token's decoded user:password and password
 func authSecrets(h http.Header) []string {
 	var out []string
+	for _, c := range authCredentials(h) {
+		out = append(out, c.text)
+	}
+	return out
+}
+
+// authCredentials are authSecrets, each marked when a user chose it, so a short one may also be an ordinary word
+func authCredentials(h http.Header) []authCredential {
+	var out []authCredential
 	for _, name := range []string{"Authorization", "Proxy-Authorization"} {
 		for _, v := range h.Values(name) {
-			out = append(out, v)
+			out = append(out, authCredential{text: v})
 			scheme, token, ok := strings.Cut(strings.TrimSpace(v), " ")
 			if !ok {
 				continue
 			}
 			token = strings.TrimSpace(token)
-			out = append(out, token)
+			out = append(out, authCredential{text: token})
 			if !strings.EqualFold(scheme, "basic") {
 				continue
 			}
 			if decoded, err := base64.StdEncoding.DecodeString(token); err == nil {
-				out = append(out, string(decoded))
+				out = append(out, authCredential{text: string(decoded)})
 				if _, pass, ok := strings.Cut(string(decoded), ":"); ok {
-					out = append(out, pass)
+					out = append(out, authCredential{text: pass, chosen: true})
 				}
 			}
 		}
 	}
-	out = append(out, readCookies(h)...)
-	var kept []string
-	for _, s := range out {
-		if s != "" {
-			kept = append(kept, s)
+	for _, v := range h.Values("Cookie") {
+		out = append(out, authCredential{text: v})
+		for _, part := range strings.Split(v, ";") {
+			if _, value, ok := strings.Cut(part, "="); ok {
+				out = append(out, authCredential{text: strings.TrimSpace(value), chosen: true})
+			}
+		}
+	}
+	var kept []authCredential
+	for _, c := range out {
+		if c.text != "" {
+			kept = append(kept, c)
 		}
 	}
 	return kept
 }
 
-// readCookies is every Cookie header and each cookie's value
-func readCookies(h http.Header) []string {
-	var out []string
-	for _, v := range h.Values("Cookie") {
-		out = append(out, v)
-		for _, part := range strings.Split(v, ";") {
-			if _, value, ok := strings.Cut(part, "="); ok {
-				out = append(out, strings.TrimSpace(value))
+// replyGuardPieces are the forms of the request's credentials a reply must not hold; a password or cookie value matches only as a
+// whole word, and one of only letters or only digits shorter than 16 bytes only in its encoded forms
+func replyGuardPieces(h http.Header) []guardPiece {
+	whole := map[string]bool{}
+	var order []string
+	for _, c := range authCredentials(h) {
+		for _, f := range secretForms(c.text) {
+			if c.chosen && f == c.text && len(c.text) < minGuardedPlainWord && plainWord.MatchString(c.text) {
+				continue
+			}
+			w := c.chosen || len(f) < shortPiece
+			if prev, seen := whole[f]; !seen {
+				order = append(order, f)
+				whole[f] = w
+			} else {
+				whole[f] = prev && w
 			}
 		}
+	}
+	out := make([]guardPiece, 0, len(order))
+	for _, f := range order {
+		out = append(out, guardPiece{text: []byte(f), whole: whole[f]})
 	}
 	return out
 }
@@ -510,7 +923,7 @@ func guardReplies(client *openobserve.Client) {
 		return
 	}
 	copied := *client.HTTPClient
-	copied.Transport = &replyGuard{base: copied.Transport}
+	copied.Transport = &replyGuard{base: copied.Transport, latch: &cliRefusal}
 	client.HTTPClient = &copied
 }
 
@@ -666,10 +1079,26 @@ func tokenIndexes(text, s string) []int {
 }
 
 func wordByte(text string, i int) bool {
-	if i < 0 || i >= len(text) {
-		return false
+	return i >= 0 && i < len(text) && isWordByte(text[i])
+}
+
+// guardWordByte is an ASCII letter or digit; the guard treats every other byte, multi-byte characters included, as a boundary
+func guardWordByte(c byte) bool {
+	return c >= '0' && c <= '9' || c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z'
+}
+
+// isHex is true when every byte of b is a hexadecimal digit
+func isHex(b []byte) bool {
+	for _, c := range b {
+		if strings.IndexByte("0123456789abcdefABCDEF", c) < 0 {
+			return false
+		}
 	}
-	c := text[i]
+	return true
+}
+
+// isWordByte is a letter, digit or byte of a multi-byte character
+func isWordByte(c byte) bool {
 	return c >= '0' && c <= '9' || c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= 0x80
 }
 

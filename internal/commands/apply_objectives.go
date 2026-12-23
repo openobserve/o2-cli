@@ -43,6 +43,12 @@ type manifestRefs struct {
 	specNames map[string][]specName
 }
 
+// Format prints refs with every verb, %#v included, as counts and the namespace, never a Secret value or an indexed document
+func (r manifestRefs) Format(f fmt.State, _ rune) {
+	fmt.Fprintf(f, "manifestRefs{ns: %q, alerts: %d, secrets: %d withheld, named: %d, specNames: %d}", r.ns, len(r.alerts), len(r.secrets),
+		len(r.named), len(r.specNames))
+}
+
 // specName is a document's spec name and its own organization, before --org and the profile apply
 type specName struct {
 	name string

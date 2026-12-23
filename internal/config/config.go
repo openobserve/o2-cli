@@ -46,6 +46,12 @@ type Profile struct {
 	TLSVerify    bool   `mapstructure:"tls_verify"`
 }
 
+// Format prints a profile with every verb, %#v included, without its password, token or endpoint credentials
+func (p Profile) Format(f fmt.State, _ rune) {
+	fmt.Fprintf(f, "Profile{Name: %q, Endpoint: %q, Organization: %q, Username: %q, Password: %s, Token: %s, TLSVerify: %t}", p.Name,
+		ShownEndpoint(p.Endpoint), p.Organization, p.Username, setOrUnset(p.Password), setOrUnset(p.Token), p.TLSVerify)
+}
+
 // Overrides holds values given on the command line, which win over env and profile
 type Overrides struct {
 	Organization string
@@ -130,6 +136,27 @@ func Resolve(profileName string, flags Overrides) (*Profile, error) {
 	}
 
 	return &profile, nil
+}
+
+// ShownEndpoint is an endpoint as it may be printed: without user, password, query or fragment, or a placeholder when it does not parse
+func ShownEndpoint(endpoint string) string {
+	u, err := url.Parse(endpoint)
+	if err != nil || u.Host == "" {
+		if strings.ContainsAny(endpoint, "@?#") {
+			return "(endpoint withheld: it does not parse as a URL)"
+		}
+		return endpoint
+	}
+	u.User, u.RawQuery, u.ForceQuery, u.Fragment, u.RawFragment = nil, "", false, "", ""
+	return u.String()
+}
+
+// setOrUnset says whether a credential is present without showing it
+func setOrUnset(s string) string {
+	if s == "" {
+		return "unset"
+	}
+	return "set (withheld)"
 }
 
 // SameEndpoint compares endpoints ignoring trailing slashes and the case of the scheme and host; paths keep their case

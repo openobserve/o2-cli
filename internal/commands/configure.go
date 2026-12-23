@@ -180,8 +180,11 @@ func getConfigValue(cmd *cobra.Command, args []string) error {
 	if value == "" {
 		return fmt.Errorf("key '%s' not found in profile '%s'", key, name)
 	}
-	if secretKeys[key] {
+	switch {
+	case secretKeys[key]:
 		value = "********"
+	case key == "endpoint":
+		value = shownEndpoint(value)
 	}
 	fmt.Println(value)
 	return nil

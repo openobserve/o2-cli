@@ -395,7 +395,7 @@ func parseTemplateFile(file string) (*o2types.OpenObserveAlertTemplate, error) {
 	var template o2types.OpenObserveAlertTemplate
 	// The API types carry JSON tags only, so yaml.v3 would drop camelCase fields such as isDefault.
 	if err := k8syaml.Unmarshal(data, &template); err != nil {
-		return nil, fmt.Errorf("failed to parse YAML (tried both simple and K8s formats): %w", err)
+		return nil, fmt.Errorf("failed to parse YAML (tried both simple and K8s formats): %w", yamlFileError(file, data, err))
 	}
 
 	return &template, nil

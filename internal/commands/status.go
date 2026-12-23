@@ -105,10 +105,12 @@ func fetchOrgConfig(ctx context.Context, client *openobserve.Client, org string)
 	}
 	defer resp.Body.Close()
 
-	body, _ := io.ReadAll(resp.Body)
+	body, err := io.ReadAll(resp.Body)
 	switch {
 	case resp.StatusCode == http.StatusUnauthorized:
 		return nil, fmt.Errorf("authentication failed: the server rejected the credentials (status 401)")
+	case err != nil:
+		return nil, fmt.Errorf("failed to read the config response (status %d): %w", resp.StatusCode, err)
 	case resp.StatusCode == http.StatusForbidden:
 		return nil, fmt.Errorf("access denied to organization '%s' (status 403): %s", org, string(body))
 	case resp.StatusCode >= 400:

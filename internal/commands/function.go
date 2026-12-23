@@ -394,7 +394,7 @@ func parseFunctionFile(file string) (*o2types.OpenObserveFunction, error) {
 	var function o2types.OpenObserveFunction
 	// The API types carry JSON tags only, so yaml.v3 would drop camelCase fields such as transType.
 	if err := k8syaml.Unmarshal(data, &function); err != nil {
-		return nil, fmt.Errorf("failed to parse YAML (tried both simple and K8s formats): %w", err)
+		return nil, fmt.Errorf("failed to parse YAML (tried both simple and K8s formats): %w", yamlFileError(file, data, err))
 	}
 
 	return &function, nil

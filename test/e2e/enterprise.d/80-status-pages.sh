@@ -23,7 +23,7 @@ sp_skips() {
   shift 4
   sprun "$@" || rc=$?
   if [[ $rc -eq $want && "$(grep -c "skipped ${kind} [^ ]*: status pages are managed by the o2-k8s-operator; the o2 CLI reads them only$" "${work}/err")" == 1 ]] &&
-    cat "${work}/out" "${work}/err" | grep -q -- "$pattern"; then
+    grep -q -- "$pattern" "${work}/out" "${work}/err"; then
     ok "$what"
   else
     bad "${what}: rc=${rc} $(head -c 300 "${work}/out") $(head -n 3 "${work}/err")"

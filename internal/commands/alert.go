@@ -501,7 +501,7 @@ func parseAlertFile(file string) (*o2types.OpenObserveAlert, error) {
 	// First parse as generic map to handle RawExtension fields
 	var rawData map[string]interface{}
 	if err := yaml.Unmarshal(data, &rawData); err != nil {
-		return nil, fmt.Errorf("failed to parse YAML: %w", err)
+		return nil, fmt.Errorf("failed to parse YAML: %w", yamlFileError(file, data, err))
 	}
 
 	// Convert YAML map to JSON for proper RawExtension handling
@@ -1152,7 +1152,7 @@ func loadPrometheusRulesFromFile(file string) ([]importableRule, error) {
 
 	var rf prometheusRuleFile
 	if err := yaml.Unmarshal(data, &rf); err != nil {
-		return nil, fmt.Errorf("failed to parse YAML: %w", err)
+		return nil, fmt.Errorf("failed to parse YAML: %w", yamlFileError(file, data, err))
 	}
 
 	var rules []importableRule

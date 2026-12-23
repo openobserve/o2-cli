@@ -2,6 +2,7 @@ package commands
 
 import (
 	"context"
+	"errors"
 	"fmt"
 
 	"github.com/openobserve/o2-k8s-operator/v2/pkg/openobserve"
@@ -13,8 +14,12 @@ func findFolder(ctx context.Context, client *openobserve.Client, org, folderType
 		return &openobserve.FolderResponse{FolderID: "default", Name: "default"}, nil
 	}
 	byID, idErr := client.GetFolderByID(ctx, org, folderType, ref)
-	if idErr == nil && byID != nil {
+	switch {
+	case idErr == nil && byID != nil:
 		return byID, nil
+	case errors.Is(idErr, errRepeatedCredentials):
+		// The folder may well exist under this ID, so its name is never tried in its place.
+		return nil, fmt.Errorf("failed to look up %s folder '%s': %w", folderType, ref, idErr)
 	}
 	// An unknown ID can be refused rather than reported missing, so a by-ID error still falls through to the name.
 	byName, err := client.GetFolderByName(ctx, org, folderType, ref)

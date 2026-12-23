@@ -271,8 +271,12 @@ func runSLOGet(ref, folder string) error {
 		return err
 	}
 	// The list already holds the definition; the by-ID read is refused to accounts that may only list SLOs.
-	if stored, err := s.client.GetSLO(ctx, s.org, slo.ID, slo.FolderID); err == nil && stored != nil {
+	stored, err := s.client.GetSLO(ctx, s.org, slo.ID, slo.FolderID)
+	switch {
+	case err == nil && stored != nil:
 		slo = stored
+	case errors.Is(err, errRepeatedCredentials):
+		return fail(err, fmt.Sprintf("Failed to read SLO '%s': %v", ref, err))
 	}
 	if printed, err := printAPIObject(slo); printed || err != nil {
 		return err
