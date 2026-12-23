@@ -27,7 +27,7 @@ import (
 const fakeDomainToken = "o2v_tok3n"
 
 // basicToken is the Authorization token runCLI and testClient send
-var basicToken = base64.StdEncoding.EncodeToString([]byte("root@example.com:secret"))
+var basicToken = base64.StdEncoding.EncodeToString([]byte("root@example.com:" + testPassword))
 
 // exportedPage is a StatusPage document of an export: its metadata.name and the Secret its passwordSecretRef names
 type exportedPage struct {
@@ -757,7 +757,7 @@ func TestSecurityReflectedAuthorizationIsScrubbed(t *testing.T) {
 		if err == nil {
 			t.Fatalf("%s: the refused request must fail", name)
 		}
-		for _, leak := range []string{basicToken, "root@example.com:secret", "Basic "} {
+		for _, leak := range []string{basicToken, "root@example.com:" + testPassword, "Basic "} {
 			if strings.Contains(err.Error(), leak) {
 				t.Fatalf("%s: the error repeats the Authorization header (%q): %v", name, leak, err)
 			}
@@ -768,7 +768,7 @@ func TestSecurityReflectedAuthorizationIsScrubbed(t *testing.T) {
 	statusPageRoutes(fs)
 	fs.routes["GET /api/default/status_pages/P1"] = reflectAuth
 	_, stderr, err := runCLI(t, srv.URL, "status-page", "get", "P1")
-	if err == nil || strings.Contains(stderr, basicToken) || strings.Contains(stderr, "root@example.com:secret") {
+	if err == nil || strings.Contains(stderr, basicToken) || strings.Contains(stderr, "root@example.com:"+testPassword) {
 		t.Fatalf("get printed the reflected header: %v %s", err, stderr)
 	}
 }
@@ -916,17 +916,21 @@ func TestSecurityInputBounds(t *testing.T) {
 	}
 }
 
-// R2-F7: the document limit counts the documents kept, so exactly the limit, or an empty file after it, is accepted.
-func TestSecurityDocumentLimitCountsKeptDocuments(t *testing.T) {
+// R2-F7: the document limit counts every document read, so exactly the limit is accepted, and an empty file after it too.
+func TestSecurityDocumentLimitCountsEveryDocument(t *testing.T) {
 	var b strings.Builder
 	for i := 0; i < maxManifestDocuments; i++ {
-		fmt.Fprintf(&b, "apiVersion: v1\nkind: Secret\nmetadata: {name: s%d}\nstringData: {k: v}\n---\n", i)
+		fmt.Fprintf(&b, "---\napiVersion: v1\nkind: Secret\nmetadata: {name: s%d}\nstringData: {k: v}\n", i)
 	}
-	if docs, err := parseCRDDocuments("many.yaml", []byte(b.String()), maxManifestDocuments); err != nil || len(docs) != maxManifestDocuments {
+	budget := newYAMLBudget()
+	if docs, err := parseCRDDocuments("many.yaml", []byte(b.String()), budget); err != nil || len(docs) != maxManifestDocuments {
 		t.Fatalf("%d documents were refused: %v", maxManifestDocuments, err)
 	}
-	if _, err := parseCRDDocuments("empty.yaml", []byte("# nothing here\n"), 0); err != nil {
+	if _, err := parseCRDDocuments("empty.yaml", []byte("# nothing here\n"), budget); err != nil {
 		t.Fatalf("an empty file after a full budget was refused: %v", err)
+	}
+	if _, err := parseCRDDocuments("more.yaml", []byte("---\n"), budget); err == nil || !strings.Contains(err.Error(), "more than 10000 documents") {
+		t.Fatalf("an empty document past the limit was read: %v", err)
 	}
 }
 

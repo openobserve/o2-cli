@@ -7,6 +7,30 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [2.1.1] - 2026-12-23
+
+### Security
+
+- Credentials no longer reach errors or output. A YAML error names the file and the document, and the line or the
+  field where it is certain, never a value from the file. `o2 configure get endpoint` hides a user, password or token
+  query in the endpoint, as `configure list` does. A server reply that repeats the password, token or cookie the
+  request was signed with is refused, never printed, exported or diffed. The command then sends nothing more and
+  ends with an error naming the request, and so does a signed write whose 2xx reply is cut short. For a 2xx reply to
+  anything but a read, the error says the request may have been applied, so check before sending it again (HTTP
+  202: accepted for later processing). An organization list the server refuses with HTTP 401, 403 or 404 still
+  falls back to the organization name as given; any other failure to read it stops the command, or in `apply` and
+  `diff` the documents of that organization.
+
+### Changed
+
+- Manifests are read the way kubectl reads them: an alias may refer only to an anchor in its own document, and a
+  `Secret` document may not use anchors or aliases. The size an alias expands to counts against the 64 MiB per-file
+  and 256 MiB per-command limits, and every document, empty and skipped ones included, counts against the document
+  limit.
+- Documents of kinds o2 does not manage are named in at most 3 warnings for other API groups and 10 for
+  `openobserve.ai`, followed by a total, and `apiVersion` and `kind` in those warnings are quoted. `StatusPage` and
+  `StatusPageDomain` documents still get one warning each, as in 2.1.0.
+
 ### Fixed
 
 - The release workflow failed at its last step, the Homebrew cask, as soon as `HOMEBREW_TAP_TOKEN` was set: the
@@ -562,5 +586,6 @@ source now lives in this repository.
 - The `--force` flag of `o2 function delete`, which the server ignored. A refused delete now
   lists the pipelines that use the function.
 
-[Unreleased]: https://github.com/openobserve/o2-cli/compare/v2.0.0...HEAD
+[Unreleased]: https://github.com/openobserve/o2-cli/compare/v2.1.1...HEAD
+[2.1.1]: https://github.com/openobserve/o2-cli/releases/tag/v2.1.1
 [2.0.0]: https://github.com/openobserve/o2-cli/releases/tag/v2.0.0

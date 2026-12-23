@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"reflect"
 
 	"github.com/spf13/cobra"
 	"sigs.k8s.io/yaml"
@@ -126,7 +127,7 @@ func loadBindingSpec(path string) (o2types.PrometheusRuleBindingSpec, error) {
 	}
 	var b o2types.PrometheusRuleBinding
 	if err := yaml.UnmarshalStrict(data, &b); err != nil {
-		return o2types.PrometheusRuleBindingSpec{}, fmt.Errorf("parse %s: %w", path, err)
+		return o2types.PrometheusRuleBindingSpec{}, fmt.Errorf("parse %w", yamlStrictFileError(path, data, err, reflect.TypeOf(b)))
 	}
 	return b.Spec, nil
 }

@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"sort"
 	"strings"
 
@@ -440,30 +439,26 @@ func redactedYAML(text string) (interface{}, bool) {
 
 // yamlValue is YAML as JSON values; a stream of several documents is the list of them, so no later document goes uncompared.
 func yamlValue(text string) (interface{}, error) {
-	dec := yaml.NewDecoder(strings.NewReader(text))
 	var docs []interface{}
-	for {
-		var node yaml.Node
-		err := dec.Decode(&node)
-		if errors.Is(err, io.EOF) {
-			break
-		}
+	limits := yamlLimits{source: "the collector YAML", bytes: maxManifestBytes, budget: newYAMLBudget()}
+	err := decodeYAMLDocuments([]byte(text), limits, func(d yamlDocument) error {
+		doc, err := yaml.Marshal(d.node)
 		if err != nil {
-			return nil, err
-		}
-		doc, err := yaml.Marshal(&node)
-		if err != nil {
-			return nil, err
+			return fmt.Errorf("document %d: %w", d.number, yamlValueFreeError(err))
 		}
 		raw, err := k8syaml.YAMLToJSON(doc)
 		if err != nil {
-			return nil, err
+			return fmt.Errorf("document %d: %w", d.number, yamlValueFreeError(err))
 		}
 		var v interface{}
 		if err := json.Unmarshal(raw, &v); err != nil {
-			return nil, err
+			return fmt.Errorf("document %d: %w", d.number, jsonValueFreeError(err))
 		}
 		docs = append(docs, v)
+		return nil
+	})
+	if err != nil {
+		return nil, err
 	}
 	switch len(docs) {
 	case 0:

@@ -39,11 +39,13 @@ type branchCase struct {
 // testClient is a client for url with no retry delay or rate limit, guarded by the transport newClient installs when guard is set
 func testClient(t *testing.T, url string, guard bool) *openobserve.Client {
 	t.Helper()
+	// Outside Execute nothing ends a command, so an earlier test's refusal is cleared here.
+	cliRefusal.reset()
 	var c *openobserve.Client
 	if guard {
-		c = newClient(&config.Profile{Endpoint: url, Username: "root@example.com", Password: "secret"})
+		c = newClient(&config.Profile{Endpoint: url, Username: "root@example.com", Password: testPassword})
 	} else {
-		c = openobserve.NewClient(url, "root@example.com", "secret", "", false)
+		c = openobserve.NewClient(url, "root@example.com", testPassword, "", false)
 		c.Log = logr.Discard()
 	}
 	c.MaxRetries = 0

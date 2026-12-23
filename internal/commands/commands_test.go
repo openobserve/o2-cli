@@ -21,6 +21,9 @@ import (
 	"github.com/spf13/viper"
 )
 
+// testPassword is the password runCLI and testClient send; no fake reply holds it, since a reply that repeats it is refused
+const testPassword = "t3st-Passw0rd"
+
 // recordedRequest is one call the fake OpenObserve server received
 type recordedRequest struct {
 	Method string
@@ -110,7 +113,7 @@ func runCLI(t *testing.T, endpoint string, args ...string) (string, string, erro
 	if endpoint != "" {
 		t.Setenv(config.EnvEndpoint, endpoint)
 		t.Setenv(config.EnvUsername, "root@example.com")
-		t.Setenv(config.EnvPassword, "secret")
+		t.Setenv(config.EnvPassword, testPassword)
 	}
 	home := t.TempDir()
 	t.Setenv("HOME", home)

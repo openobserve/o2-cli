@@ -22,6 +22,12 @@ var retriesOverride int
 // notSupportedPattern matches the 403 OpenObserve open source returns for Enterprise-only APIs
 var notSupportedPattern = regexp.MustCompile(`(?is)status 403\).*not supported`)
 
+// orgListRefusal is the server refusing the org list with an HTTP status; a read, decode or guard failure is not one
+var orgListRefusal = regexp.MustCompile(`^failed to list organizations: API error \(status (\d{3})\)`)
+
+// orgListFallback are the statuses of an org list a service account may not read, or a server without the route
+var orgListFallback = map[string]bool{"401": true, "403": true, "404": true}
+
 // blockedPattern matches the 403 OpenObserve Cloud returns for endpoints it does not offer, such as function test runs
 var blockedPattern = regexp.MustCompile(`(?i)access to this endpoint is blocked`)
 
@@ -130,14 +136,14 @@ func newClient(prof *config.Profile) *openobserve.Client {
 	return client
 }
 
-// resolveOrg maps an org name to its identifier, using the name as-is when the org list is not readable
+// resolveOrg maps an org name to its identifier, using the name as-is only when the server refuses the org list itself
 func resolveOrg(ctx context.Context, client *openobserve.Client, orgName string) (string, error) {
 	org, err := client.ResolveOrgIdentifier(ctx, orgName)
 	if err == nil {
 		return org, nil
 	}
-	// Service accounts may not list organizations; the API calls that follow still check the identifier.
-	if strings.HasPrefix(err.Error(), "failed to list organizations") {
+	// Service accounts may not list organizations; any other failure could point the name at another organization.
+	if m := orgListRefusal.FindStringSubmatch(err.Error()); m != nil && !errors.Is(err, errRepeatedCredentials) && orgListFallback[m[1]] {
 		return orgName, nil
 	}
 	return "", err

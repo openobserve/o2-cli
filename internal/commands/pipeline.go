@@ -454,7 +454,7 @@ func parsePipelineFile(file string) (*o2types.OpenObservePipeline, error) {
 	var pipeline o2types.OpenObservePipeline
 	// The API types carry JSON tags only, so yaml.v3 would drop sourceType, queryCondition and the node configs.
 	if err := k8syaml.Unmarshal(data, &pipeline); err != nil {
-		return nil, fmt.Errorf("failed to parse pipeline YAML: %w", err)
+		return nil, fmt.Errorf("failed to parse pipeline YAML: %w", yamlFileError(file, data, err))
 	}
 	return &pipeline, nil
 }

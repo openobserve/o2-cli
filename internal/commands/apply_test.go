@@ -80,7 +80,7 @@ func TestApplyCreatesUpdatesAndLeavesUnchangedObjectsAlone(t *testing.T) {
 	if stdout != want {
 		t.Fatalf("want templates first, then functions in file order:\n%s\ngot:\n%s", want, stdout)
 	}
-	if !strings.Contains(stderr, "skipping openobserve.ai/v1alpha1 Config") {
+	if !strings.Contains(stderr, `skipping apiVersion "openobserve.ai/v1alpha1", kind "Config"`) {
 		t.Fatalf("a Config document must be skipped with a warning: %s", stderr)
 	}
 	if n := len(fs.find("PUT", "/api/default/functions/f_changed")); n != 1 {

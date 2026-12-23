@@ -289,7 +289,7 @@ func parseDashboardFile(file string) (*o2types.OpenObserveDashboard, error) {
 	// Parse YAML to map first to handle runtime.RawExtension
 	var yamlData map[string]interface{}
 	if err := yaml.Unmarshal(data, &yamlData); err != nil {
-		return nil, fmt.Errorf("failed to parse YAML: %w", err)
+		return nil, fmt.Errorf("failed to parse YAML: %w", yamlFileError(file, data, err))
 	}
 
 	// Extract spec
@@ -313,7 +313,7 @@ func parseDashboardFile(file string) (*o2types.OpenObserveDashboard, error) {
 	// Now parse the full structure
 	var dashboard o2types.OpenObserveDashboard
 	if err := yaml.Unmarshal(data, &dashboard); err != nil {
-		return nil, fmt.Errorf("failed to parse dashboard YAML: %w", err)
+		return nil, fmt.Errorf("failed to parse dashboard YAML: %w", yamlFileError(file, data, err))
 	}
 
 	// Set the Raw field manually

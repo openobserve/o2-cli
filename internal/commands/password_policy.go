@@ -175,7 +175,7 @@ func readJSONObject(file string) (map[string]interface{}, error) {
 	}
 	raw, err := k8syaml.YAMLToJSON(data)
 	if err != nil {
-		return nil, fmt.Errorf("%s is not JSON or YAML: %w", file, err)
+		return nil, fmt.Errorf("not JSON or YAML: %w", yamlFileError(file, data, err))
 	}
 	var out map[string]interface{}
 	if err := json.Unmarshal(raw, &out); err != nil || out == nil {

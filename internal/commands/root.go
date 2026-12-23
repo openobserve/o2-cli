@@ -1,6 +1,7 @@
 package commands
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -71,7 +72,12 @@ func Root() *cobra.Command {
 // Execute runs the CLI and prints a failure as one line on stderr; ExitCode gives the process status for the result
 func Execute() error {
 	refusedWrites.reset()
+	cliRefusal.reset()
 	cmd, err := rootCmd.ExecuteC()
+	// A refused or cut reply always fails the command; the command's own error is kept, as it may name progress already made.
+	if first := cliRefusal.get(); first != nil {
+		err = withLatched(err, first)
+	}
 	if err == nil {
 		return nil
 	}
@@ -155,9 +161,16 @@ func initConfig() {
 	viper.SetConfigFile(path)
 	viper.SetConfigType("yaml")
 	configErr = nil
-	// A missing file is fine: the connection can come from environment variables alone.
-	if err := viper.ReadInConfig(); err != nil && !errors.Is(err, fs.ErrNotExist) && !errors.As(err, new(viper.ConfigFileNotFoundError)) {
-		configErr = fmt.Errorf("failed to read config file %s: %w; fix it, or pass --config with another file", path, err)
+	// The file is read once and parsed from memory, so a pipe is never opened twice; a missing file is fine.
+	data, err := os.ReadFile(path)
+	switch {
+	case errors.Is(err, fs.ErrNotExist):
+	case err != nil:
+		configErr = fmt.Errorf("failed to read config file %s: %w; fix it, or pass --config with another file", path, yamlValueFreeError(err))
+	default:
+		if err := viper.ReadConfig(bytes.NewReader(data)); err != nil {
+			configErr = fmt.Errorf("failed to read config file %w; fix it, or pass --config with another file", yamlFileError(path, data, err))
+		}
 	}
 }
 

@@ -13,6 +13,7 @@ import (
 	"strings"
 	"unicode/utf16"
 
+	"github.com/openobserve/o2-cli/v2/internal/config"
 	o2types "github.com/openobserve/o2-k8s-operator/v2/api/v1"
 	"github.com/openobserve/o2-k8s-operator/v2/pkg/openobserve"
 )
@@ -35,6 +36,15 @@ func (e scrubbedError) Error() string {
 
 func (e scrubbedError) Unwrap() error {
 	return e.err
+}
+
+// Format prints the scrubbed message with every verb, %#v included, never the wrapped error or the credentials themselves
+func (e scrubbedError) Format(f fmt.State, verb rune) {
+	if verb == 'q' {
+		fmt.Fprint(f, strconv.Quote(e.Error()))
+		return
+	}
+	fmt.Fprint(f, e.Error())
 }
 
 // redactedPair is the compared file and server values with credentials already replaced by the kind's export redaction
@@ -142,15 +152,7 @@ func hiddenValue(v interface{}) interface{} {
 
 // shownEndpoint is an endpoint as it may be printed: without user, password, query or fragment, or a placeholder when it does not parse
 func shownEndpoint(endpoint string) string {
-	u, err := neturl.Parse(endpoint)
-	if err != nil || u.Host == "" {
-		if strings.ContainsAny(endpoint, "@?#") {
-			return "(endpoint withheld: it does not parse as a URL)"
-		}
-		return endpoint
-	}
-	u.User, u.RawQuery, u.ForceQuery, u.Fragment, u.RawFragment = nil, "", false, "", ""
-	return u.String()
+	return config.ShownEndpoint(endpoint)
 }
 
 // redactURLs replaces URL passwords, token user names, credential query values and secret webhook paths in s

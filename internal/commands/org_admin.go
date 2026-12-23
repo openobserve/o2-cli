@@ -197,7 +197,7 @@ func orgSettingsChange(file string, pairs []string) (openobserve.OrgSettings, er
 		}
 		raw, err := k8syaml.YAMLToJSON(data)
 		if err != nil {
-			return none, fmt.Errorf("%s is not JSON or YAML: %w", file, err)
+			return none, fmt.Errorf("not JSON or YAML: %w", yamlFileError(file, data, err))
 		}
 		var m map[string]interface{}
 		if err := json.Unmarshal(raw, &m); err != nil || m == nil {
