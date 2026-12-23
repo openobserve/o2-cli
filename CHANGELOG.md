@@ -7,6 +7,37 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- Requires `github.com/openobserve/o2-k8s-operator/v2` v2.2.0; until it is tagged, `go.mod` replaces it with a local
+  checkout.
+- The local Enterprise e2e hook fails when a custom domain claim is refused by edition, or with any HTTP 400 or 403
+  other than a reply whose whole `message` is the server's "custom domains are not enabled on this installation"; only
+  that answer skips the claim checks.
+
+### Fixed
+
+- `o2 diff` exits 2 and prints the error when a reply was refused or cut short, instead of the silent exit 1 that
+  means "differences found".
+- Every write's reply is read whole, up to `O2_MAX_RESPONSE_BYTES`, and checked against its `Content-Length`, also
+  past 16 MiB and for a profile without credentials, so a 2xx reply cut short or too large fails the command and says
+  the write may have been applied. An error reply is read to its end within the same limit before its credentials are
+  removed, so one cut short or over the limit fails the request instead of being passed on, or retried, as a whole one;
+  the sanitised reply that replaces it is not held to that limit again.
+- `o2 diff` and `o2 apply` report a folder lookup that failed or was cut short, instead of comparing an SLO as missing
+  or an object's folder as changed. A folder ID whose lookup failed on the server (not a 4xx answer) is no longer
+  looked up as a folder name in its place, so an SLO is never written to another folder of that name.
+- `o2 destination update --crd` of a file that holds `REDACTED_BY_O2_EXPORT` no longer refuses an unchanged
+  `skipTlsVerify: true` as a weakened TLS setting.
+- A request not sent because an earlier reply of the command was refused or cut short keeps "was not sent" in the
+  error.
+- `o2 status-page domain list` and `domain verify` show a DNS record whose type, name or value the server left empty
+  as incomplete, with the command to read it again later, instead of a record to publish; a field of only spaces
+  counts as empty. `verify` keeps the claim's state and failure reason in that warning and names the claim's page in
+  the command, or says why it could not find the page.
+- The 2.1.0 entry on files with two documents of one kind and `metadata.name` named more commands than check them;
+  it now names only those.
+
 ## [2.1.1] - 2026-12-23
 
 ### Security
@@ -77,8 +108,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   synthetic fixture's password reaches the CLI through a pipe, the RUM token is checked in a pipe, and an incident
   integration token file is read into memory and removed as soon as it is written.
 
-- `o2 apply`, `o2 diff` and the `--crd` commands refuse files that hold two documents of one kind with the same
-  `metadata.name` and namespace, which Kubernetes holds as one object, since a reference to them could mean either.
+- `o2 apply`, `o2 diff`, and the `create` and `update` commands that read CRD files for composite alerts, SLOs,
+  synthetics, anomaly alerts, downtimes, on-call teams and regex patterns refuse files that hold two documents of one
+  kind with the same `metadata.name` and namespace, which Kubernetes holds as one object, since a reference to them
+  could mean either. The other `--crd` commands, such as `folder create` and `saved-view create`, do not check.
 - The support matrix lists pipeline destinations as managed by `o2 destination` (Enterprise or Cloud only), as they
   have been since v2.0.0, and status pages and their domains as read-only (list, get, export) in the CLI.
 - An error reply to any request, reads and bodyless deletes included, has the request's `Authorization` header, its

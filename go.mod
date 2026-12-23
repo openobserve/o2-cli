@@ -6,7 +6,7 @@ toolchain go1.26.12
 
 require (
 	github.com/go-logr/logr v1.4.4
-	github.com/openobserve/o2-k8s-operator/v2 v2.1.0
+	github.com/openobserve/o2-k8s-operator/v2 v2.2.0
 	github.com/spf13/cobra v1.10.2
 	github.com/spf13/pflag v1.0.10
 	github.com/spf13/viper v1.21.0
@@ -83,3 +83,5 @@ require (
 	sigs.k8s.io/randfill v1.0.0 // indirect
 	sigs.k8s.io/structured-merge-diff/v6 v6.4.2 // indirect
 )
+
+replace github.com/openobserve/o2-k8s-operator/v2 => ../op-v220

@@ -541,7 +541,12 @@ func (p *planner) planSLO(doc manifestDoc) (*objectPlan, error) {
 	}
 	folderRef := specFolderRef(spec.FolderName, spec.FolderID)
 	folderID := ""
-	if folder, err := findFolder(p.ctx, p.client, org, "alerts", folderRef); err == nil && folder != nil {
+	// A failed lookup is not a missing folder: taking it for one would compare against the wrong folder's SLOs.
+	folder, err := findFolder(p.ctx, p.client, org, "alerts", folderRef)
+	if err != nil {
+		return nil, err
+	}
+	if folder != nil {
 		folderID = folder.FolderID
 	}
 	body, alertID, err := sloBody(p.ctx, p.client, org, folderID, &spec, p.refs)
@@ -562,7 +567,11 @@ func (p *planner) planSLO(doc manifestDoc) (*objectPlan, error) {
 		return plan, nil
 	}
 	plan.label += " (" + current.ID + ")"
-	have, err := p.folderName(org, "alerts", current.FolderID, "")
+	known := ""
+	if folder != nil && sameFolderID(folder.FolderID, current.FolderID) {
+		known = folder.Name
+	}
+	have, err := p.folderName(org, "alerts", current.FolderID, known)
 	if err != nil {
 		return nil, err
 	}

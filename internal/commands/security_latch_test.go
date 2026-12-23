@@ -3,11 +3,18 @@ package commands
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
+	"math"
 	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"strconv"
 	"strings"
 	"testing"
 
+	"github.com/go-logr/logr"
+	"github.com/openobserve/o2-k8s-operator/v2/pkg/openobserve"
 	"github.com/spf13/cobra"
 )
 
@@ -131,5 +138,269 @@ func TestSecurityConfigErrorNamesTheDocument(t *testing.T) {
 	_, stderr, err := runCLI(t, "", "--config", cfg, "configure", "list")
 	if err == nil || !strings.Contains(stderr, "config.yaml: document 1, line 3") || strings.Contains(stderr, yamlCanary) {
 		t.Fatalf("the config error must name file, document and line: %v %s", err, stderr)
+	}
+}
+
+// #27: a silent outcome such as diff's "differences found" never hides a refused reply; the command's error exit code and line win.
+func TestSecurityRefusalOverridesASilentOutcome(t *testing.T) {
+	fs, srv := newFakeServer(t)
+	fs.routes["GET /api/default/echo"] = echoJSON(http.StatusOK)
+	silent := &cobra.Command{Use: "zz-silent", Annotations: map[string]string{errorExitCodeAnnotation: "2"}, RunE: func(*cobra.Command, []string) error {
+		prof, err := loadProfile()
+		if err != nil {
+			return err
+		}
+		client := newClient(prof)
+		req, _ := http.NewRequestWithContext(context.Background(), http.MethodGet, client.BaseURL+"/api/default/echo", nil)
+		if resp, err := client.Do(context.Background(), req); err == nil {
+			_, _ = io.Copy(io.Discard, resp.Body)
+			_ = resp.Body.Close()
+		}
+		return &exitError{code: 1, err: errors.New("the files differ from the server"), silent: true}
+	}}
+	rootCmd.AddCommand(silent)
+	t.Cleanup(func() { rootCmd.RemoveCommand(silent) })
+	_, stderr, err := runCLI(t, srv.URL, "zz-silent")
+	if ExitCode(err) != 2 || !strings.Contains(stderr, guardPhrase) {
+		t.Fatalf("a refused reply must end the command with its error code and line: exit %d, %s", ExitCode(err), stderr)
+	}
+}
+
+// #27: every write's reply is read whole against its Content-Length, with or without credentials and past 16 MiB.
+func TestSecurityEveryCutWriteReplyFails(t *testing.T) {
+	big := strings.Repeat("x", 16<<20+10)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body := `{"code":200,`
+		if r.URL.Path == "/big" {
+			body = big
+		}
+		w.Header().Set("Content-Length", strconv.Itoa(len(body)+100))
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte(body))
+	}))
+	t.Cleanup(srv.Close)
+	for _, c := range []struct {
+		path string
+		auth bool
+	}{{"/small", false}, {"/big", false}, {"/big", true}} {
+		latch := &refusalLatch{}
+		req, _ := http.NewRequest(http.MethodPost, srv.URL+c.path, strings.NewReader(`{}`))
+		if c.auth {
+			req.SetBasicAuth("root@example.com", testPassword)
+		}
+		resp, err := (&replyGuard{latch: latch}).RoundTrip(req)
+		if resp != nil {
+			_ = resp.Body.Close()
+		}
+		var cut cutReplyError
+		if !errors.As(err, &cut) || cut.status != http.StatusOK || latch.get() == nil || !strings.Contains(err.Error(), neutralWriteHint) {
+			t.Errorf("%s (credentials %t): a cut 2xx write reply must fail and latch: %v", c.path, c.auth, err)
+		}
+	}
+	srv2 := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write([]byte(big)) }))
+	t.Cleanup(srv2.Close)
+	req, _ := http.NewRequest(http.MethodPut, srv2.URL, strings.NewReader(`{}`))
+	resp, err := (&replyGuard{latch: &refusalLatch{}}).RoundTrip(req)
+	if err != nil {
+		t.Fatalf("a whole reply must pass: %v", err)
+	}
+	data, _ := io.ReadAll(resp.Body)
+	if len(data) != len(big) {
+		t.Fatalf("a whole reply must reach the client whole: %d bytes of %d", len(data), len(big))
+	}
+}
+
+// #27: a request the latch blocked keeps "was not sent" when the command's error already holds the latched reply.
+func TestSecurityKeptErrorSaysTheRequestWasNotSent(t *testing.T) {
+	first := cutReplyError{method: http.MethodPost, path: "/api/default/a", status: http.StatusOK,
+		outcome: writeOutcome(http.MethodPost, http.StatusOK), err: io.ErrUnexpectedEOF}
+	blocked := &url.Error{Op: "Post", URL: "http://127.0.0.1:1/api/default/b", Err: notSentError{method: http.MethodPost, path: "/api/default/b", first: first}}
+	own := fmt.Errorf("failed to update b: failed to send request: %w", blocked)
+	msg := withLatched(own, first).Error()
+	if !strings.Contains(msg, "POST /api/default/b was not sent") || !strings.Contains(msg, "the reply to POST /api/default/a was cut short") ||
+		!strings.HasPrefix(msg, "failed to update b: ") {
+		t.Fatalf("the blocked request's wording must be kept: %s", msg)
+	}
+}
+
+// fixedReply is a transport answering every request with status and body, declaring length; it counts the bytes the caller read
+type fixedReply struct {
+	status int
+	body   string
+	length int64
+	read   *int64
+	// calls, when set, counts the requests
+	calls *int
+}
+
+func (f fixedReply) RoundTrip(req *http.Request) (*http.Response, error) {
+	if req.Body != nil {
+		_ = req.Body.Close()
+	}
+	if f.calls != nil {
+		*f.calls++
+	}
+	return &http.Response{StatusCode: f.status, Header: http.Header{}, ContentLength: f.length, Request: req,
+		Body: io.NopCloser(countedReader{r: strings.NewReader(f.body), n: f.read})}, nil
+}
+
+// countedReader adds the bytes read from r to n
+type countedReader struct {
+	r io.Reader
+	n *int64
+}
+
+func (c countedReader) Read(p []byte) (int, error) {
+	k, err := c.r.Read(p)
+	if c.n != nil {
+		*c.n += int64(k)
+	}
+	return k, err
+}
+
+// R17: the guard itself fails a write reply that ends at a plain EOF before its Content-Length, which no transport flagged.
+func TestSecurityGuardComparesTheWriteReplyWithItsContentLength(t *testing.T) {
+	latch := &refusalLatch{}
+	g := &replyGuard{base: fixedReply{status: http.StatusOK, body: `{"code":200,`, length: 120}, latch: latch}
+	req, _ := http.NewRequest(http.MethodPost, "http://o2.test/api/default/x", strings.NewReader(`{}`))
+	_, err := g.RoundTrip(req)
+	var cut cutReplyError
+	if !errors.As(err, &cut) || latch.get() == nil {
+		t.Fatalf("a reply shorter than its Content-Length must fail and latch: %v", err)
+	}
+}
+
+// R08: the guard reads a write's reply no further than the client's response limit, and the write fails as too large.
+func TestSecurityWriteReplyStopsAtTheResponseLimit(t *testing.T) {
+	cliRefusal.reset()
+	t.Cleanup(cliRefusal.reset)
+	var read int64
+	client := openobserve.NewClient("http://o2.test", "", "", "", true)
+	client.Log = logr.Discard()
+	client.MaxResponseBytes = 1 << 20
+	client.HTTPClient = &http.Client{Transport: fixedReply{status: http.StatusOK, body: strings.Repeat("x", 24<<20), length: -1, read: &read}}
+	guardReplies(client)
+	req, _ := http.NewRequestWithContext(context.Background(), http.MethodPost, client.BaseURL+"/api/default/x", strings.NewReader(`{}`))
+	resp, err := client.Do(context.Background(), req)
+	if resp != nil {
+		_ = resp.Body.Close()
+	}
+	if !errors.Is(err, openobserve.ErrResponseTooLarge) || read > client.MaxResponseBytes+guardChunk {
+		t.Fatalf("an oversized write reply must fail at the limit: read %d of the limit %d, %v", read, client.MaxResponseBytes, err)
+	}
+}
+
+// R09: an error reply cut short fails the request, before sanitising could hide the cut; nothing is retried on it.
+func TestSecurityCutErrorReplyFailsTheRequest(t *testing.T) {
+	for _, status := range []int{http.StatusBadRequest, http.StatusTooManyRequests} {
+		for _, method := range []string{http.MethodGet, http.MethodPost} {
+			g := &replyGuard{base: fixedReply{status: status, body: `{"code":429,"message":"rate_limit_exceeded"`, length: 120}, latch: &refusalLatch{}}
+			body := `{"name":"hook","headers":{"Authorization":"Bearer s3cr3t"}}`
+			req, _ := http.NewRequest(method, "http://o2.test/api/default/alerts/destinations", strings.NewReader(body))
+			req.SetBasicAuth("root@example.com", testPassword)
+			resp, err := g.RoundTrip(req)
+			if resp != nil {
+				_ = resp.Body.Close()
+			}
+			if err == nil || !strings.Contains(err.Error(), "cut short") {
+				t.Errorf("%s with HTTP %d: a cut error reply must fail the request: %v", method, status, err)
+			}
+		}
+	}
+}
+
+// R09 (round 5): an error reply cut short past the part kept for sanitising still fails the request, so a cut 429 is never retried.
+func TestSecurityLongCutErrorReplyFailsTheRequest(t *testing.T) {
+	body := `{"code":429,"message":"rate_limit_exceeded"` + strings.Repeat(" ", 2<<20)
+	for _, method := range []string{http.MethodGet, http.MethodPost} {
+		g := &replyGuard{base: fixedReply{status: http.StatusTooManyRequests, body: body, length: int64(len(body)) + 100}, latch: &refusalLatch{}}
+		req, _ := http.NewRequest(method, "http://o2.test/api/default/alerts/destinations", strings.NewReader(`{"name":"hook","headers":{"Authorization":"Bearer s3cr3t"}}`))
+		req.SetBasicAuth("root@example.com", testPassword)
+		resp, err := g.RoundTrip(req)
+		if resp != nil {
+			_ = resp.Body.Close()
+		}
+		var cut cutReplyError
+		if !errors.As(err, &cut) || !strings.Contains(err.Error(), "cut short") {
+			t.Errorf("%s: a long cut error reply must fail the request: %v", method, err)
+		}
+	}
+}
+
+// R10 (round 5): an error reply over the client's response limit fails before it is sanitised, and the request is not retried.
+func TestSecurityErrorReplyStopsAtTheResponseLimit(t *testing.T) {
+	cliRefusal.reset()
+	t.Cleanup(cliRefusal.reset)
+	calls := 0
+	body := `{"code":429,"message":"rate_limit_exceeded","pad":"` + strings.Repeat("x", 64000) + `"}`
+	client := openobserve.NewClient("http://o2.test", "root@example.com", testPassword, "", true)
+	client.Log = logr.Discard()
+	client.MaxResponseBytes = 2048
+	client.HTTPClient = &http.Client{Transport: fixedReply{status: http.StatusTooManyRequests, body: body, length: int64(len(body)), calls: &calls}}
+	guardReplies(client)
+	req, _ := http.NewRequestWithContext(context.Background(), http.MethodPost, client.BaseURL+"/api/default/alerts/destinations",
+		strings.NewReader(`{"name":"hook","headers":{"Authorization":"Bearer s3cr3t"}}`))
+	resp, err := client.Do(context.Background(), req)
+	if resp != nil {
+		_ = resp.Body.Close()
+	}
+	if !errors.Is(err, openobserve.ErrResponseTooLarge) || calls != 1 {
+		t.Fatalf("an error reply over the limit must fail once, unretried: %d requests, %v", calls, err)
+	}
+}
+
+// R04 (round 6): an error reply is read no further than a response limit smaller than the part kept for sanitising.
+func TestSecurityErrorReplyReadStopsAtASmallLimit(t *testing.T) {
+	var read int64
+	g := &replyGuard{base: fixedReply{status: http.StatusTooManyRequests, body: strings.Repeat("x", 64000), length: -1, read: &read}, latch: &refusalLatch{}, limit: 2048}
+	req, _ := http.NewRequest(http.MethodGet, "http://o2.test/x", nil)
+	req.SetBasicAuth("root@example.com", testPassword)
+	_, err := g.RoundTrip(req)
+	if !errors.Is(err, openobserve.ErrResponseTooLarge) || read > 2049 {
+		t.Fatalf("read %d bytes against a 2048-byte limit: %v", read, err)
+	}
+}
+
+// R06 (round 6): the largest response limit the client accepts still passes whole replies, with and without a length.
+func TestSecurityLargestResponseLimitKeepsWholeReplies(t *testing.T) {
+	for _, length := range []int64{-1, 2} {
+		g := &replyGuard{base: fixedReply{status: http.StatusOK, body: "ok", length: length}, latch: &refusalLatch{}, limit: math.MaxInt64}
+		req, _ := http.NewRequest(http.MethodPost, "http://o2.test/x", strings.NewReader(`{}`))
+		resp, err := g.RoundTrip(req)
+		if err != nil {
+			t.Fatalf("length %d: %v", length, err)
+		}
+		data, _ := io.ReadAll(resp.Body)
+		if string(data) != "ok" {
+			t.Fatalf("length %d: body %q", length, data)
+		}
+	}
+	g := &replyGuard{base: fixedReply{status: http.StatusBadRequest, body: `{"code":400}`, length: 12}, latch: &refusalLatch{}, limit: math.MaxInt64}
+	req, _ := http.NewRequest(http.MethodGet, "http://o2.test/x", nil)
+	req.SetBasicAuth("root@example.com", testPassword)
+	if resp, err := g.RoundTrip(req); err != nil || resp.StatusCode != http.StatusBadRequest {
+		t.Fatalf("a whole error reply must pass: %v", err)
+	}
+}
+
+// R07 (round 6): a sanitised error reply longer than the wire one is not held against the response limit; the status stays.
+func TestSecuritySanitisedErrorReplyKeepsItsStatus(t *testing.T) {
+	body := `{"code":429,"message":"rate_limit_exceeded"}`
+	g := &replyGuard{base: fixedReply{status: http.StatusTooManyRequests, body: body, length: int64(len(body))}, latch: &refusalLatch{}, limit: 100}
+	req, _ := http.NewRequest(http.MethodPost, "http://o2.test/api/default/alerts/destinations", strings.NewReader(`{"name":"hook","headers":{"Authorization":"Bearer s3cr3t"}}`))
+	req.SetBasicAuth("root@example.com", testPassword)
+	resp, err := g.RoundTrip(req)
+	if err != nil || resp.StatusCode != http.StatusTooManyRequests {
+		t.Fatalf("a whole 44-byte error reply under a 100-byte limit must reach the client: %v", err)
+	}
+}
+
+// R12 (round 6): a HEAD error reply has no body whatever its Content-Length, so it is not cut short.
+func TestSecurityHeadErrorReplyIsWhole(t *testing.T) {
+	g := &replyGuard{base: fixedReply{status: http.StatusNotFound, body: "", length: 98}, latch: &refusalLatch{}}
+	req, _ := http.NewRequest(http.MethodHead, "http://o2.test/x", nil)
+	req.SetBasicAuth("root@example.com", testPassword)
+	if resp, err := g.RoundTrip(req); err != nil || resp.StatusCode != http.StatusNotFound {
+		t.Fatalf("a bodyless HEAD 404 must pass: %v", err)
 	}
 }

@@ -88,3 +88,77 @@ func TestApplySameNameSLOsInTwoFoldersCreatesBoth(t *testing.T) {
 		})
 	}
 }
+
+// R11 (round 5): diff of an SLO whose folder lookup failed or was cut short exits 2 with the error, never "not on the server".
+func TestDiffSLOFailsWhenItsFolderLookupFails(t *testing.T) {
+	doc := "apiVersion: openobserve.ai/v1alpha1\nkind: SLO\nmetadata:\n  name: lat\nspec:\n  name: Latency\n  folderName: frontend\n" +
+		"  target: 99.5\n  windowSecs: 604800\n  sli:\n    count:\n      singleQuery:\n        stream: app\n        streamType: logs\n        goodExpr: \"status < 500\"\n"
+	for _, status := range []int{http.StatusOK, http.StatusInternalServerError} {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if strings.HasPrefix(r.URL.Path, "/api/v2/default/folders/alerts/") {
+				w.Header().Set("Content-Length", "200")
+				w.WriteHeader(status)
+				_, _ = w.Write([]byte(`{"folderId":"F-fr`))
+				return
+			}
+			_ = json.NewEncoder(w).Encode(map[string]interface{}{"list": []interface{}{}})
+		}))
+		t.Cleanup(srv.Close)
+		stdout, stderr, err := runCLI(t, srv.URL, "diff", "-f", writeFile(t, "slo.yaml", doc), "--crd")
+		if ExitCode(err) != 2 || !strings.Contains(stderr, "folder") || strings.Contains(stdout, "not on the server") {
+			t.Errorf("HTTP %d folder lookup: exit %d\n%s%s", status, ExitCode(err), stdout, stderr)
+		}
+	}
+}
+
+// sloDoc is SLO Latency of metadata.name lat in the folder line given, such as "folderName: frontend"
+func sloDoc(folder string) string {
+	return "apiVersion: openobserve.ai/v1alpha1\nkind: SLO\nmetadata:\n  name: lat\nspec:\n  name: Latency\n  " + folder + "\n" +
+		"  target: 99.5\n  windowSecs: 604800\n  sli:\n    count:\n      singleQuery:\n        stream: app\n        streamType: logs\n        goodExpr: \"status < 500\"\n"
+}
+
+// R02 (round 6): a folder ID whose lookup failed on the server is never replaced by a folder of that name, in diff or apply.
+func TestSLOWithAFailedFolderIDLookupWritesNothing(t *testing.T) {
+	fs, srv := newFakeServer(t)
+	fs.routes["GET /api/v2/default/folders/alerts/f1"] = replyWith(500, `{"code":500,"message":"busy"}`)()
+	fs.json("GET /api/v2/default/folders/alerts/name/f1", map[string]string{"folderId": "f2", "name": "f1"})
+	fs.json("GET /api/default/slos", map[string]interface{}{"list": []interface{}{}})
+	fs.json("POST /api/default/slos", map[string]string{"id": "S1"})
+	file := writeFile(t, "slo.yaml", sloDoc("folderId: f1"))
+	for _, cmd := range []string{"diff", "apply"} {
+		stdout, stderr, err := runCLI(t, srv.URL, cmd, "-f", file, "--crd")
+		if err == nil || (cmd == "diff" && ExitCode(err) != 2) || strings.Contains(stdout, "not on the server") {
+			t.Errorf("%s with a failed folder ID lookup: exit %d\n%s%s", cmd, ExitCode(err), stdout, stderr)
+		}
+	}
+	if w := writesOf(fs); len(w) != 0 {
+		t.Fatalf("an SLO was written to another folder: %v", w)
+	}
+}
+
+// R03 (round 6): the stored SLO's folder is the one already resolved when their IDs match, and a failed lookup of another fails.
+func TestSLOFolderLookupFailureIsNeverAFolderDifference(t *testing.T) {
+	st := &sloStore{}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasSuffix(r.URL.Path, "/F-frontend") || strings.HasSuffix(r.URL.Path, "/F-backend") {
+			http.Error(w, `{"code":500,"message":"busy"}`, http.StatusInternalServerError)
+			return
+		}
+		st.serve(w, r)
+	}))
+	t.Cleanup(srv.Close)
+	file := writeFile(t, "slo.yaml", sloDoc("folderName: frontend"))
+	if _, stderr, err := runCLI(t, srv.URL, "apply", "-f", file, "--crd"); err != nil {
+		t.Fatalf("apply: %v %s", err, stderr)
+	}
+	if stdout, stderr, err := runCLI(t, srv.URL, "diff", "-f", file, "--crd"); err != nil {
+		t.Fatalf("diff of the applied SLO: exit %d\n%s%s", ExitCode(err), stdout, stderr)
+	}
+	st.mu.Lock()
+	st.slos[0]["folder_id"] = "F-backend"
+	st.mu.Unlock()
+	stdout, stderr, err := runCLI(t, srv.URL, "diff", "-f", file, "--crd")
+	if ExitCode(err) != 2 || strings.Contains(stdout, `server "F-backend"`) {
+		t.Fatalf("a failed lookup of the stored folder must fail, not differ: exit %d\n%s%s", ExitCode(err), stdout, stderr)
+	}
+}

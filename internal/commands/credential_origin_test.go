@@ -68,6 +68,25 @@ func TestDestinationSecretsAreNeverKeptForAnotherEndpoint(t *testing.T) {
 	}
 }
 
+// destination update --crd keeps a placeholder header when skipTlsVerify is true on both sides.
+func TestDestinationUpdateKeepsAnUnchangedSkipTLSVerify(t *testing.T) {
+	fs, srv := newFakeServer(t)
+	dest := map[string]interface{}{"name": "hook", "type": "http", "url": "https://example.com/a", "method": "post", "template": "tpl",
+		"skip_tls_verify": true, "headers": map[string]string{"Authorization": "s3cr3t"}}
+	fs.json("GET /api/default/alerts/destinations/hook", dest)
+	fs.json("PUT /api/default/alerts/destinations/hook", map[string]string{})
+	file := writeFile(t, "hook.yaml", "apiVersion: openobserve.ai/v1alpha1\nkind: Destination\nmetadata: {name: hook}\nspec:\n  configRef: {name: o2}\n"+
+		"  name: hook\n  type: http\n  url: https://example.com/a\n  method: put\n  template: tpl\n  skipTlsVerify: true\n"+
+		"  headers:\n    Authorization: "+openobserve.SecretPlaceholder+"\n")
+	if _, stderr, err := runCLI(t, srv.URL, "destination", "update", "hook", "-f", file, "--crd"); err != nil {
+		t.Fatalf("update: %v %s", err, stderr)
+	}
+	puts := fs.find("PUT", "/api/default/alerts/destinations/hook")
+	if len(puts) != 1 || !strings.Contains(puts[0].Body, `"Authorization":"s3cr3t"`) {
+		t.Fatalf("the update must keep the header: %+v", puts)
+	}
+}
+
 func TestSyntheticCredentialsAreNeverKeptForAnotherTarget(t *testing.T) {
 	fs, srv := newFakeServer(t)
 	syntheticRoutes(fs)

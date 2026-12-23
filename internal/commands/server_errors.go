@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"net/http"
 	neturl "net/url"
 	"os"
@@ -31,8 +32,8 @@ const shortPiece = 4
 // guardChunk is how much of a reply the credential guard reads at a time
 const guardChunk = 32 << 10
 
-// maxCheckedWriteReply is how much of a write's reply the guard reads before handing it on; the rest is still guarded as read
-const maxCheckedWriteReply = 16 << 20
+// defaultReplyLimit is the operator client's response limit when O2_MAX_RESPONSE_BYTES is unset, for a guard given none
+const defaultReplyLimit = 64 << 20
 
 // neutralWrite is the guidance a refused or cut 2xx reply to a request other than GET or HEAD ends with
 const neutralWrite = "if this request was a write it may have been applied, so check before sending it again"
@@ -427,6 +428,8 @@ type replyGuard struct {
 	base http.RoundTripper
 	// latch, when set, makes one refused reply stop every later request through any guard sharing it
 	latch *refusalLatch
+	// limit is the client's response limit, which a write's reply read here must not pass; 0 is defaultReplyLimit
+	limit int64
 }
 
 func (t *replyGuard) RoundTrip(req *http.Request) (*http.Response, error) {
@@ -438,43 +441,48 @@ func (t *replyGuard) RoundTrip(req *http.Request) (*http.Response, error) {
 		}
 		return nil, notSentError{method: req.Method, path: path, first: first}
 	}
-	resp, err := t.roundTrip(req)
+	resp, sanitised, err := t.roundTrip(req)
 	if err != nil || resp == nil || resp.Body == nil || resp.Body == http.NoBody {
 		return resp, err
 	}
 	// Every reply, of any method and status, is checked; the error paths below already scrubbed what they kept.
-	pieces := replyGuardPieces(req.Header)
-	if len(pieces) == 0 {
-		return resp, nil
-	}
 	outcome := writeOutcome(req.Method, resp.StatusCode)
-	g := newCredentialGuard(resp.Body, pieces)
-	g.latch = t.latch
-	g.fail = repeatedCredentialsError{method: req.Method, path: path, status: resp.StatusCode, outcome: outcome}
-	resp.Body = g
+	if pieces := replyGuardPieces(req.Header); len(pieces) > 0 {
+		g := newCredentialGuard(resp.Body, pieces)
+		g.latch = t.latch
+		g.fail = repeatedCredentialsError{method: req.Method, path: path, status: resp.StatusCode, outcome: outcome}
+		resp.Body = g
+	}
 	if req.Method == http.MethodGet || req.Method == http.MethodHead {
 		return resp, nil
 	}
-	// Some clients check only a write's status, so its reply is read here and a refusal fails the request itself.
-	head, err := io.ReadAll(io.LimitReader(g, maxCheckedWriteReply))
+	return t.checkedWrite(resp, req.Method, path, outcome, sanitised)
+}
+
+// checkedWrite reads a write's whole reply and fails the request itself when it is refused or shorter than its Content-Length,
+// since some clients check only a write's status; a sanitised reply was already held to the limit as it came off the wire
+func (t *replyGuard) checkedWrite(resp *http.Response, method, path, outcome string, sanitised bool) (*http.Response, error) {
+	limit := replyLimit(t.limit)
+	if sanitised {
+		limit = math.MaxInt64 - 1
+	}
+	data, err := io.ReadAll(io.LimitReader(resp.Body, limit+1))
+	_ = resp.Body.Close()
+	switch {
+	case err == nil && int64(len(data)) > limit:
+		err = openobserve.ErrResponseTooLarge
+	case err == nil && resp.ContentLength >= 0 && int64(len(data)) != resp.ContentLength:
+		err = io.ErrUnexpectedEOF
+	}
 	if err != nil {
-		_ = g.Close()
 		// A 2xx reply cut short still says the server took the request, so the error keeps its status and guidance.
 		if !errors.Is(err, errRepeatedCredentials) && resp.StatusCode/100 == 2 {
-			err = cutReplyError{method: req.Method, path: path, status: resp.StatusCode, outcome: outcome, err: err}
+			err = cutReplyError{method: method, path: path, status: resp.StatusCode, outcome: outcome, err: err}
 			t.latch.set(err)
 		}
 		return nil, err
 	}
-	if len(head) < maxCheckedWriteReply {
-		_ = g.Close()
-		resp.Body = io.NopCloser(bytes.NewReader(head))
-		return resp, nil
-	}
-	resp.Body = struct {
-		io.Reader
-		io.Closer
-	}{io.MultiReader(bytes.NewReader(head), g), g}
+	resp.Body = io.NopCloser(bytes.NewReader(data))
 	return resp, nil
 }
 
@@ -489,8 +497,17 @@ func writeOutcome(method string, status int) string {
 	return fmt.Sprintf("the server answered HTTP %d: %s", status, neutralWrite)
 }
 
-// roundTrip sends req and sanitises the reply to a refused credential-bearing write
-func (t *replyGuard) roundTrip(req *http.Request) (*http.Response, error) {
+// replyLimit is the response limit the guard reads with: 0 or less is defaultReplyLimit, and it leaves room for the extra byte
+// that tells a larger reply
+func replyLimit(limit int64) int64 {
+	if limit <= 0 {
+		return defaultReplyLimit
+	}
+	return min(limit, math.MaxInt64-1)
+}
+
+// roundTrip sends req and sanitises the reply to a refused credential-bearing write, reporting whether it replaced the reply
+func (t *replyGuard) roundTrip(req *http.Request) (*http.Response, bool, error) {
 	base := t.base
 	if base == nil {
 		base = http.DefaultTransport
@@ -500,28 +517,27 @@ func (t *replyGuard) roundTrip(req *http.Request) (*http.Response, error) {
 	if req.Method == http.MethodGet || req.Method == http.MethodHead {
 		resp, err := base.RoundTrip(req)
 		if err != nil || resp.StatusCode < http.StatusBadRequest {
-			return resp, err
+			return resp, false, err
 		}
-		return withoutAuthSecrets(resp, auth), nil
+		return withoutAuthSecrets(resp, auth, t.limit)
 	}
 	body, err := requestBody(req)
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	resp, err := base.RoundTrip(req)
 	if err != nil || resp.StatusCode < http.StatusBadRequest {
-		return resp, err
+		return resp, false, err
 	}
 	r, ok := credentialWrite(req, body)
 	if !ok {
-		return withoutAuthSecrets(resp, auth), nil
+		return withoutAuthSecrets(resp, auth, t.limit)
 	}
 	r.secrets = append(r.secrets, auth...)
-	// A failed read sanitises what arrived; nothing past the limit reaches the client.
-	raw, _ := io.ReadAll(io.LimitReader(resp.Body, maxKeptReply+1))
-	_ = resp.Body.Close()
-	cut := len(raw) > maxKeptReply
-	raw = raw[:min(len(raw), maxKeptReply)]
+	raw, cut, err := readErrorReply(resp, t.limit)
+	if err != nil {
+		return nil, false, err
+	}
 	w := refusedWrite{secrets: r.secrets}
 	var reply string
 	if showServerErrors() {
@@ -537,7 +553,7 @@ func (t *replyGuard) roundTrip(req *http.Request) (*http.Response, error) {
 		resp.Header.Set("Content-Length", strconv.Itoa(len(reply)))
 		resp.Header.Del("Content-Encoding")
 	}
-	return resp, nil
+	return resp, true, nil
 }
 
 // authCredential is one credential of a request's headers; chosen marks a password or cookie value, which may be an ordinary word
@@ -578,7 +594,14 @@ type cutReplyError struct {
 }
 
 func (e cutReplyError) Error() string {
-	return fmt.Sprintf("the reply to %s %s was cut short (%v); %s", e.method, e.path, e.err, e.outcome)
+	what := "was cut short"
+	if errors.Is(e.err, openobserve.ErrResponseTooLarge) {
+		what = "was too large"
+	}
+	if e.outcome == "" {
+		return fmt.Sprintf("the reply (HTTP %d) to %s %s %s (%v)", e.status, e.method, e.path, what, e.err)
+	}
+	return fmt.Sprintf("the reply to %s %s %s (%v); %s", e.method, e.path, what, e.err, e.outcome)
 }
 
 func (e cutReplyError) Unwrap() error {
@@ -640,9 +663,14 @@ func (e keptError) Error() string {
 	if !errors.As(e.own, &transport) {
 		return text
 	}
+	replacement := e.first.Error()
+	// A blocked request must still say it never reached the server, which the latched reply alone does not.
+	if notSent := (notSentError{}); errors.As(e.own, &notSent) {
+		replacement = notSent.Error()
+	}
 	for _, prefix := range []string{"failed to send request: ", "failed to execute request: ", ""} {
 		if wrapped := prefix + transport.Error(); strings.Contains(text, wrapped) {
-			return strings.Replace(text, wrapped, e.first.Error(), 1)
+			return strings.Replace(text, wrapped, replacement, 1)
 		}
 	}
 	return text
@@ -820,14 +848,14 @@ func (g *credentialGuard) boundaryBefore(at int) bool {
 }
 
 // withoutAuthSecrets replaces the request's header credentials in an error reply, and has every later printed line scrubbed of them
-func withoutAuthSecrets(resp *http.Response, auth []string) *http.Response {
+func withoutAuthSecrets(resp *http.Response, auth []string, limit int64) (*http.Response, bool, error) {
 	if len(auth) == 0 || resp.Body == nil {
-		return resp
+		return resp, false, nil
 	}
-	raw, _ := io.ReadAll(io.LimitReader(resp.Body, maxKeptReply+1))
-	_ = resp.Body.Close()
-	cut := len(raw) > maxKeptReply
-	raw = raw[:min(len(raw), maxKeptReply)]
+	raw, cut, err := readErrorReply(resp, limit)
+	if err != nil {
+		return nil, false, err
+	}
 	reply := credentialRequest{secrets: auth}.scrubbedReply(raw, cut)
 	if reply != string(raw) {
 		refusedWrites.add(refusedWrite{secrets: auth})
@@ -838,7 +866,37 @@ func withoutAuthSecrets(resp *http.Response, auth []string) *http.Response {
 		resp.Header.Set("Content-Length", strconv.Itoa(len(reply)))
 		resp.Header.Del("Content-Encoding")
 	}
-	return resp
+	return resp, true, nil
+}
+
+// readErrorReply reads an error reply to its end within limit (0 is defaultReplyLimit), keeping its first maxKeptReply bytes, and
+// fails one cut short or too large before the sanitised reply replaces its body and length and would hide that
+func readErrorReply(resp *http.Response, limit int64) ([]byte, bool, error) {
+	limit = replyLimit(limit)
+	var head bytes.Buffer
+	n, err := io.Copy(&head, io.LimitReader(resp.Body, min(maxKeptReply, limit)+1))
+	if err == nil && n > maxKeptReply && n <= limit {
+		var rest int64
+		rest, err = io.Copy(io.Discard, io.LimitReader(resp.Body, limit+1-n))
+		n += rest
+	}
+	_ = resp.Body.Close()
+	switch {
+	case err == nil && n > limit:
+		err = openobserve.ErrResponseTooLarge
+	case err == nil && resp.ContentLength >= 0 && n != resp.ContentLength && (resp.Request == nil || resp.Request.Method != http.MethodHead):
+		// A HEAD reply never has a body, whatever length it declares.
+		err = io.ErrUnexpectedEOF
+	}
+	if err != nil {
+		method, path := "", ""
+		if resp.Request != nil {
+			method, path = resp.Request.Method, scrubSecrets(resp.Request.URL.Path, authSecrets(resp.Request.Header))
+		}
+		return nil, false, cutReplyError{method: method, path: path, status: resp.StatusCode, err: err}
+	}
+	raw := head.Bytes()
+	return raw[:min(len(raw), maxKeptReply)], len(raw) > maxKeptReply, nil
 }
 
 // authSecrets are the credentials of a request's authentication headers in every form a server may repeat: the header value,
@@ -923,7 +981,7 @@ func guardReplies(client *openobserve.Client) {
 		return
 	}
 	copied := *client.HTTPClient
-	copied.Transport = &replyGuard{base: copied.Transport, latch: &cliRefusal}
+	copied.Transport = &replyGuard{base: copied.Transport, latch: &cliRefusal, limit: client.MaxResponseBytes}
 	client.HTTPClient = &copied
 }
 

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"sort"
+	"strings"
 	"text/tabwriter"
 	"time"
 
@@ -104,11 +105,18 @@ func runStatusDomainList(pageRef string) error {
 		return err
 	}
 	w := tabwriter.NewWriter(output.Stdout, 0, 0, 3, ' ', 0)
-	defer w.Flush()
 	fmt.Fprintln(w, "ID\tDOMAIN\tRECORD\tVERIFICATION\tSERVING\tHOLDER\tEXPIRES")
 	for _, v := range views {
 		fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\t%t\t%s\n", v.ID, v.Domain, recordText(v), verificationText(v), orDefaultString(v.ServingState, "-"),
 			v.IsHolder, timeText(v.ExpiresAt))
+	}
+	if err := w.Flush(); err != nil {
+		return err
+	}
+	for _, v := range views {
+		if v.VerificationState != "verified" && !recordComplete(v) {
+			output.PrintWarning(incompleteRecordText(v, nil))
+		}
 	}
 	return nil
 }
@@ -134,7 +142,7 @@ func runStatusDomainVerify(id string) error {
 		// A refusal never says by its text that the claim is gone, so the pages' claim lists decide it, and only for a refused request.
 		var refused *statusAPIError
 		if errors.As(err, &refused) && refused.status/100 == 4 && !openobserve.IsEnterpriseRequired(err) && !openobserve.IsFeatureDisabled(err) {
-			if claim, listErr := findClaim(ctx, s.client, s.org, id); listErr == nil && claim == nil {
+			if claim, _, listErr := findClaim(ctx, s.client, s.org, id); listErr == nil && claim == nil {
 				return fail(err, fmt.Sprintf("custom domain '%s' not found (status %d)", id, refused.status))
 			}
 		}
@@ -144,38 +152,53 @@ func runStatusDomainVerify(id string) error {
 	if printed, err := printAPIObject(v); printed || err != nil {
 		return err
 	}
+	// The verify answer does not name the page, which the hint to read the record later needs.
+	var pageErr error
+	if v.StatusPageID == "" && v.VerificationState != "verified" && !recordComplete(v) {
+		claim, page, err := findClaim(ctx, s.client, s.org, id)
+		switch {
+		case err != nil:
+			pageErr = err
+		case claim == nil:
+			pageErr = errors.New("no page lists the claim")
+		default:
+			v.StatusPageID = page
+		}
+	}
 	switch {
 	case v.VerificationState == "verified" && v.IsHolder:
 		output.PrintSuccess(fmt.Sprintf("Custom domain %s is verified; serving: %s", v.Domain, orDefaultString(v.ServingState, "-")))
 	case v.VerificationState == "verified":
 		output.PrintWarning(fmt.Sprintf("Custom domain %s is verified, but another organization holds the hostname", v.Domain))
+	case !recordComplete(v):
+		output.PrintWarning(incompleteRecordText(v, pageErr))
 	default:
 		output.PrintWarning(fmt.Sprintf("Custom domain %s is %s; publish its DNS record and verify again before %s", v.Domain, verificationText(v), timeText(v.ExpiresAt)))
 	}
 	return nil
 }
 
-// findClaim finds the live claim id among the claims of the organization's pages, nil when no page has it
-func findClaim(ctx context.Context, client *openobserve.Client, org, id string) (*openobserve.StatusPageDomain, error) {
+// findClaim finds the live claim id and its page's ID among the claims of the organization's pages, nil when no page has it
+func findClaim(ctx context.Context, client *openobserve.Client, org, id string) (*openobserve.StatusPageDomain, string, error) {
 	pages, err := statusAPI(client).ListStatusPages(ctx, org)
 	if err != nil {
-		return nil, err
+		return nil, "", err
 	}
 	for i := range pages {
 		domains, err := statusAPI(client).ListStatusPageDomains(ctx, org, pages[i].ID)
 		if err != nil {
-			return nil, err
+			return nil, "", err
 		}
 		for j := range domains {
 			if err := checkClaimOf(domains[j], pages[i].ID); err != nil {
-				return nil, err
+				return nil, "", err
 			}
 			if domains[j].ID == id && domains[j].Live() {
-				return &domains[j], nil
+				return &domains[j], pages[i].ID, nil
 			}
 		}
 	}
-	return nil, nil
+	return nil, "", nil
 }
 
 // checkClaimOf refuses a claim a page's claim list returned that names another page, which no command may act on as the page's
@@ -195,10 +218,36 @@ func statusDomainViewOf(d openobserve.StatusPageDomain, pageID string) statusDom
 }
 
 func recordText(v statusDomainView) string {
-	if v.RecordType == "" {
+	switch {
+	case v.RecordType == "" && v.RecordName == "" && v.RecordValue == "":
 		return "-"
+	case !recordComplete(v):
+		return "incomplete (list again later)"
 	}
 	return v.RecordType + " " + v.RecordName + " " + v.RecordValue
+}
+
+// recordComplete reports whether the server gave the record's type, name and value, not blank, without which it cannot be published
+func recordComplete(v statusDomainView) bool {
+	return strings.TrimSpace(v.RecordType) != "" && strings.TrimSpace(v.RecordName) != "" && strings.TrimSpace(v.RecordValue) != ""
+}
+
+// incompleteRecordText says a claim's state, that its DNS record is not complete yet, and how to read it later; pageErr is why the
+// claim's page is not known, when it is not
+func incompleteRecordText(v statusDomainView, pageErr error) string {
+	later := fmt.Sprintf("read it later with 'o2 status-page domain list %s'", v.StatusPageID)
+	if v.StatusPageID == "" {
+		later = "read it later with 'o2 status-page domain list <page ID>' for each page that 'o2 status-page list' shows, since the o2 CLI could not find the page"
+		if pageErr != nil {
+			later += fmt.Sprintf(" (%v)", pageErr)
+		}
+	}
+	expiry := ""
+	if v.ExpiresAt != nil {
+		expiry = ", and the claim expires at " + timeText(v.ExpiresAt)
+	}
+	return fmt.Sprintf("Custom domain %s (claim %s) is %s and has no complete DNS record yet: OpenObserve did not give its type, name and value; %s%s",
+		v.Domain, v.ID, verificationText(v), later, expiry)
 }
 
 func verificationText(v statusDomainView) string {

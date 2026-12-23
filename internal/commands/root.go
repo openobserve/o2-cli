@@ -76,6 +76,10 @@ func Execute() error {
 	cmd, err := rootCmd.ExecuteC()
 	// A refused or cut reply always fails the command; the command's own error is kept, as it may name progress already made.
 	if first := cliRefusal.get(); first != nil {
+		// A silent outcome such as diff's "differences found" rests on replies the latch refused, so the refusal is the error.
+		if silent := (*exitError)(nil); errors.As(err, &silent) && silent.silent {
+			err = nil
+		}
 		err = withLatched(err, first)
 	}
 	if err == nil {

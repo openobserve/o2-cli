@@ -1027,3 +1027,97 @@ func TestStatusPageNotFoundIsConfirmedByTheList(t *testing.T) {
 		}
 	}
 }
+
+// #20: get -o json and -o yaml of a page without components write an empty list, so a saved file restores the empty state.
+func TestStatusPageGetWritesAnEmptyComponentList(t *testing.T) {
+	fs, srv := newFakeServer(t)
+	statusPageRoutes(fs)
+	listed := storedPage(false)
+	listed["component_count"] = 0
+	fs.routes["GET /api/default/status_pages"] = listOfServed(fs, listed)
+	servePage(fs, "P1", storedPage(false))
+	stdout, stderr, err := runCLI(t, srv.URL, "status-page", "get", "P1", "-o", "json")
+	var page map[string]interface{}
+	if err != nil || json.Unmarshal([]byte(stdout), &page) != nil {
+		t.Fatalf("get -o json: %v %s %s", err, stdout, stderr)
+	}
+	if comps, ok := page["components"].([]interface{}); !ok || len(comps) != 0 {
+		t.Fatalf("get -o json must write components: [], got %#v", page["components"])
+	}
+	stdout, stderr, err = runCLI(t, srv.URL, "status-page", "get", "P1", "-o", "yaml")
+	page = nil
+	if err != nil || yaml.Unmarshal([]byte(stdout), &page) != nil {
+		t.Fatalf("get -o yaml: %v %s %s", err, stdout, stderr)
+	}
+	if comps, ok := page["components"].([]interface{}); !ok || len(comps) != 0 {
+		t.Fatalf("get -o yaml must write components: [], got %#v", page["components"])
+	}
+	stdout, _, err = runCLI(t, srv.URL, "status-page", "list", "-o", "json")
+	if err != nil || strings.Contains(stdout, `"components"`) {
+		t.Fatalf("the list keeps its summary form without components: %v %s", err, stdout)
+	}
+}
+
+// #22: a claim whose DNS record has no value is shown as incomplete, with how to read it later, never as a record to publish.
+func TestStatusPageDomainWithoutARecordValueIsIncomplete(t *testing.T) {
+	fs, srv := newFakeServer(t)
+	statusPageRoutes(fs)
+	claim := storedDomain()
+	delete(claim, "verification_token")
+	fs.json("GET /api/default/status_pages/P1/domains", []interface{}{claim})
+	fs.json("POST /api/default/status_pages/domains/D1/verify", claim)
+	const later = "read it later with 'o2 status-page domain list P1'"
+	stdout, stderr, err := runCLI(t, srv.URL, "status-page", "domain", "list", "P1")
+	if err != nil || !strings.Contains(stdout, "incomplete (list again later)") || strings.Contains(stdout, "TXT _o2-verify") ||
+		!strings.Contains(stderr, "has no complete DNS record yet") || !strings.Contains(stderr, later) {
+		t.Fatalf("domain list: %v\n%s%s", err, stdout, stderr)
+	}
+	_, stderr, err = runCLI(t, srv.URL, "status-page", "domain", "verify", "D1")
+	if err != nil || !strings.Contains(stderr, "has no complete DNS record yet") || !strings.Contains(stderr, later) ||
+		strings.Contains(stderr, "publish its DNS record") {
+		t.Fatalf("domain verify: %v %s", err, stderr)
+	}
+	stdout, _, err = runCLI(t, srv.URL, "status-page", "domain", "list", "P1", "-o", "json")
+	if err != nil || strings.Contains(stdout, "record_value") || !strings.Contains(stdout, `"record_type": "TXT"`) {
+		t.Fatalf("domain list -o json must leave the missing value out: %v %s", err, stdout)
+	}
+}
+
+// R15: a DNS record field of only spaces is as incomplete as a missing one, in list and verify.
+func TestStatusPageDomainWithABlankRecordValueIsIncomplete(t *testing.T) {
+	fs, srv := newFakeServer(t)
+	statusPageRoutes(fs)
+	claim := storedDomain()
+	claim["verification_token"] = "   "
+	fs.json("GET /api/default/status_pages/P1/domains", []interface{}{claim})
+	fs.json("POST /api/default/status_pages/domains/D1/verify", claim)
+	stdout, stderr, err := runCLI(t, srv.URL, "status-page", "domain", "list", "P1")
+	if err != nil || !strings.Contains(stdout, "incomplete (list again later)") || !strings.Contains(stderr, "has no complete DNS record yet") {
+		t.Fatalf("domain list: %v\n%s%s", err, stdout, stderr)
+	}
+	_, stderr, err = runCLI(t, srv.URL, "status-page", "domain", "verify", "D1")
+	if err != nil || !strings.Contains(stderr, "has no complete DNS record yet") || strings.Contains(stderr, "publish its DNS record") {
+		t.Fatalf("domain verify: %v %s", err, stderr)
+	}
+}
+
+// R08, R09 (round 6): verify of an incomplete record keeps the failure and its reason, and without its page says how to find it.
+func TestStatusPageDomainVerifyOfAnIncompleteRecordKeepsTheFailure(t *testing.T) {
+	fs, srv := newFakeServer(t)
+	statusPageRoutes(fs)
+	claim := storedDomain()
+	delete(claim, "verification_token")
+	claim["verification_state"], claim["verification_failure_reason"] = 2, 0
+	fs.json("GET /api/default/status_pages/P1/domains", []interface{}{claim})
+	fs.json("POST /api/default/status_pages/domains/D1/verify", claim)
+	_, stderr, err := runCLI(t, srv.URL, "status-page", "domain", "verify", "D1")
+	if err != nil || !strings.Contains(stderr, "(claim D1) is failed (record_missing)") || !strings.Contains(stderr, "'o2 status-page domain list P1'") {
+		t.Fatalf("verify must keep the failure: %v %s", err, stderr)
+	}
+	fs.routes["GET /api/default/status_pages/P1/domains"] = replyWith(503, `{"code":503,"message":"busy"}`)()
+	_, stderr, err = runCLI(t, srv.URL, "status-page", "domain", "verify", "D1")
+	if err != nil || strings.Contains(stderr, "shows holding it") || !strings.Contains(stderr, "could not find the page") ||
+		!strings.Contains(stderr, "o2 status-page domain list <page ID>") {
+		t.Fatalf("verify without the page must say how to find it: %v %s", err, stderr)
+	}
+}
