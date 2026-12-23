@@ -31,7 +31,7 @@ source server; everything else works on both.
 curl -fsSL https://raw.githubusercontent.com/openobserve/o2-cli/main/install.sh | sh
 ```
 
-Set `VERSION=v2.1.0` to pin a release and `INSTALL_DIR` to install elsewhere.
+Set `VERSION=v2.1.1` to pin a release and `INSTALL_DIR` to install elsewhere.
 
 **Homebrew** (macOS, Linux):
 
