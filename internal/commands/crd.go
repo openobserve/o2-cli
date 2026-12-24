@@ -344,6 +344,11 @@ func parseCRDDocuments(source string, data []byte, budget *yamlBudget) ([]manife
 func crdDocument(source string, d yamlDocument, budget *yamlBudget) (manifestDoc, bool, error) {
 	where := fmt.Sprintf("%s#%d", source, d.number)
 	var obj map[string]interface{}
+	// The kinds that name Secret keys keep a date-shaped string, such as a key, as text, as Kubernetes reads a string field.
+	switch yamlDocumentKind(d.node) {
+	case kindOf("destination").kind, kindOf("synthetic").kind, kindOf("oncall-team").kind:
+		timestampsAsText(d.node)
+	}
 	if err := d.node.Decode(&obj); err != nil {
 		free := yamlValueFreeError(err)
 		if fault, ok := free.(yamlFault); ok && fault.line == 0 {
@@ -383,11 +388,150 @@ func crdDocument(source string, d yamlDocument, budget *yamlBudget) (manifestDoc
 		}
 		return manifestDoc{}, false, nil
 	}
+	if kind.kind == secretKind.kind {
+		if err := exactSecretValues(where, obj, d.node); err != nil {
+			return manifestDoc{}, false, err
+		}
+	}
 	raw, err := json.Marshal(obj)
 	if err != nil {
 		return manifestDoc{}, false, fmt.Errorf("%s: line %d: the document cannot be written as JSON", where, d.line)
 	}
 	return manifestDoc{source: where, kind: kind, crd: true, raw: raw}, true, nil
+}
+
+// exactSecretValues replaces a Secret's data and stringData values in obj with their text exactly as written, refusing any that is
+// not a string scalar, as Kubernetes refuses one for a string field; a refusal names the Secret and key, never the value
+func exactSecretValues(where string, obj map[string]interface{}, node *yaml.Node) error {
+	root := node
+	if root.Kind == yaml.DocumentNode && len(root.Content) > 0 {
+		root = root.Content[0]
+	}
+	name := "without a name"
+	if meta, ok := obj["metadata"].(map[string]interface{}); ok {
+		if n, ok := meta["name"].(string); ok && n != "" {
+			name = n
+		}
+	}
+	// A merge key brings in fields this check would not see, so the Secret must write them out.
+	if hasMergeKey(root) {
+		return fmt.Errorf("%s: Secret %s: a YAML merge key (<<) is not allowed in a Secret; write its fields out", where, name)
+	}
+	for i := 0; i+1 < len(root.Content); i += 2 {
+		field, values := root.Content[i].Value, root.Content[i+1]
+		// The JSON decoder matches field names in any letter case, and Kubernetes does not.
+		if err := spelledAs(field, "", "metadata", "data", "stringData"); err != nil {
+			return fmt.Errorf("%s: Secret %s: %w", where, name, err)
+		}
+		switch field {
+		case "metadata":
+			if err := secretMetadataStrings(values); err != nil {
+				return fmt.Errorf("%s: Secret %s: %w", where, name, err)
+			}
+			continue
+		case "data", "stringData":
+		default:
+			continue
+		}
+		exact := map[string]interface{}{}
+		switch {
+		case values.Kind == yaml.ScalarNode && values.ShortTag() == "!!null":
+		case values.Kind != yaml.MappingNode:
+			return fmt.Errorf("%s: Secret %s: %s must map keys to strings", where, name, field)
+		}
+		for j := 0; j+1 < len(values.Content); j += 2 {
+			if !keyStoredAsWritten(values.Content[j]) {
+				return fmt.Errorf("%s: Secret %s: %s has a key Kubernetes would store differently; quote it so it is read exactly as written",
+					where, name, field)
+			}
+			key, v := values.Content[j].Value, values.Content[j+1]
+			// A plain 0123, 1e3, true, a date or an empty value is no string, and reading it as one would change the credential.
+			if v.Kind != yaml.ScalarNode || v.ShortTag() != "!!str" {
+				return fmt.Errorf("%s: Secret %s: %s.%s is not a string; quote the value so it is read exactly as written", where, name, field, key)
+			}
+			exact[key] = v.Value
+		}
+		obj[field] = exact
+	}
+	return nil
+}
+
+// secretMetadataStrings refuses a Secret's metadata whose name or namespace is not a string, or whose labels are not strings,
+// since a namespace that fails to decode would count as an omitted one
+func secretMetadataStrings(meta *yaml.Node) error {
+	if meta.Kind != yaml.MappingNode {
+		return errors.New("metadata must be a map")
+	}
+	for i := 0; i+1 < len(meta.Content); i += 2 {
+		key, v := meta.Content[i].Value, meta.Content[i+1]
+		if err := spelledAs(key, "metadata.", "name", "namespace", "labels"); err != nil {
+			return err
+		}
+		switch key {
+		case "name", "namespace":
+			if v.Kind != yaml.ScalarNode || v.ShortTag() != "!!str" {
+				return fmt.Errorf("metadata.%s must be a string", key)
+			}
+		case "labels":
+			if v.Kind != yaml.MappingNode {
+				return errors.New("metadata.labels must map names to strings")
+			}
+			for j := 1; j < len(v.Content); j += 2 {
+				if l := v.Content[j]; l.Kind != yaml.ScalarNode || l.ShortTag() != "!!str" {
+					return errors.New("metadata.labels must map names to strings")
+				}
+			}
+		}
+	}
+	return nil
+}
+
+// hasMergeKey reports whether a YAML merge key (<<) appears anywhere under n
+func hasMergeKey(n *yaml.Node) bool {
+	if n.Kind == yaml.MappingNode {
+		for i := 0; i+1 < len(n.Content); i += 2 {
+			if n.Content[i].ShortTag() == "!!merge" {
+				return true
+			}
+		}
+	}
+	for _, c := range n.Content {
+		if hasMergeKey(c) {
+			return true
+		}
+	}
+	return false
+}
+
+// keyStoredAsWritten reports whether Kubernetes stores a Secret key as its text: a quoted key is, and a plain one only when
+// sigs.k8s.io/yaml, as kubectl reads it, keeps the text, which it does for a date but not for 0123, 1e3, on or ~
+func keyStoredAsWritten(k *yaml.Node) bool {
+	if k.Kind != yaml.ScalarNode {
+		return false
+	}
+	if k.Style != 0 {
+		return k.ShortTag() == "!!str"
+	}
+	converted, err := k8syaml.YAMLToJSON([]byte(k.Value + ": v\n"))
+	if err != nil {
+		return false
+	}
+	var keys map[string]string
+	if json.Unmarshal(converted, &keys) != nil || len(keys) != 1 {
+		return false
+	}
+	_, same := keys[k.Value]
+	return same
+}
+
+// timestampsAsText retags every plain timestamp scalar under n as a string, so decoding keeps the text as written
+func timestampsAsText(n *yaml.Node) {
+	if n.Kind == yaml.ScalarNode && n.ShortTag() == "!!timestamp" {
+		n.Tag = "!!str"
+	}
+	for _, c := range n.Content {
+		timestampsAsText(c)
+	}
 }
 
 // shortText cuts a value read from a file to a length a warning can print

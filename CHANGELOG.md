@@ -7,6 +7,41 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- `o2 apply` and `o2 diff` resolve a Destination's `spec.headersFrom` from Kubernetes Secret documents in the same
+  files, in the Destination's namespace and labelled `openobserve.ai/destination-headers=true`, as the operator does.
+  A missing Secret, key or label, a value the operator would refuse (shorter than 8 bytes, not UTF-8, a control
+  character, over 8 KiB, or `REDACTED_BY_O2_EXPORT`), headersFrom without `type: http`, a name repeated within
+  `headersFrom` or in both `headers` and `headersFrom` in any letter case, or a Destination with headersFrom that
+  cannot be read or spells headersFrom, its fields or its `metadata.namespace` any other way (`HeadersFrom`,
+  `headers_from`, `nameSpace`), or has headersFrom anywhere but directly under `spec`, stops the run before any
+  request; two Destination documents with headersFrom writing one server destination (by `spec.name` and resolved
+  organization) stop it before any write; the server's value is never used in its place. The Secret must be in
+  exactly the Destination's namespace. `o2 diff` compares the resolved headers byte for byte without showing them,
+  and a Destination's date-shaped strings, such as a Secret key, keep their text. `o2 export` is unchanged.
+- Each `data` and `stringData` value of a Secret document in `-f` files, for Synthetics, OncallTeam `emailFrom` and
+  `headersFrom` alike, is used exactly as written and must be a YAML string. An unquoted `0123`, `1e3`, `true`, a
+  date such as `2026-12-24`, or an empty value is refused before any request, naming the Secret and key; before, a
+  date was turned into a timestamp and a number was refused with a message that did not name the key. A Secret's
+  name, namespace and labels must be strings, its keys stored by Kubernetes as written (an unquoted `0123`, `1e3`,
+  `on`, `yes` or `~` key is refused with a message to quote it; a date-shaped key is kept), its fields spelled
+  exactly, and YAML merge keys are refused. A date-shaped Secret key named by a Destination, Synthetic or OncallTeam
+  reference keeps its text, as Kubernetes reads it.
+- `o2 destination create` and `update` refuse a file with `headersFrom` in any spelling, CRD YAML, short form or raw
+  API JSON, before any request, and say to convert it to a Destination CRD with its Secret documents and run
+  `o2 apply -f hook.yaml --crd`. A file whose text mentions `headersFrom` in any spelling and has a document that
+  does not parse is refused too, since what follows it was not checked; a file that never mentions it is read as on
+  main. Raw API JSON is checked as JSON. Header names, metadata keys, labels and annotations that merely look like `headersFrom` are kept
+  as on main. `o2 apply` and `o2 diff` refuse a raw API body with `headersFrom`, also one with a destination's fields that they would
+  read as another kind. Other files, and
+  `o2 delete destination -f hook.yaml`, behave as before.
+
+### Changed
+
+- Builds against the o2-k8s-operator `feat/destination-headers-from` branch through `replace => ../o2-k8s-operator`
+  until operator v2.3.0 is tagged.
+
 ## [2.2.0] - 2026-12-24
 
 ### Changed

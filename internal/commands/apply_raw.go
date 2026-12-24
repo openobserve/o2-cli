@@ -63,6 +63,9 @@ func (p *planner) planTemplateRaw(doc manifestDoc) (*objectPlan, error) {
 }
 
 func (p *planner) planDestinationRaw(doc manifestDoc) (*objectPlan, error) {
+	if err := rawHeadersFromError(doc.raw); err != nil {
+		return nil, err
+	}
 	d, err := p.openRaw(doc, "name", true)
 	if err != nil {
 		return nil, err

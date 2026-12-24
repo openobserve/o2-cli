@@ -151,6 +151,18 @@ exports before sharing them. Apply keeps the server's value for those
 on update; put real values in the file before creating the destination
 elsewhere.
 
+A Destination's `headersFrom` values come only from Kubernetes Secret
+documents in the same files, in exactly the Destination's `metadata.namespace`
+(both left out also match) and labelled `openobserve.ai/destination-headers=true`;
+a missing Secret, key or label, a value under 8 bytes, multi-line or over
+8 KiB, no `type: http`, or a Destination with headersFrom that cannot be read,
+stops
+`apply` and `diff` before any request. Only `apply` and `diff` resolve
+headersFrom: `destination create|update` refuse such a file, raw JSON
+included, so convert it to a Destination CRD with its Secret documents and use
+`o2 apply -f hook.yaml --crd`. The server's value is never used in its place.
+The Secret file still holds the value, so keep it private.
+
 ## Composite alerts, SLOs and synthetic checks
 
 ```bash

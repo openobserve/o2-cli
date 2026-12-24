@@ -12,6 +12,11 @@ Manage OpenObserve destinations
 
 Create, update, delete, and query OpenObserve destinations.
 
+create and update do not resolve a Destination's headersFrom and refuse a file,
+CRD YAML or raw API JSON, that has it in any spelling, or that mentions it and
+has a document that does not parse; convert it to a Destination CRD with its
+Secret documents, and 'o2 apply -f FILE --crd' resolves it.
+
 ### Examples
 
 ```

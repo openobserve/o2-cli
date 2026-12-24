@@ -107,8 +107,8 @@ func newPlanner(ctx context.Context) (*planner, error) {
 	return &planner{ctx: ctx, client: newClient(prof).WithContext(ctx), prof: prof, orgs: map[string]string{}, orgErrs: map[string]error{}}, nil
 }
 
-// org resolves the organization of a document: --org, then the document's own, then the profile's
-func (p *planner) org(docOrg string) (string, error) {
+// orgName is the organization name a document goes to before it is resolved: --org, then the document's own, then the profile's
+func (p *planner) orgName(docOrg string) string {
 	name := p.prof.Organization
 	if docOrg != "" {
 		name = docOrg
@@ -116,6 +116,12 @@ func (p *planner) org(docOrg string) (string, error) {
 	if orgOverride != "" {
 		name = orgOverride
 	}
+	return name
+}
+
+// org resolves the organization of a document: --org, then the document's own, then the profile's
+func (p *planner) org(docOrg string) (string, error) {
+	name := p.orgName(docOrg)
 	if id, ok := p.orgs[name]; ok {
 		return id, nil
 	}
@@ -143,6 +149,9 @@ func runApply(files []string, crd, dryRun, yes bool) error {
 		return err
 	}
 	p.refs = refs
+	if err := p.checkDestinationTargets(docs); err != nil {
+		return err
+	}
 	guard := !dryRun && !yes
 	if guard {
 		if err := confirmOrgWide(p, docs); err != nil {
@@ -227,6 +236,9 @@ func runDiff(files []string, crd bool) (bool, error) {
 		return false, err
 	}
 	p.refs = refs
+	if err := p.checkDestinationTargets(docs); err != nil {
+		return false, err
+	}
 	changed, failed := false, 0
 	for _, doc := range docs {
 		plan, err := p.plan(doc)
@@ -259,6 +271,9 @@ func loadApplyDocs(files []string, crd bool) ([]manifestDoc, *manifestRefs, erro
 	}
 	refs, docs, err := collectRefs(docs)
 	if err != nil {
+		return nil, nil, err
+	}
+	if err := checkHeadersFrom(docs, refs); err != nil {
 		return nil, nil, err
 	}
 	docs, skipped := skipStatusPageDocs(docs)

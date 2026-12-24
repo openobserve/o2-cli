@@ -119,6 +119,10 @@ func (p *planner) planDestination(doc manifestDoc) (*objectPlan, error) {
 	if err := requireName(doc, name); err != nil {
 		return nil, err
 	}
+	resolved, err := resolveHeadersFrom(&obj.Spec, p.refs)
+	if err != nil {
+		return nil, err
+	}
 	org, err := p.org(obj.Spec.Org)
 	if err != nil {
 		return nil, err
@@ -127,7 +131,7 @@ func (p *planner) planDestination(doc manifestDoc) (*objectPlan, error) {
 	if err != nil {
 		return nil, err
 	}
-	plan := &objectPlan{label: "destination/" + name, prefix: "spec", create: func(ctx context.Context) error {
+	plan := &objectPlan{label: "destination/" + name, prefix: "spec", secrets: resolvedValues(resolved), create: func(ctx context.Context) error {
 		if path := placeholderPath(obj.Spec); path != "" {
 			return fmt.Errorf("spec.%s still holds %s; put the real value in the file", path, openobserve.SecretPlaceholder)
 		}
@@ -169,8 +173,18 @@ func (p *planner) planDestination(doc manifestDoc) (*objectPlan, error) {
 	secret := func(path []string) bool {
 		return secrets[strings.Join(path, ".")] || (len(path) > 0 && path[0] == "headers")
 	}
-	plan.secrets = specSecrets(secret, want, server)
-	plan.diffs, err = compareSpecs(want, server, compareRules{keepUnset: map[string]bool{"outputFormat": true, "metadata": true}, secret: secret})
+	plan.secrets = append(plan.secrets, specSecrets(secret, want, server)...)
+	// A resolved header is compared byte for byte and never shown, since the newline trim and reference display are for files.
+	exact := func(path []string) bool {
+		if len(path) != 2 || path[0] != "headers" {
+			return false
+		}
+		_, ok := resolved[path[1]]
+		return ok
+	}
+	plan.diffs, err = compareSpecs(want, server, compareRules{keepUnset: map[string]bool{"outputFormat": true, "metadata": true}, secret: secret,
+		exact: exact})
+	withholdResolved(plan.diffs, resolved)
 	return plan, err
 }
 

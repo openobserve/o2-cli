@@ -33,6 +33,8 @@ var syntheticServerKeys = map[string]bool{
 type manifestRefs struct {
 	alerts  map[string]map[string]o2types.OpenObserveAlertSpec
 	secrets map[string]map[string]map[string]string
+	// secretLabels are the labels of every Secret in secrets, by the same name and namespace
+	secretLabels map[string]map[string]map[string]string
 	// named holds every CRD document by kind name, metadata.name and namespace, for references such as patternRef and teamRef
 	named map[string]map[string]map[string]manifestDoc
 	// ns is the namespace of the document whose references are resolved, set by in
@@ -58,7 +60,7 @@ type specName struct {
 // collectRefs indexes the Alert and Secret documents and returns the documents without the Secrets, which are never applied
 func collectRefs(docs []manifestDoc) (*manifestRefs, []manifestDoc, error) {
 	refs := &manifestRefs{alerts: map[string]map[string]o2types.OpenObserveAlertSpec{}, secrets: map[string]map[string]map[string]string{},
-		named: map[string]map[string]map[string]manifestDoc{}, specNames: map[string][]specName{}}
+		secretLabels: map[string]map[string]map[string]string{}, named: map[string]map[string]map[string]manifestDoc{}, specNames: map[string][]specName{}}
 	var rest []manifestDoc
 	for _, doc := range docs {
 		if err := refs.index(doc); err != nil {
@@ -78,6 +80,10 @@ func collectRefs(docs []manifestDoc) (*manifestRefs, []manifestDoc, error) {
 				return nil, nil, fmt.Errorf("%s: Secret %s is in the files twice in namespace %q", doc.source, name, ns)
 			}
 			refs.secrets[name][ns] = values
+			if refs.secretLabels[name] == nil {
+				refs.secretLabels[name] = map[string]map[string]string{}
+			}
+			refs.secretLabels[name][ns] = secretDocLabels(doc)
 			continue
 		case kindOf("alert").kind:
 			if doc.crd {
