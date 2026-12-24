@@ -17,8 +17,8 @@ func findFolder(ctx context.Context, client *openobserve.Client, org, folderType
 	switch {
 	case idErr == nil && byID != nil:
 		return byID, nil
-	case errors.Is(idErr, errRepeatedCredentials):
-		// The folder may well exist under this ID, so its name is never tried in its place.
+	case errors.Is(idErr, errRepeatedCredentials), idErr != nil && openobserve.HTTPStatus(idErr)/100 != 4:
+		// The folder may well exist under this ID, so a failed or cut lookup never tries its name in its place.
 		return nil, fmt.Errorf("failed to look up %s folder '%s': %w", folderType, ref, idErr)
 	}
 	// An unknown ID can be refused rather than reported missing, so a by-ID error still falls through to the name.

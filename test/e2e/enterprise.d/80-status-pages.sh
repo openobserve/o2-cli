@@ -88,8 +88,11 @@ else
     sp_dom=""
     sp_code="$(sp_api POST "/api/default/status_pages/${sp_id}/domains" <(printf '{"domain": "%s"}' "$sp_host"))"
     [[ "$sp_code" == 2* ]] && sp_dom="$(jq -r '.id // empty' "${work}/sp.api" 2>/dev/null || true)"
-    if [[ "$sp_code" == 400 || "$sp_code" == 403 ]]; then
-      echo "skip    custom domains: the claim through the raw API answered HTTP ${sp_code} (custom domains off, or not Enterprise)"
+    # This fixture is Enterprise with ZO_STATUS_PAGE_DOMAIN_TLS set, so only the server's own "not enabled" answer skips.
+    if [[ "$sp_code" == 400 ]] && jq -se 'length == 1 and (.[0].message | type == "string" and test("^(validation: )?custom domains are not enabled on this installation\\.?$"; "i"))' "${work}/sp.api" >/dev/null 2>&1; then
+      echo "skip    custom domains: the claim through the raw API answered HTTP 400, custom domains not enabled on this installation"
+    elif [[ "$sp_code" == 400 || "$sp_code" == 403 ]]; then
+      bad "custom domain claim through the raw API: HTTP ${sp_code} on the Enterprise fixture, an unexpected edition or request refusal"
     elif [[ ! "$sp_dom" =~ ^[A-Za-z0-9_-]+$ ]]; then
       bad "custom domain claim through the raw API: HTTP ${sp_code}"
     else

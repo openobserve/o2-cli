@@ -345,7 +345,7 @@ func runDestinationUpdate(destName, file string) error {
 		return fail(fmt.Errorf("destination not found"), fmt.Sprintf("Destination '%s' not found in organization '%s'", destName, targetOrgName))
 	}
 	server := o2types.OpenObserveDestinationSpec{URL: existingDest.URL, Headers: existingDest.Headers, Metadata: existingDest.Metadata,
-		SNSTopicArn: existingDest.SNSTopicArn, AWSRegion: existingDest.AWSRegion}
+		SkipTLSVerify: existingDest.SkipTLSVerify, SNSTopicArn: existingDest.SNSTopicArn, AWSRegion: existingDest.AWSRegion}
 	if err := openobserve.KeepDestinationSecrets(&destData.Spec, server); err != nil {
 		return err
 	}

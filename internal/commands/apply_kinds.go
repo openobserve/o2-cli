@@ -400,7 +400,11 @@ func (p *planner) folderName(org, folderType, ref, known string) (string, error)
 		return "default", nil
 	}
 	folder, err := findFolder(p.ctx, p.client, org, folderType, ref)
-	if err != nil || folder == nil {
+	if err != nil {
+		// A failed lookup read as the reference itself would show a folder change that is not there.
+		return "", err
+	}
+	if folder == nil {
 		return ref, nil
 	}
 	return folder.Name, nil

@@ -37,7 +37,7 @@ echo "passed=${passed} failed=${failed}"
 `
 
 // hookStubs answer the requests and commands the status page hooks run, logging each one's arguments to ${STUB_STATE}/calls.
-// STUB_HTTP_CODE answers every request with that status, STUB_DOMAIN_CODE the claim; STUB_LIST_FAIL fails the claim list after
+// STUB_HTTP_CODE answers every request with that status, STUB_DOMAIN_CODE and STUB_DOMAIN_BODY the claim; STUB_LIST_FAIL fails the claim list after
 // the release, STUB_EXPORT_FAIL a plain export, and STUB_NO_RECORD_VALUE and STUB_EMPTY_VERIFY leave fields out of a claim.
 var hookStubs = map[string]string{
 	"curl": `#!/usr/bin/env bash
@@ -64,7 +64,8 @@ case "$method $url" in
     reply='{"id":"P1","visibility":0}' ;;
   "POST "*/domains)
     host="${data#*\"domain\": \"}"; printf '%s' "${host%%\"*}" >"${state}/host"
-    code="${STUB_DOMAIN_CODE:-$code}"; reply='{"id":"D1"}' ;;
+    code="${STUB_DOMAIN_CODE:-$code}"; reply='{"id":"D1"}'
+    [[ -n "${STUB_DOMAIN_BODY:-}" ]] && reply="$STUB_DOMAIN_BODY" ;;
   "DELETE "*/domains/D1) touch "${state}/released" ;;
   "DELETE "*/status_pages/P1) touch "${state}/deleted" ;;
 esac
@@ -292,9 +293,28 @@ func TestStatusPageHooksNeedTheClaimFields(t *testing.T) {
 			t.Errorf("%s must pass a complete claim:\n%s", hook, out)
 		}
 	}
-	out := runHook(t, hook, "STUB_DOMAIN_CODE=403").output
+}
+
+// #22: on the Enterprise fixture only the server's own "not enabled" answer skips the claim; an edition or other refusal fails.
+func TestStatusPageEnterpriseHookFailsAnUnexpectedClaimRefusal(t *testing.T) {
+	const hook = "enterprise.d/80-status-pages.sh"
+	for _, env := range [][]string{
+		{"STUB_DOMAIN_CODE=403", `STUB_DOMAIN_BODY={"code":403,"message":"Notices and Custom Domains require an enterprise license"}`},
+		{"STUB_DOMAIN_CODE=400", `STUB_DOMAIN_BODY={"code":400,"message":"custom domains requires OpenObserve Enterprise"}`},
+		{"STUB_DOMAIN_CODE=400", `STUB_DOMAIN_BODY={"code":400,"message":"bad request"}`},
+		{"STUB_DOMAIN_CODE=400", `STUB_DOMAIN_BODY={"code":400,"message":"custom domains requires OpenObserve Enterprise","detail":"custom domains are not enabled on this installation"}`},
+		{"STUB_DOMAIN_CODE=400", `STUB_DOMAIN_BODY={"code":400,"message":"Notices and Custom Domains require an enterprise license. Custom domains are not enabled on this installation."}`},
+		{"STUB_DOMAIN_CODE=400", `STUB_DOMAIN_BODY={"code":400,"message":"Notices and Custom Domains require an enterprise license"} {"code":400,"message":"custom domains are not enabled on this installation"}`},
+	} {
+		out := runHook(t, hook, env...).output
+		if strings.Contains(out, "skip    custom domains") || !strings.Contains(out, "FAIL    custom domain claim through the raw API") {
+			t.Errorf("%v must fail the claim, not skip it:\n%s", env, out)
+		}
+	}
+	out := runHook(t, hook, "STUB_DOMAIN_CODE=400",
+		`STUB_DOMAIN_BODY={"code":400,"message":"validation: custom domains are not enabled on this installation"}`).output
 	if !strings.Contains(out, "skip    custom domains") || !strings.Contains(out, "failed=0") {
-		t.Errorf("a server that refuses claims must skip them:\n%s", out)
+		t.Errorf("a server with custom domains not enabled must skip them:\n%s", out)
 	}
 }
 
