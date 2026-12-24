@@ -135,6 +135,62 @@ exported as they are and compared exactly.
 
 `o2 apply` keeps the server's value for a field that still holds the placeholder, so an exported file can be
 changed and applied back. Creating a destination from such a file is refused until the real value is in it.
+
+A `Destination` can take header values from Secrets with `spec.headersFrom` (o2-k8s-operator v2.3.0 and later), so
+the Destination's spec holds no token; the Secret document still does, so keep that file as private as the token.
+Only `o2 apply` and `o2 diff` resolve `headersFrom`. They read each value only from a Kubernetes `Secret` document in
+the same files, labelled `openobserve.ai/destination-headers=true` and in exactly the Destination's
+`metadata.namespace` (two documents that both leave it out match each other, and nothing else), as the operator
+requires. Every `data` and `stringData` value of a Secret document is used exactly as written and must be a YAML
+string: an unquoted `0123`, `1e3`, `true`, a date such as `2026-12-24`, or an empty value is refused, naming the Secret
+and key, so quote such a value. A key must be one Kubernetes stores as written: an unquoted `0123`, `1e3`, `on`,
+`yes` or `~` key is refused, since kubectl would store `83`, `1000`, `true`, `true` or nothing; a date-shaped key is
+kept, and a reference to it keeps its text too. A Secret's `metadata.name`, `metadata.namespace` and label values must be strings,
+its fields must be spelled exactly (`stringData`, not `stringdata`), and it may not use YAML merge keys (`<<`),
+anchors or aliases:
+
+```yaml
+apiVersion: v1
+kind: Secret
+metadata:
+  name: hook-auth
+  namespace: team
+  labels:
+    openobserve.ai/destination-headers: "true"
+stringData:
+  token: Bearer change-me
+---
+apiVersion: openobserve.ai/v1alpha1
+kind: Destination
+metadata:
+  name: hook
+  namespace: team
+spec:
+  name: hook
+  type: http
+  url: https://example.com/alerts
+  template: prebuilt_slack
+  headersFrom:
+    - name: Authorization
+      valueFrom: {name: hook-auth, key: token}
+```
+
+A missing Secret or key, a Secret without the label, a value that is shorter than 8 bytes, not UTF-8, holds a
+control character (CR, LF, tab), is longer than 8 KiB or holds `REDACTED_BY_O2_EXPORT`, or a Destination with
+`headersFrom` that cannot be read or spells `headersFrom`, `valueFrom`, `name`, `key` or its `metadata.namespace`
+any other way (another letter case, `headers_from`, `headers-from`), is refused before any request, and the whole
+`apply` or `diff` stops. Two Destination documents that write one server destination (same `spec.name`, and the same
+organization once names and identifiers are resolved) when either has `headersFrom` stop it before any write; that
+check may list the organizations. A `headersFrom` key anywhere but directly under `spec` is refused too, since it
+would be dropped; header names, `spec.metadata` keys, labels and annotations are the user's own and never taken for
+it. A raw API body with `headersFrom` is refused. `o2 destination create` and `update` refuse a file with
+`headersFrom` in any spelling (CRD YAML, short form or raw API JSON), or that mentions it and has a document that does
+not parse, before any request, and say to convert it to a Destination CRD with its Secret documents and run
+`o2 apply -f hook.yaml --crd`. `o2 delete destination -f hook.yaml` is
+unchanged. The server's current value is never used in its place. headersFrom needs `type: http`; a name may not repeat within `headersFrom`, nor be in both
+`headers` and `headersFrom`, in any letter case. `o2 diff` compares the resolved headers byte for byte and shows a
+changed one only as `differs (secret, not shown)`. `o2 export` is unchanged: header
+values are exported as `REDACTED_BY_O2_EXPORT` and no `headersFrom` is written.
 Objects no CRD can express, such as Slack app destinations, are skipped with a warning.
 
 Composite alerts are exported as `CompositeAlert`, their children named by alert ID (a comment gives each child's

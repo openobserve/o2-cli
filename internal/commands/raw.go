@@ -75,6 +75,11 @@ func startRawUpdate(ctx context.Context, file, name string, useFileOrg bool) (*r
 	if err != nil {
 		return nil, fail(err, err.Error())
 	}
+	return startRawUpdateOf(ctx, raw, name, useFileOrg)
+}
+
+// startRawUpdateOf is startRawUpdate for a body already read
+func startRawUpdateOf(ctx context.Context, raw []byte, name string, useFileOrg bool) (*rawUpdate, error) {
 	if name == "" {
 		name = rawField(raw, "name")
 	}
@@ -124,7 +129,14 @@ func runTemplateUpdateRaw(name, file string) error {
 func runDestinationUpdateRaw(name, file string) error {
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
-	u, err := startRawUpdate(ctx, file, name, true)
+	raw, err := readRawJSON(file)
+	if err != nil {
+		return fail(err, err.Error())
+	}
+	if err := writeHeadersFromJSONError(file, raw); err != nil {
+		return err
+	}
+	u, err := startRawUpdateOf(ctx, raw, name, true)
 	if err != nil {
 		return err
 	}

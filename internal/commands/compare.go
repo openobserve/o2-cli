@@ -39,6 +39,8 @@ type compareRules struct {
 	redacted *redactedPair
 	// nullSet compares a null the file sets with the whole server value, as the update sends it, instead of as a left-out field
 	nullSet bool
+	// exact is true for paths whose strings are compared byte for byte, without the trim of a final newline
+	exact func(path []string) bool
 }
 
 // forSet returns the rules for a value the file sets: under nullSet, a null drops the rules that skip left-out fields below it
@@ -82,7 +84,11 @@ func compareAt(path []string, file, server interface{}, rules compareRules, out 
 		}
 		return
 	}
-	if sameValue(file, server) {
+	if rules.exact != nil && rules.exact(path) {
+		if reflect.DeepEqual(file, server) {
+			return
+		}
+	} else if sameValue(file, server) {
 		return
 	}
 	*out = append(*out, shownDiff(path, file, server, rules))

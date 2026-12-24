@@ -40,9 +40,30 @@ and nothing is written for it; the other documents of the files are applied or
 compared, so a default export applies as a whole. Files that hold nothing else
 fail with "nothing to apply".
 Kubernetes Secret documents in the files are never applied: they only give the
-credentials a Synthetic's secretRef and valueFrom name. A Secret that is not
-in the files, or REDACTED_BY_O2_EXPORT, keeps the server's value on an update
+values a Synthetic's secretRef and valueFrom, an OncallTeam's emailFrom, and a
+Destination's headersFrom name. Each data and stringData value is used exactly as written and must be a
+YAML string: an unquoted 0123, 1e3, true, a date or an empty value is refused,
+so quote it, and so is a key Kubernetes would store differently, such as 0123,
+1e3, on or yes (a date-shaped key and references to it keep their text); names,
+namespaces and labels must be strings, and merge keys (<<) are refused. For a Synthetic, a Secret that is not in
+the files, or REDACTED_BY_O2_EXPORT, keeps the server's value on an update
 when the server returns it and the endpoint is the server's, and fails a create.
+A Destination's headersFrom takes each header value only from a Secret
+document in the files, in exactly the Destination's metadata.namespace and
+labelled openobserve.ai/destination-headers=true, as the operator requires. A
+missing Secret or key, a missing label, a value shorter than 8 bytes, not
+UTF-8, with a control character, longer than 8 KiB or holding
+REDACTED_BY_O2_EXPORT, a Destination with headersFrom that cannot be read or
+spells headersFrom, its fields or its metadata otherwise (headers_from,
+nameSpace), or has headersFrom anywhere but under spec, stops the whole run
+before any request, as does a raw API body with headersFrom. Header names,
+metadata keys, labels and annotations are the user's own and never taken for
+headersFrom. 'o2 destination create' and 'update' do not resolve headersFrom
+and refuse a file that has it. Two Destinations writing
+one server destination, by spec.name and resolved organization, when either
+has headersFrom, stop it before any write. The server's value is never used in
+its place. 'o2 diff' compares the resolved headers byte for byte and never
+shows them.
 
 --dry-run prints what would be created and updated, with the fields that would
 change (secret values hidden as in 'o2 diff'), and changes nothing. A failed

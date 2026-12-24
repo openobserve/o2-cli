@@ -20,7 +20,12 @@ func newDestinationCmd() *cobra.Command {
 		Use:     "destination",
 		Aliases: []string{"dest"},
 		Short:   "Manage OpenObserve destinations",
-		Long:    `Create, update, delete, and query OpenObserve destinations.`,
+		Long: `Create, update, delete, and query OpenObserve destinations.
+
+create and update do not resolve a Destination's headersFrom and refuse a file,
+CRD YAML or raw API JSON, that has it in any spelling, or that mentions it and
+has a document that does not parse; convert it to a Destination CRD with its
+Secret documents, and 'o2 apply -f FILE --crd' resolves it.`,
 		Example: `  o2 destination list                      # List all destinations
   o2 dest create -f destination.yaml       # Create from file
   o2 dest get my-destination               # Get specific destination
@@ -138,6 +143,9 @@ func runDestinationCreateRaw(file string) error {
 	if err != nil {
 		return fail(err, err.Error())
 	}
+	if err := writeHeadersFromJSONError(file, rawJSON); err != nil {
+		return err
+	}
 
 	var meta struct {
 		Name  string `json:"name"`
@@ -185,7 +193,7 @@ func runDestinationCreate(file string) error {
 		return err
 	}
 
-	destData, err := parseDestinationFile(file)
+	destData, err := parseDestinationFileForWrite(file)
 	if err != nil {
 		return fail(err, fmt.Sprintf("Failed to parse destination file: %v", err))
 	}
@@ -309,7 +317,7 @@ func runDestinationUpdate(destName, file string) error {
 		return err
 	}
 
-	destData, err := parseDestinationFile(file)
+	destData, err := parseDestinationFileForWrite(file)
 	if err != nil {
 		return fail(err, fmt.Sprintf("Failed to parse destination file: %v", err))
 	}
@@ -416,7 +424,24 @@ func parseDestinationFile(file string) (*o2types.OpenObserveDestination, error) 
 	if err != nil {
 		return nil, fmt.Errorf("failed to read file: %w", err)
 	}
+	return parseDestinationData(file, data)
+}
 
+// parseDestinationFileForWrite is parseDestinationFile for create and update, which refuse headersFrom in any spelling, since
+// only apply and diff resolve it; the file is read once
+func parseDestinationFileForWrite(file string) (*o2types.OpenObserveDestination, error) {
+	data, err := os.ReadFile(file)
+	if err != nil {
+		return nil, fmt.Errorf("failed to read file: %w", err)
+	}
+	if err := writeHeadersFromError(file, data); err != nil {
+		return nil, err
+	}
+	return parseDestinationData(file, data)
+}
+
+// parseDestinationData parses the destination file data read from file
+func parseDestinationData(file string, data []byte) (*o2types.OpenObserveDestination, error) {
 	// Try parsing as simple format first
 	var simpleDestination struct {
 		Name                string            `yaml:"name"`
