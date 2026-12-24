@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [2.3.0] - 2026-12-24
+
 ### Added
 
 - `o2 apply` and `o2 diff` resolve a Destination's `spec.headersFrom` from Kubernetes Secret documents in the same
@@ -39,8 +41,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
-- Builds against the o2-k8s-operator `feat/destination-headers-from` branch through `replace => ../o2-k8s-operator`
-  until operator v2.3.0 is tagged.
+- Requires `github.com/openobserve/o2-k8s-operator/v2` v2.3.0.
+- Date-shaped values in Synthetic and OncallTeam manifests (for example a Secret key `2026-12-24`) now keep their
+  text, as Kubernetes stores them, instead of being read as timestamps.
 
 ## [2.2.0] - 2026-12-24
 
@@ -655,7 +658,8 @@ source now lives in this repository.
 - The `--force` flag of `o2 function delete`, which the server ignored. A refused delete now
   lists the pipelines that use the function.
 
-[Unreleased]: https://github.com/openobserve/o2-cli/compare/v2.2.0...HEAD
+[Unreleased]: https://github.com/openobserve/o2-cli/compare/v2.3.0...HEAD
+[2.3.0]: https://github.com/openobserve/o2-cli/releases/tag/v2.3.0
 [2.2.0]: https://github.com/openobserve/o2-cli/releases/tag/v2.2.0
 [2.1.1]: https://github.com/openobserve/o2-cli/releases/tag/v2.1.1
 [2.0.0]: https://github.com/openobserve/o2-cli/releases/tag/v2.0.0
