@@ -7,10 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [2.2.0] - 2026-12-24
+
 ### Changed
 
-- Requires `github.com/openobserve/o2-k8s-operator/v2` v2.2.0; until it is tagged, `go.mod` replaces it with a local
-  checkout.
+- Requires `github.com/openobserve/o2-k8s-operator/v2` v2.2.0.
 - The local Enterprise e2e hook fails when a custom domain claim is refused by edition, or with any HTTP 400 or 403
   other than a reply whose whole `message` is the server's "custom domains are not enabled on this installation"; only
   that answer skips the claim checks.
@@ -619,6 +620,7 @@ source now lives in this repository.
 - The `--force` flag of `o2 function delete`, which the server ignored. A refused delete now
   lists the pipelines that use the function.
 
-[Unreleased]: https://github.com/openobserve/o2-cli/compare/v2.1.1...HEAD
+[Unreleased]: https://github.com/openobserve/o2-cli/compare/v2.2.0...HEAD
+[2.2.0]: https://github.com/openobserve/o2-cli/releases/tag/v2.2.0
 [2.1.1]: https://github.com/openobserve/o2-cli/releases/tag/v2.1.1
 [2.0.0]: https://github.com/openobserve/o2-cli/releases/tag/v2.0.0
