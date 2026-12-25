@@ -5,6 +5,8 @@ import (
 	"net/http"
 	"strings"
 	"testing"
+
+	o2plan "github.com/openobserve/o2-k8s-operator/v2/pkg/plan"
 )
 
 func TestApplyRawDashboardStaysInFileFolder(t *testing.T) {
@@ -81,11 +83,11 @@ func TestRawDiffComparesAnExplicitNull(t *testing.T) {
 		if err := json.Unmarshal([]byte(c.file), &body); err != nil {
 			t.Fatal(err)
 		}
-		if d := rawDiffs(body, stored, nil, nil); len(d) != c.want {
+		if d := o2plan.RawDiffs(body, stored, nil, nil); len(d) != c.want {
 			t.Errorf("%s against map_view {zoom: 10}: want %d differences, got %+v", c.file, c.want, d)
 		}
 	}
-	if d := rawDiffs(map[string]interface{}{"m": nil}, map[string]interface{}{"m": map[string]interface{}{"zoom": 0.0}}, nil, nil); len(d) != 0 {
+	if d := o2plan.RawDiffs(map[string]interface{}{"m": nil}, map[string]interface{}{"m": map[string]interface{}{"zoom": 0.0}}, nil, nil); len(d) != 0 {
 		t.Errorf("a null equals an object of zero values, as a left-out field does: %+v", d)
 	}
 

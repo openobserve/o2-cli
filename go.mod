@@ -6,7 +6,7 @@ toolchain go1.26.12
 
 require (
 	github.com/go-logr/logr v1.4.4
-	github.com/openobserve/o2-k8s-operator/v2 v2.3.0
+	github.com/openobserve/o2-k8s-operator/v2 v2.4.0
 	github.com/spf13/cobra v1.10.2
 	github.com/spf13/pflag v1.0.10
 	github.com/spf13/viper v1.21.0

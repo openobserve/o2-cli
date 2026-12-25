@@ -13,6 +13,7 @@ import (
 	"github.com/openobserve/o2-cli/v2/internal/output"
 	o2types "github.com/openobserve/o2-k8s-operator/v2/api/v1"
 	"github.com/openobserve/o2-k8s-operator/v2/pkg/openobserve"
+	o2plan "github.com/openobserve/o2-k8s-operator/v2/pkg/plan"
 	"github.com/spf13/cobra"
 )
 
@@ -434,7 +435,7 @@ func runSyntheticMove(ref, folder, toFolder string) error {
 	if err != nil {
 		return err
 	}
-	if sameFolderID(item.FolderID, to) {
+	if o2plan.SameFolderID(item.FolderID, to) {
 		output.PrintInfo(fmt.Sprintf("Synthetic '%s' is already in folder '%s'", item.Name, toFolder))
 		return nil
 	}

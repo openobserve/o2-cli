@@ -427,20 +427,6 @@ func resolvedValues(resolved map[string]string) []string {
 	return out
 }
 
-// withholdResolved hides both sides of every header difference whose name, in any letter case, headersFrom resolved
-func withholdResolved(diffs []fieldDiff, resolved map[string]string) {
-	for i, d := range diffs {
-		if len(d.path) < 2 || d.path[0] != "headers" {
-			continue
-		}
-		for name := range resolved {
-			if strings.EqualFold(name, d.path[1]) {
-				diffs[i] = fieldDiff{path: d.path, secret: true}
-			}
-		}
-	}
-}
-
 // secretDocLabels is a Secret document's metadata.labels
 func secretDocLabels(doc manifestDoc) map[string]string {
 	var obj struct {

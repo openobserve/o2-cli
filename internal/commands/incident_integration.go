@@ -13,6 +13,7 @@ import (
 	"github.com/openobserve/o2-cli/v2/internal/output"
 	o2types "github.com/openobserve/o2-k8s-operator/v2/api/v1"
 	"github.com/openobserve/o2-k8s-operator/v2/pkg/openobserve"
+	o2plan "github.com/openobserve/o2-k8s-operator/v2/pkg/plan"
 	"github.com/spf13/cobra"
 )
 
@@ -25,8 +26,9 @@ const eventsPathToken = "<token>"
 var _ = registerCommand("", newIncidentIntegrationCmd)
 
 var _ = registerCRDKind(crdKind{kind: "IncidentIntegration", name: "incident-integration", plural: "incident-integrations", order: 570,
-	collect: func(e *exporter) ([]exportedObject, error) { return e.incidentIntegrations("") },
-	plan:    (*planner).planIncidentIntegration})
+	collect:      func(e *exporter) ([]exportedObject, error) { return e.incidentIntegrations("") },
+	plan:         (*planner).planIncidentIntegration,
+	dryRunUnread: "matching it by name needs the integration list, which creates the organization's built-in default integration when it has none"})
 
 func newIncidentIntegrationCmd() *cobra.Command {
 	cmd := &cobra.Command{
@@ -502,18 +504,13 @@ func (p *planner) planIncidentIntegration(doc manifestDoc) (*objectPlan, error) 
 	}
 	plan.exists = true
 	plan.label += " (" + current.ID + ")"
-	stored, _ := openobserve.IncidentIntegrationSpecFromServer(*current)
-	want := spec
-	want.SourceType = orDefaultString(spec.SourceType, "auto")
-	want.Enabled = &enabled
-	want.TokenSecretRef, want.RotateToken = nil, 0
-	plan.diffs, err = compareSpecs(want, stored, compareRules{})
+	plan.diffs, err = o2plan.IncidentIntegration(spec, *current)
 	if err != nil {
 		return nil, err
 	}
 	for _, d := range plan.diffs {
-		if d.path[0] == "sourceType" || d.path[0] == "config" {
-			return nil, fmt.Errorf("incident integration '%s': spec.%s cannot change after the create; delete and recreate it", spec.Name, d.path[0])
+		if d.Path[0] == "sourceType" || d.Path[0] == "config" {
+			return nil, fmt.Errorf("incident integration '%s': spec.%s cannot change after the create; delete and recreate it", spec.Name, d.Path[0])
 		}
 	}
 	id := current.ID

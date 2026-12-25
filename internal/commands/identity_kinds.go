@@ -11,6 +11,7 @@ import (
 	"github.com/openobserve/o2-cli/v2/internal/output"
 	o2types "github.com/openobserve/o2-k8s-operator/v2/api/v1"
 	"github.com/openobserve/o2-k8s-operator/v2/pkg/openobserve"
+	o2plan "github.com/openobserve/o2-k8s-operator/v2/pkg/plan"
 )
 
 var _ = registerCRDKind(crdKind{kind: "IngestionToken", name: "ingestion-token", plural: "ingestion-tokens", order: 120, orgWide: true,
@@ -180,14 +181,12 @@ func (p *planner) planIngestionToken(doc manifestDoc) (*objectPlan, error) {
 		return plan, err
 	}
 	plan.exists = true
-	stored, _ := openobserve.IngestionTokenSpecFromServer(*current)
-	want := o2types.OpenObserveIngestionTokenSpec{Name: spec.Name, Description: spec.Description, Enabled: &enabled}
-	plan.diffs, err = compareSpecs(want, stored, compareRules{keepUnset: map[string]bool{"description": true}})
+	plan.diffs, err = o2plan.IngestionToken(spec, *current)
 	if err != nil {
 		return nil, err
 	}
 	for _, d := range plan.diffs {
-		if d.path[0] == "description" {
+		if d.Path[0] == "description" {
 			return nil, fmt.Errorf("ingestion token '%s': spec.description cannot change after the create", spec.Name)
 		}
 	}
@@ -242,11 +241,10 @@ func (p *planner) planServiceAccount(doc manifestDoc) (*objectPlan, error) {
 			return nil, err
 		}
 	}
-	have, _ := openobserve.ServiceAccountSpecFromServer(*current, stored)
-	want := o2types.OpenObserveServiceAccountSpec{Email: email, FirstName: spec.FirstName, LastName: spec.LastName, CustomRoles: sortedCopy(spec.CustomRoles)}
-	if plan.diffs, err = compareSpecs(want, have, compareRules{}); err != nil {
+	if plan.diffs, err = o2plan.ServiceAccount(spec, *current, stored); err != nil {
 		return nil, err
 	}
+	have, _ := openobserve.ServiceAccountSpecFromServer(*current, stored)
 	names := current.FirstName != spec.FirstName || current.LastName != spec.LastName
 	plan.update = func(ctx context.Context) error {
 		if err := refuseSelf(); err != nil {
@@ -257,7 +255,7 @@ func (p *planner) planServiceAccount(doc manifestDoc) (*objectPlan, error) {
 				return err
 			}
 		}
-		if len(spec.CustomRoles) > 0 && strings.Join(want.CustomRoles, ",") != strings.Join(have.CustomRoles, ",") {
+		if len(spec.CustomRoles) > 0 && strings.Join(o2plan.SortedCopy(spec.CustomRoles), ",") != strings.Join(have.CustomRoles, ",") {
 			return p.client.SetServiceAccountCustomRoles(ctx, org, email, spec.CustomRoles)
 		}
 		return nil
@@ -316,13 +314,7 @@ func (p *planner) planRole(doc manifestDoc) (*objectPlan, error) {
 		}
 		u.AddUsers, u.RemoveUsers = openobserve.DiffFGAEmails(users, *spec.Users)
 	}
-	have := openobserve.RoleSpecFromServer(spec.Name, org, current, users)
-	want := openobserve.RoleSpecFromServer(spec.Name, org, desired, nil)
-	want.Users, have.Users = lowerSorted(spec.Users), lowerSorted(have.Users)
-	if spec.Users == nil {
-		have.Users = nil
-	}
-	if plan.diffs, err = compareSpecs(want, have, compareRules{}); err != nil {
+	if plan.diffs, err = o2plan.Role(spec, org, desired, current, users); err != nil {
 		return nil, err
 	}
 	plan.update = func(ctx context.Context) error { return p.client.UpdateFGARole(ctx, org, spec.Name, u) }
@@ -369,12 +361,7 @@ func (p *planner) planGroup(doc manifestDoc) (*objectPlan, error) {
 	if spec.Users != nil {
 		u.AddUsers, u.RemoveUsers = openobserve.DiffFGAEmails(current.Users, *spec.Users)
 	}
-	have := openobserve.GroupSpecFromServer(*current)
-	want := o2types.OpenObserveGroupSpec{Name: spec.Name, Roles: roles, Users: lowerSorted(spec.Users)}
-	if spec.Users == nil {
-		have.Users = nil
-	}
-	if plan.diffs, err = compareSpecs(want, have, compareRules{}); err != nil {
+	if plan.diffs, err = o2plan.Group(spec, roles, *current); err != nil {
 		return nil, err
 	}
 	plan.update = func(ctx context.Context) error { return p.client.UpdateFGAGroup(ctx, org, spec.Name, u) }
@@ -398,24 +385,4 @@ func (p *planner) groupRoles(spec o2types.OpenObserveGroupSpec) ([]string, error
 	out := addedMissing(nil, roles)
 	sort.Strings(out)
 	return out, nil
-}
-
-// lowerSorted is a member list in the lowercase form OpenObserve keeps, sorted; nil stays nil
-func lowerSorted(in *[]string) *[]string {
-	if in == nil {
-		return nil
-	}
-	out := lowerAll(*in)
-	sort.Strings(out)
-	return &out
-}
-
-// sortedCopy is a sorted copy of in; nil and empty stay nil
-func sortedCopy(in []string) []string {
-	if len(in) == 0 {
-		return nil
-	}
-	out := append([]string(nil), in...)
-	sort.Strings(out)
-	return out
 }

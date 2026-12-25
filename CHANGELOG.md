@@ -7,6 +7,29 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [2.4.0] - 2026-12-25
+
+### Added
+
+- `o2 apply` honours `spec.managementPolicy: DryRun` on every CRD kind it applies: it prints that document's plan, as
+  `--dry-run` does, marked `managementPolicy DryRun, nothing written`, and writes nothing for it, while the other
+  documents are applied. A DryRun org-wide document needs no `--yes`, and a DryRun Destination never counts as a
+  second writer of a destination with headersFrom. A DryRun IncidentIntegration is reported as not compared and never
+  read, since the integration list it is matched through creates the organization's default integration. StatusPage
+  and StatusPageDomain documents are still skipped, whatever their policy. `managementPolicy` is never compared or
+  sent. A value the kind does not take (anything but `Enforce` and `DryRun`, plus `Observe` on the four organization
+  singletons), a null, empty or non-string value, a key that is `managementPolicy` up to letter case, separators,
+  spaces or one typo (`managementpolicy`, `management_policy`, `management policy`, `managmentPolicy`, or under `Spec`),
+  or a `managementPolicy` outside `spec` stops the run before any request; leave the key out for `Enforce`. The plan
+  `o2 apply` prints is the same one `o2 diff` shows; the operator's `status.plannedChanges` is a best-effort prediction,
+  and DryRun's guarantee is that nothing is written. `o2 diff` and `o2 export` are unchanged.
+
+### Changed
+
+- The field comparison and redaction behind `o2 diff` and `o2 apply` moved to the operator's `pkg/plan` package, so
+  the operator's DryRun `status.plannedChanges` and the CLI show the same differences; the output is unchanged.
+- Builds against o2-k8s-operator v2.4.0 (replace until the release).
+
 ## [2.3.0] - 2026-12-24
 
 ### Added

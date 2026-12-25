@@ -9,33 +9,8 @@ import (
 
 	o2types "github.com/openobserve/o2-k8s-operator/v2/api/v1"
 	"github.com/openobserve/o2-k8s-operator/v2/pkg/openobserve"
+	o2plan "github.com/openobserve/o2-k8s-operator/v2/pkg/plan"
 )
-
-// crdIgnored are spec fields that say where an object goes, not what it is, so they are never compared
-var crdIgnored = map[string]bool{"configRef": true, "org": true, "folderId": true, "deduplication": true, "test": true, "adopt": true}
-
-// alertKeepUnset are the Alert spec fields an update leaves as stored when the file does not set them
-var alertKeepUnset = map[string]bool{
-	"template": true, "pendingPeriodSec": true, "notifyOnRecovery": true, "recoveryDestinations": true,
-	"keepFiringFor": true, "suppressRepeats": true, "warningDestinations": true, "runbookUrl": true, "priority": true,
-	"tags": true, "createsIncident": true, "workflows": true, "oncallTeam": true,
-	"queryCondition.promqlWarningValue": true, "queryCondition.promqlRuleMode": true,
-	"queryCondition.promqlMultiAlert": true, "queryCondition.sloCondition": true,
-	"queryCondition.aggregation.warningValue": true, "queryCondition.aggregation.multiAlert": true,
-	"triggerCondition.warningThreshold": true, "triggerCondition.notifyOnWarning": true,
-}
-
-// alertServerKeys are raw alert fields the server maintains, or that say where the alert lives
-var alertServerKeys = map[string]bool{
-	"id": true, "owner": true, "last_triggered_at": true, "last_satisfied_at": true, "updated_at": true,
-	"last_edited_by": true, "folder_id": true, "org_id": true,
-}
-
-// pipelineServerKeys are raw pipeline fields the server maintains
-var pipelineServerKeys = map[string]bool{"id": true, "pipeline_id": true, "version": true, "org": true, "paused_at": true, "last_error": true, "updated_at": true}
-
-// everyField makes every field the file leaves out uncompared, for raw API files
-func everyField([]string) bool { return true }
 
 // decodeCRD reads a CRD document into obj
 func decodeCRD(doc manifestDoc, obj interface{}) error {
@@ -43,27 +18,6 @@ func decodeCRD(doc manifestDoc, obj interface{}) error {
 		return fmt.Errorf("not a valid %s: %w", doc.kind.kind, err)
 	}
 	return nil
-}
-
-// compareSpecs compares a file's spec with the server's, both as plain JSON
-func compareSpecs(file, server interface{}, rules compareRules) ([]fieldDiff, error) {
-	f, err := toGeneric(file)
-	if err != nil {
-		return nil, err
-	}
-	s, err := toGeneric(server)
-	if err != nil {
-		return nil, err
-	}
-	ignore := map[string]bool{}
-	for k := range crdIgnored {
-		ignore[k] = true
-	}
-	for k := range rules.ignore {
-		ignore[k] = true
-	}
-	rules.ignore = ignore
-	return compareValues(f, s, rules), nil
 }
 
 // requireName fails for a document that names no object
@@ -101,12 +55,7 @@ func (p *planner) planTemplate(doc manifestDoc) (*objectPlan, error) {
 	}
 	plan.exists = true
 	plan.update = func(ctx context.Context) error { return p.client.UpdateAlertTemplate(ctx, org, name, &obj) }
-	want := obj.Spec
-	// Only email templates have a title; the server stores none for the others.
-	if want.Type != "email" {
-		want.Title = ""
-	}
-	plan.diffs, err = compareSpecs(want, openobserve.TemplateSpecFromServer(found), compareRules{keepUnset: map[string]bool{"kind": true}})
+	plan.diffs, err = o2plan.Template(obj.Spec, found)
 	return plan, err
 }
 
@@ -146,7 +95,7 @@ func (p *planner) planDestination(doc manifestDoc) (*objectPlan, error) {
 	if found == nil {
 		return plan, nil
 	}
-	server, serverNotes, err := openobserve.DestinationSpecFromServer(found.body, found.pipeline)
+	server, _, err := openobserve.DestinationSpecFromServer(found.body, found.pipeline)
 	if err != nil {
 		return nil, err
 	}
@@ -157,69 +106,9 @@ func (p *planner) planDestination(doc manifestDoc) (*objectPlan, error) {
 		}
 		return p.client.UpdateDestination(ctx, org, name, &obj)
 	}
-	want := obj.Spec
-	if want.Type == "" || want.Type == "http" {
-		want.Method = strings.ToLower(want.Method)
-		if want.Method == "" {
-			want.Method = "post"
-		}
-	}
-	secrets := secretPaths(serverNotes)
-	if _, fileNotes, err := openobserve.DestinationSpecFromServer(destinationAsStored(want), found.pipeline); err == nil {
-		for k := range secretPaths(fileNotes) {
-			secrets[k] = true
-		}
-	}
-	secret := func(path []string) bool {
-		return secrets[strings.Join(path, ".")] || (len(path) > 0 && path[0] == "headers")
-	}
-	plan.secrets = append(plan.secrets, specSecrets(secret, want, server)...)
-	// A resolved header is compared byte for byte and never shown, since the newline trim and reference display are for files.
-	exact := func(path []string) bool {
-		if len(path) != 2 || path[0] != "headers" {
-			return false
-		}
-		_, ok := resolved[path[1]]
-		return ok
-	}
-	plan.diffs, err = compareSpecs(want, server, compareRules{keepUnset: map[string]bool{"outputFormat": true, "metadata": true}, secret: secret,
-		exact: exact})
-	withholdResolved(plan.diffs, resolved)
+	diffs, secrets, err := o2plan.Destination(obj.Spec, found.body, found.pipeline, resolved)
+	plan.diffs, plan.secrets = diffs, append(plan.secrets, secrets...)
 	return plan, err
-}
-
-// specSecrets lists the credential strings of specs under the secret rule, for removal from error messages
-func specSecrets(secret func([]string) bool, specs ...interface{}) []string {
-	var out []string
-	for _, spec := range specs {
-		if v, err := toGeneric(spec); err == nil {
-			out = append(out, secretStrings(v, nil, secret)...)
-		}
-	}
-	return out
-}
-
-// destinationAsStored puts the secret-bearing fields of a spec in the server's form, to find which are secret
-func destinationAsStored(spec o2types.OpenObserveDestinationSpec) map[string]interface{} {
-	headers := map[string]interface{}{}
-	for k, v := range spec.Headers {
-		headers[k] = v
-	}
-	meta := map[string]interface{}{}
-	for k, v := range spec.Metadata {
-		meta[k] = v
-	}
-	return map[string]interface{}{"name": spec.Name, "type": spec.Type, "url": spec.URL, "headers": headers, "metadata": meta}
-}
-
-func secretPaths(notes []openobserve.ExportNote) map[string]bool {
-	out := map[string]bool{}
-	for _, n := range notes {
-		if n.Secret {
-			out[strings.Join(n.Path, ".")] = true
-		}
-	}
-	return out
 }
 
 // placeholderPath names the first field of spec that still holds the export placeholder, or ""
@@ -266,7 +155,7 @@ func (p *planner) planFunction(doc manifestDoc) (*objectPlan, error) {
 	}
 	plan.exists = true
 	plan.update = func(ctx context.Context) error { return p.client.UpdateFunction(ctx, org, name, &obj) }
-	plan.diffs, err = compareSpecs(obj.Spec, openobserve.FunctionSpecFromServer(found), compareRules{})
+	plan.diffs, err = o2plan.Function(obj.Spec, found)
 	return plan, err
 }
 
@@ -302,7 +191,7 @@ func (p *planner) planFolder(doc manifestDoc) (*objectPlan, error) {
 		_, err := p.client.SaveFolder(ctx, org, spec.Type, found.FolderID, spec.Name, spec.Description, spec.Icon)
 		return err
 	}
-	plan.diffs, err = compareSpecs(spec, openobserve.FolderSpecFromServer(*found, spec.Type), compareRules{keepUnset: map[string]bool{"icon": true}})
+	plan.diffs, err = o2plan.Folder(spec, *found)
 	return plan, err
 }
 
@@ -346,25 +235,11 @@ func (p *planner) planAlert(doc manifestDoc) (*objectPlan, error) {
 	if err != nil {
 		return nil, err
 	}
-	server, _, err := openobserve.AlertSpecFromServer(stored, serverFolder)
+	wantFolder, err := p.folderName(org, "alerts", folderRef, "")
 	if err != nil {
 		return nil, err
 	}
-	want, err := openobserve.CanonicalAlertSpec(obj.Spec)
-	if err != nil {
-		return nil, err
-	}
-	if want.FolderName, err = p.folderName(org, "alerts", folderRef, ""); err != nil {
-		return nil, err
-	}
-	server.FolderName = folderOrDefault(server.FolderName)
-	keep := map[string]bool{}
-	for k := range alertKeepUnset {
-		keep[k] = true
-	}
-	// The server derives a SQL alert's aggregation from the query and an update keeps it.
-	keep["queryCondition.aggregation"] = want.QueryCondition.Type == "sql"
-	plan.diffs, err = compareSpecs(want, server, compareRules{keepUnset: keep})
+	plan.diffs, err = o2plan.Alert(obj.Spec, stored, serverFolder, wantFolder)
 	return plan, err
 }
 
@@ -442,13 +317,6 @@ func (p *planner) repeatsName(kind, name, org string) bool {
 	return n > 1
 }
 
-func folderOrDefault(name string) string {
-	if name == "" {
-		return "default"
-	}
-	return name
-}
-
 func (p *planner) planPipeline(doc manifestDoc) (*objectPlan, error) {
 	var obj o2types.OpenObservePipeline
 	if err := decodeCRD(doc, &obj); err != nil {
@@ -481,10 +349,6 @@ func (p *planner) planPipeline(doc manifestDoc) (*objectPlan, error) {
 	if found == nil {
 		return plan, nil
 	}
-	server, _, err := openobserve.PipelineSpecFromServer(found)
-	if err != nil {
-		return nil, err
-	}
 	id, version := pipelineIDAndVersion(found)
 	plan.exists = true
 	plan.update = func(ctx context.Context) error {
@@ -493,17 +357,9 @@ func (p *planner) planPipeline(doc manifestDoc) (*objectPlan, error) {
 		}
 		return p.client.UpdatePipeline(ctx, org, id, version, &obj)
 	}
-	want, err := openobserve.PipelineComparable(obj.Spec)
-	if err != nil {
+	if plan.diffs, err = o2plan.Pipeline(obj.Spec, found); err != nil {
 		return nil, err
 	}
-	have, err := openobserve.PipelineComparable(server)
-	if err != nil {
-		return nil, err
-	}
-	plan.diffs = compareValues(want, have, compareRules{partial: func(path []string) bool {
-		return (len(path) >= 3 && path[0] == "nodes") || (len(path) >= 2 && path[0] == "query")
-	}})
 	return plan, nil
 }
 
@@ -533,7 +389,7 @@ func (p *planner) planDashboard(doc manifestDoc) (*objectPlan, error) {
 	if err != nil {
 		return nil, err
 	}
-	folderRef := folderOrDefault(obj.Spec.FolderName)
+	folderRef := o2plan.FolderOrDefault(obj.Spec.FolderName)
 	plan := &objectPlan{label: "dashboard/" + title, prefix: "spec", create: func(ctx context.Context) error {
 		folderID, err := ensureFolderID(ctx, p.client, org, "dashboards", folderRef)
 		if err != nil {
@@ -564,7 +420,7 @@ func (p *planner) planDashboard(doc manifestDoc) (*objectPlan, error) {
 	if err != nil || dash == nil {
 		return nil, fmt.Errorf("failed to read dashboard %s: %v", matches[0].DashboardID, err)
 	}
-	server, err := openobserve.DashboardSpecFromServer(dash, folder.Name)
+	diffs, err := o2plan.Dashboard(obj.Spec, dash, folder.Name)
 	if err != nil {
 		return nil, err
 	}
@@ -573,28 +429,8 @@ func (p *planner) planDashboard(doc manifestDoc) (*objectPlan, error) {
 	plan.update = func(ctx context.Context) error {
 		return p.client.UpdateDashboard(ctx, org, matches[0].DashboardID, folder.FolderID, hash, &obj)
 	}
-	want := obj.Spec
-	want.FolderName = folder.Name
-	server.FolderName = folder.Name
-	plan.diffs, err = compareSpecs(dashboardComparable(want), dashboardComparable(server), compareRules{
-		partial: func(path []string) bool { return len(path) >= 2 && path[0] == "dashboard" }, nullSet: true,
-	})
-	return plan, err
-}
-
-// dashboardComparable is a dashboard spec with its dashboard JSON as an object, without the fields the server keeps
-func dashboardComparable(spec o2types.OpenObserveDashboardSpec) map[string]interface{} {
-	body := map[string]interface{}{}
-	_ = json.Unmarshal(spec.Dashboard.Raw, &body)
-	description := spec.Description
-	// The operator sends the dashboard JSON's own description when the spec has none.
-	if d, ok := body["description"].(string); ok && description == "" {
-		description = d
-	}
-	for _, k := range openobserve.DashboardServerKeys() {
-		delete(body, k)
-	}
-	return map[string]interface{}{"title": spec.Title, "description": description, "folderName": spec.FolderName, "dashboard": body}
+	plan.diffs = diffs
+	return plan, nil
 }
 
 // isRefused reports a 403, which Enterprise and Cloud answer for an object that does not exist as well

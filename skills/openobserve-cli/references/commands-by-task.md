@@ -311,5 +311,9 @@ o2 export --kind org-settings,alert-calibration-config,fleet-settings,fleet-conf
 
 The org kinds are exported only when `--kind` names them, singletons with
 `managementPolicy: Observe`, and `o2 apply` writes them only with `--yes` and
-`Enforce` (or no policy, which means `Enforce`); any other spelling is refused.
+`Enforce` (or no policy, which means `Enforce`); `DryRun` only previews, and any
+other spelling is refused. On every CRD kind `o2 apply` applies,
+`managementPolicy: DryRun` makes it print the document's plan and write nothing
+for it (no `--yes` needed); a DryRun IncidentIntegration is not read at all, and
+status pages stay skipped. `o2 diff` ignores the field.
 

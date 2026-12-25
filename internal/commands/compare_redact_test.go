@@ -5,13 +5,15 @@ import (
 	"net/http"
 	"strings"
 	"testing"
+
+	o2plan "github.com/openobserve/o2-k8s-operator/v2/pkg/plan"
 )
 
 // diffLines renders diffs as apply and diff print them
-func diffLines(diffs []fieldDiff) string {
+func diffLines(diffs []o2plan.Diff) string {
 	var b strings.Builder
 	for _, d := range diffs {
-		b.WriteString(formatDiff("spec", d) + "\n")
+		b.WriteString(o2plan.FormatDiff("spec", d) + "\n")
 	}
 	return b.String()
 }
@@ -27,83 +29,15 @@ func leaked(out string, secrets ...string) []string {
 	return found
 }
 
-func generic(t *testing.T, text string) map[string]interface{} {
-	t.Helper()
-	out := map[string]interface{}{}
-	if err := json.Unmarshal([]byte(text), &out); err != nil {
-		t.Fatal(err)
-	}
-	return out
-}
-
-func TestDiffNeverShowsCredentialsInsideChangedArrays(t *testing.T) {
-	for _, tc := range []struct {
-		name         string
-		server, file string
-		rules        compareRules
-		secrets      []string
-		shown        []string
-	}{
-		{
-			name:    "array addition",
-			server:  `{"nodes":[{"name":"a"}]}`,
-			file:    `{"nodes":[{"name":"a"},{"name":"b","config":{"password":"F1LEPASS","api_token":"F1LETOKEN"}}]}`,
-			secrets: []string{"F1LEPASS", "F1LETOKEN"},
-			shown:   []string{`"name":"b"`, "REDACTED_BY_O2_EXPORT"},
-		},
-		{
-			name:    "array removal",
-			server:  `{"nodes":[{"name":"a"},{"name":"gone","auth":{"token":"SRVT0KEN","client_secret":"SRVCS"}}]}`,
-			file:    `{"nodes":[{"name":"a"}]}`,
-			secrets: []string{"SRVT0KEN", "SRVCS"},
-			shown:   []string{`"name":"gone"`},
-		},
-		{
-			name:    "length change with nested credentials",
-			server:  `{"config":{"steps":[{"action":"type","password":"STEPPASS1"}]}}`,
-			file:    `{"config":{"steps":[{"action":"type","password":"STEPPASS1"},{"action":"click","secret":"STEPSECRET2"}]}}`,
-			rules:   compareRules{partial: everyField, secret: syntheticSecretPath},
-			secrets: []string{"STEPPASS1", "STEPSECRET2"},
-			shown:   []string{`"action":"click"`},
-		},
-		{
-			name:    "maps inside arrays",
-			server:  `{"endpoints":[{"headers":{"Accept":"json","X-Api":"HDRVALUE"},"url":"https://bob:URLPASS@h.io/x?token=QT0KEN"}]}`,
-			file:    `{"endpoints":{"url":"https://h.io/y"}}`,
-			secrets: []string{"URLPASS", "QT0KEN", "HDRVALUE"},
-			shown:   []string{`"Accept":"json"`, "@h.io/x", "h.io/y"},
-		},
-		{
-			name:    "same-length list under a credential key",
-			server:  `{"exporter":{"passwords":["P1","SRVP2"]}}`,
-			file:    `{"exporter":{"passwords":["P1","F1LEP2"]}}`,
-			secrets: []string{"SRVP2", "F1LEP2"},
-			shown:   []string{"spec.exporter.passwords.1: differs (secret, not shown)"},
-		},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			out := diffLines(compareValues(generic(t, tc.file), generic(t, tc.server), tc.rules))
-			if found := leaked(out, tc.secrets...); len(found) > 0 {
-				t.Fatalf("diff shows %v:\n%s", found, out)
-			}
-			for _, s := range tc.shown {
-				if !strings.Contains(out, s) {
-					t.Fatalf("diff must still show %q:\n%s", s, out)
-				}
-			}
-		})
-	}
-}
-
 func TestDiffHidesCredentialsOfHandBuiltDifferences(t *testing.T) {
-	d := fieldDiff{path: []string{"settings"}, server: map[string]interface{}{"token": "SRVTOK", "ttl": 1.0},
-		file: map[string]interface{}{"token": "F1LETOK", "ttl": 2.0}}
-	out := formatDiff("spec", d)
+	d := o2plan.Diff{Path: []string{"settings"}, Server: map[string]interface{}{"token": "SRVTOK", "ttl": 1.0},
+		File: map[string]interface{}{"token": "F1LETOK", "ttl": 2.0}}
+	out := o2plan.FormatDiff("spec", d)
 	if found := leaked(out, "SRVTOK", "F1LETOK"); len(found) > 0 || !strings.Contains(out, `"ttl":2`) {
 		t.Fatalf("a difference built outside compareValues must still be redacted: %s", out)
 	}
-	d = fieldDiff{path: []string{"url"}, server: "https://u:PW1@h/a", file: "https://u:PW2@h/a"}
-	if out := formatDiff("spec", d); out != "spec.url: differs (secret, not shown)" {
+	d = o2plan.Diff{Path: []string{"url"}, Server: "https://u:PW1@h/a", File: "https://u:PW2@h/a"}
+	if out := o2plan.FormatDiff("spec", d); out != "spec.url: differs (secret, not shown)" {
 		t.Fatalf("a difference only in a URL password must say so without values: %s", out)
 	}
 }
@@ -310,8 +244,8 @@ func TestDiffHidesWhatTheFleetExportWithholds(t *testing.T) {
 			t.Fatalf("diff must show %q:\n%s", s, out)
 		}
 	}
-	d := fieldDiff{path: []string{"endpoint"}, server: "https://user:SRVPW@h.example.com/a", file: "https://user:F1LEPW@h.example.com/b"}
-	if out := formatDiff("spec", d); leaked(out, "SRVPW", "F1LEPW") != nil || !strings.Contains(out, "h.example.com/b") {
+	d := o2plan.Diff{Path: []string{"endpoint"}, Server: "https://user:SRVPW@h.example.com/a", File: "https://user:F1LEPW@h.example.com/b"}
+	if out := o2plan.FormatDiff("spec", d); leaked(out, "SRVPW", "F1LEPW") != nil || !strings.Contains(out, "h.example.com/b") {
 		t.Fatalf("a URL password must be hidden by value even where the path is not a credential: %s", out)
 	}
 }

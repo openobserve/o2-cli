@@ -650,3 +650,37 @@ func TestTokenFileProbeOpensTheExactPath(t *testing.T) {
 		t.Fatalf("the probe left %v behind", entries)
 	}
 }
+
+func TestDiffTrimsRoleAndGroupMemberEmails(t *testing.T) {
+	fs, srv := newFakeServer(t)
+	identityRoutes(fs, "enterprise")
+	manifest := `apiVersion: openobserve.ai/v1alpha1
+kind: OpenObserveRole
+metadata: {name: readers}
+spec:
+  configRef: {name: x}
+  name: readers
+  permissions: [{object: stream, permission: AllowList}, {object: "stream:app", permission: AllowGet}]
+  users: [" Jane@example.com "]
+---
+apiVersion: openobserve.ai/v1alpha1
+kind: OpenObserveGroup
+metadata: {name: sre}
+spec:
+  configRef: {name: x}
+  name: sre
+  roles: [readers]
+  users: [" jane@example.com"]
+`
+	stdout, stderr, err := runCLI(t, srv.URL, "diff", "-f", writeFile(t, "id.yaml", manifest), "--crd")
+	if ExitCode(err) != 0 || stdout != "role/readers: no differences\ngroup/sre: no differences\n" {
+		t.Fatalf("emails are compared trimmed and lowercased, as OpenObserve keeps them: exit %d\n%s\n%s", ExitCode(err), stdout, stderr)
+	}
+	other := strings.Replace(strings.Replace(manifest, `[" Jane@example.com "]`, `["bob@example.com"]`, 1), `[" jane@example.com"]`, `[]`, 1)
+	stdout, stderr, err = runCLI(t, srv.URL, "diff", "-f", writeFile(t, "other.yaml", other), "--crd")
+	want := "role/readers: 1 difference\n  ~ spec.users.0: server \"jane@example.com\", file \"bob@example.com\"\n" +
+		"group/sre: 1 difference\n  ~ spec.users: server [\"jane@example.com\"], file []\n"
+	if ExitCode(err) != 1 || stdout != want {
+		t.Fatalf("other members and an empty list differ: exit %d\n%s\nwant:\n%s\n%s", ExitCode(err), stdout, want, stderr)
+	}
+}

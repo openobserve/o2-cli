@@ -11,6 +11,7 @@ import (
 	"github.com/openobserve/o2-cli/v2/internal/output"
 	o2types "github.com/openobserve/o2-k8s-operator/v2/api/v1"
 	"github.com/openobserve/o2-k8s-operator/v2/pkg/openobserve"
+	o2plan "github.com/openobserve/o2-k8s-operator/v2/pkg/plan"
 	"github.com/spf13/cobra"
 )
 
@@ -567,7 +568,7 @@ func (p *planner) planRegexPattern(doc manifestDoc) (*objectPlan, error) {
 	if spec.Description != current.Description {
 		output.PrintWarning(fmt.Sprintf("%s: the server keeps a pattern's description, so spec.description is not applied", doc.source))
 	}
-	plan.diffs, err = compareSpecs(spec, openobserve.RegexPatternSpecFromServer(*current), compareRules{ignore: map[string]bool{"description": true}})
+	plan.diffs, err = o2plan.RegexPattern(spec, *current)
 	plan.update = func(ctx context.Context) error {
 		want := *current
 		want.Pattern = spec.Pattern
@@ -639,9 +640,7 @@ func (p *planner) planStreamPatternAssociation(doc manifestDoc) (*objectPlan, er
 		return plan, nil
 	}
 	plan.exists = true
-	file := map[string]interface{}{"policy": want.Policy, "applyAt": want.ApplyAt}
-	server := map[string]interface{}{"policy": existing.Policy, "applyAt": orDefaultString(existing.ApplyAt, "AtIngestion")}
-	plan.diffs = compareValues(file, server, compareRules{})
+	plan.diffs = o2plan.StreamPatternAssociation(want, *existing)
 	plan.update = func(ctx context.Context) error {
 		return p.client.UpdateStreamPatternAssociations(ctx, org, streamType, spec.StreamName, pattern.ID,
 			[]openobserve.PatternAssociation{want}, []openobserve.PatternAssociation{*existing})

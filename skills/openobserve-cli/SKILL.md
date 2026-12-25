@@ -238,7 +238,17 @@ Use a service account with the narrowest role that works; its token goes in
   `publish` refuse a file that still holds one.
 - `o2 export --kind org-settings` (and the other org kinds) writes
   `managementPolicy: Observe`; apply then only compares. Change it to `Enforce`
-  to write, and apply with `--yes`. Any other spelling is refused before a request. A plain `o2 export` leaves out identity,
+  to write and apply with `--yes`, or to `DryRun` to only preview. Any other
+  spelling of the value or the key stops the run before a request.
+- `managementPolicy: DryRun`, on any CRD kind `o2 apply` applies, makes it print
+  that document's plan, marked `managementPolicy DryRun, nothing written`, and
+  write nothing for it; the operator records a best-effort plan in
+  `status.plannedChanges` (DryRun guarantees only that nothing is written). A DryRun IncidentIntegration is not read at all
+  (the list creates the `default` integration); StatusPage and StatusPageDomain
+  stay skipped. A value a kind does not take (anything but `Enforce` and
+  `DryRun`, plus `Observe` on the org singletons), a null or empty value, or a
+  near-miss key (`management policy`, `managmentPolicy`, one outside `spec`)
+  stops the run before a request; leave the key out for `Enforce`. A plain `o2 export` leaves out identity,
   org-wide, fleet, incident-integration and status-page-domain kinds; name them with `--kind`, and
   note that listing incident integrations creates the `default` one.
 - `o2 fleet create` and `update` take the configuration as `--config-id`; the

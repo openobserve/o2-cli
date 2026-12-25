@@ -12,6 +12,7 @@ import (
 	"github.com/openobserve/o2-cli/v2/internal/output"
 	o2types "github.com/openobserve/o2-k8s-operator/v2/api/v1"
 	"github.com/openobserve/o2-k8s-operator/v2/pkg/openobserve"
+	o2plan "github.com/openobserve/o2-k8s-operator/v2/pkg/plan"
 	"github.com/spf13/cobra"
 )
 
@@ -447,7 +448,7 @@ func lookupAnomaly(ctx context.Context, s *session, ref, folder string) (map[str
 func anomaliesInFolder(list []map[string]interface{}, folderID string) []map[string]interface{} {
 	var out []map[string]interface{}
 	for _, a := range list {
-		if sameFolderID(rawString(a, "folder_id"), folderID) {
+		if o2plan.SameFolderID(rawString(a, "folder_id"), folderID) {
 			out = append(out, a)
 		}
 	}
@@ -547,16 +548,7 @@ func (p *planner) planAnomalyAlert(doc manifestDoc) (*objectPlan, error) {
 	}
 	plan.exists = true
 	plan.label += " (" + id + ")"
-	stored, _, err := openobserve.AnomalyAlertSpecFromServer(current, "")
-	if err != nil {
-		return nil, err
-	}
-	want, err := openobserve.AnomalyAlertSpecCanonical(&spec)
-	if err != nil {
-		return nil, err
-	}
-	want.FolderName, want.FolderID = "", ""
-	plan.diffs, err = compareSpecs(want, stored, compareRules{})
+	plan.diffs, err = o2plan.AnomalyAlert(spec, current)
 	if err != nil {
 		return nil, err
 	}
@@ -576,13 +568,14 @@ func (p *planner) planAnomalyAlert(doc manifestDoc) (*objectPlan, error) {
 }
 
 // folderDiff compares the folder a file names (name or ID, "" for default) with the stored folder ID
-func (p *planner) folderDiff(org, folderType, ref, storedID string) ([]fieldDiff, error) {
+func (p *planner) folderDiff(org, folderType, ref, storedID string) ([]o2plan.Diff, error) {
 	f, err := findFolder(p.ctx, p.client, org, folderType, ref)
 	if err != nil {
 		return nil, err
 	}
-	if f != nil && sameFolderID(f.FolderID, storedID) {
-		return nil, nil
+	resolved := ""
+	if f != nil {
+		resolved = orDefaultFolder(f.FolderID)
 	}
-	return []fieldDiff{{path: []string{"folder"}, server: orDefaultFolder(storedID), file: orDefaultFolder(ref)}}, nil
+	return o2plan.FolderDiff(ref, resolved, storedID), nil
 }

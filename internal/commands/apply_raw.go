@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/openobserve/o2-k8s-operator/v2/pkg/openobserve"
+	o2plan "github.com/openobserve/o2-k8s-operator/v2/pkg/plan"
 )
 
 // rawDoc is a raw API document decoded, with the organization it goes to
@@ -37,11 +38,6 @@ func (p *planner) openRaw(doc manifestDoc, nameKey string, useFileOrg bool) (*ra
 	return &rawDoc{body: body, name: name, org: org}, nil
 }
 
-// rawDiffs compares a raw body with the stored object; only fields the file sets, null included, are compared
-func rawDiffs(body, stored map[string]interface{}, ignore map[string]bool, secret func([]string) bool) []fieldDiff {
-	return compareValues(body, stored, compareRules{partial: everyField, ignore: ignore, secret: secret, nullSet: true})
-}
-
 func (p *planner) planTemplateRaw(doc manifestDoc) (*objectPlan, error) {
 	d, err := p.openRaw(doc, "name", false)
 	if err != nil {
@@ -56,7 +52,7 @@ func (p *planner) planTemplateRaw(doc manifestDoc) (*objectPlan, error) {
 	}}
 	if found := findNamed(list, d.name, false); found != nil {
 		plan.exists = true
-		plan.diffs = rawDiffs(d.body, found, nil, nil)
+		plan.diffs = o2plan.RawDiffs(d.body, found, nil, nil)
 		plan.update = func(ctx context.Context) error { return p.client.UpdateTemplateRaw(ctx, d.org, d.name, doc.raw) }
 	}
 	return plan, nil
@@ -85,12 +81,9 @@ func (p *planner) planDestinationRaw(doc manifestDoc) (*objectPlan, error) {
 		if entry.name() != d.name {
 			continue
 		}
-		secret := func(path []string) bool {
-			return len(path) > 0 && (path[0] == "headers" || path[0] == "url" || path[0] == "metadata")
-		}
 		plan.exists = true
-		plan.secrets = specSecrets(secret, d.body, entry.body)
-		plan.diffs = rawDiffs(d.body, entry.body, nil, secret)
+		plan.secrets = o2plan.SpecSecrets(o2plan.RawDestinationSecret, d.body, entry.body)
+		plan.diffs = o2plan.RawDiffs(d.body, entry.body, nil, o2plan.RawDestinationSecret)
 		plan.update = func(ctx context.Context) error {
 			return p.client.UpdateDestinationRaw(ctx, d.org, d.name, pipeline, doc.raw)
 		}
@@ -112,7 +105,7 @@ func (p *planner) planFunctionRaw(doc manifestDoc) (*objectPlan, error) {
 	}}
 	if found := findNamed(list, d.name, false); found != nil {
 		plan.exists = true
-		plan.diffs = rawDiffs(d.body, found, nil, nil)
+		plan.diffs = o2plan.RawDiffs(d.body, found, nil, nil)
 		plan.update = func(ctx context.Context) error { return p.client.UpdateFunctionRaw(ctx, d.org, d.name, doc.raw) }
 	}
 	return plan, nil
@@ -137,7 +130,7 @@ func (p *planner) planAlertRaw(doc manifestDoc) (*objectPlan, error) {
 		return nil, err
 	}
 	plan.exists = true
-	plan.diffs = rawDiffs(d.body, stored, alertServerKeys, nil)
+	plan.diffs = o2plan.RawDiffs(d.body, stored, o2plan.AlertServerKeys, nil)
 	plan.update = func(ctx context.Context) error {
 		current, err := p.client.FindAlertFolder(ctx, d.org, existing.AlertID, existing.FolderID)
 		if err != nil {
@@ -170,11 +163,11 @@ func (p *planner) planPipelineRaw(doc manifestDoc) (*objectPlan, error) {
 	}}
 	if found := findNamed(list, d.name, true); found != nil {
 		id, version := pipelineIDAndVersion(found)
-		want := wrapConditionLists(d.body)
+		want := o2plan.WrapConditionLists(d.body)
 		// The server stores pipeline names in lower case, so a name differing only in case is no change.
 		want["name"] = found["name"]
 		plan.exists = true
-		plan.diffs = rawDiffs(want, found, pipelineServerKeys, nil)
+		plan.diffs = o2plan.RawDiffs(want, found, o2plan.PipelineServerKeys, nil)
 		plan.update = func(ctx context.Context) error {
 			if id == "" {
 				return noPipelineID(d.name)
@@ -191,7 +184,7 @@ func (p *planner) planDashboardRaw(doc manifestDoc) (*objectPlan, error) {
 		return nil, err
 	}
 	folderRef, _ := d.body["folder_id"].(string)
-	folderRef = folderOrDefault(folderRef)
+	folderRef = o2plan.FolderOrDefault(folderRef)
 	plan := &objectPlan{label: "dashboard/" + d.name, create: func(ctx context.Context) error {
 		folderID, err := requireFolderID(ctx, p.client, d.org, "dashboards", folderRef)
 		if err != nil {
@@ -231,11 +224,7 @@ func (p *planner) planDashboardRaw(doc manifestDoc) (*objectPlan, error) {
 	}
 	plan.exists = true
 	plan.label += " (" + id + ")"
-	ignore := map[string]bool{}
-	for _, k := range openobserve.DashboardServerKeys() {
-		ignore[k] = k != "title" && k != "description"
-	}
-	plan.diffs = rawDiffs(d.body, stored, ignore, nil)
+	plan.diffs = o2plan.RawDiffs(d.body, stored, o2plan.DashboardRawIgnore(), nil)
 	plan.update = func(ctx context.Context) error {
 		folderID, err := p.client.FindDashboardFolder(ctx, d.org, id, knownFolder)
 		if err != nil {
@@ -244,37 +233,4 @@ func (p *planner) planDashboardRaw(doc manifestDoc) (*objectPlan, error) {
 		return p.client.UpdateDashboardRaw(ctx, d.org, id, folderID, hash, doc.raw)
 	}
 	return plan, nil
-}
-
-// wrapConditionLists returns body with condition nodes' plain condition lists in the {"and": [...]} form the server stores
-func wrapConditionLists(body map[string]interface{}) map[string]interface{} {
-	nodes, _ := body["nodes"].([]interface{})
-	out := make(map[string]interface{}, len(body))
-	for k, v := range body {
-		out[k] = v
-	}
-	wrapped := make([]interface{}, len(nodes))
-	for i, item := range nodes {
-		wrapped[i] = item
-		node, _ := item.(map[string]interface{})
-		data, _ := node["data"].(map[string]interface{})
-		list, isList := data["conditions"].([]interface{})
-		if data["node_type"] != "condition" || !isList {
-			continue
-		}
-		nodeCopy, dataCopy := map[string]interface{}{}, map[string]interface{}{}
-		for k, v := range node {
-			nodeCopy[k] = v
-		}
-		for k, v := range data {
-			dataCopy[k] = v
-		}
-		dataCopy["conditions"] = map[string]interface{}{"and": list}
-		nodeCopy["data"] = dataCopy
-		wrapped[i] = nodeCopy
-	}
-	if nodes != nil {
-		out["nodes"] = wrapped
-	}
-	return out
 }
