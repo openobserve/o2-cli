@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/openobserve/o2-cli/v2/internal/config"
+	o2plan "github.com/openobserve/o2-k8s-operator/v2/pkg/plan"
 	"github.com/spf13/viper"
 )
 
@@ -228,7 +229,7 @@ func TestApplyRefusesOrgWideChangeFoundAfterCheck(t *testing.T) {
 			reads++
 			plan := &objectPlan{label: "org-thing/x", exists: true, update: func(ctx context.Context) error { updated++; return nil }}
 			if reads > 1 {
-				plan.diffs = []fieldDiff{{path: []string{"a"}}}
+				plan.diffs = []o2plan.Diff{{Path: []string{"a"}}}
 			}
 			return plan, nil
 		}})

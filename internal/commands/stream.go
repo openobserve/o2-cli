@@ -15,6 +15,7 @@ import (
 	"github.com/openobserve/o2-cli/v2/internal/output"
 	o2types "github.com/openobserve/o2-k8s-operator/v2/api/v1"
 	"github.com/openobserve/o2-k8s-operator/v2/pkg/openobserve"
+	o2plan "github.com/openobserve/o2-k8s-operator/v2/pkg/plan"
 	"github.com/spf13/cobra"
 	k8syaml "sigs.k8s.io/yaml"
 )
@@ -510,7 +511,7 @@ func streamSpecFromSettings(data []byte) (*o2types.OpenObserveStreamSpec, error)
 
 // streamSettingsYAML shows a stream's settings by their spec names, indented under the get output's heading
 func streamSettingsYAML(details openobserve.StreamDetails) (string, error) {
-	settings, err := toGeneric(openobserve.StreamSpecFromServer(details))
+	settings, err := o2plan.ToGeneric(openobserve.StreamSpecFromServer(details))
 	if err != nil {
 		return "", err
 	}

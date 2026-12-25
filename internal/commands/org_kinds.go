@@ -6,39 +6,30 @@ import (
 	"errors"
 	"fmt"
 	"sort"
-	"strings"
 
 	"github.com/openobserve/o2-cli/v2/internal/output"
 	o2types "github.com/openobserve/o2-k8s-operator/v2/api/v1"
 	"github.com/openobserve/o2-k8s-operator/v2/pkg/openobserve"
+	o2plan "github.com/openobserve/o2-k8s-operator/v2/pkg/plan"
 	"gopkg.in/yaml.v3"
 	k8syaml "sigs.k8s.io/yaml"
 )
 
 // The organization-wide kinds change what everyone in the organization sees, so they are exported only when named and applied only with --yes.
 var (
-	_ = registerCRDKind(crdKind{kind: "OrgSettings", name: "org-settings", plural: "org-settings", order: 110, orgWide: true,
+	_ = registerCRDKind(crdKind{kind: "OrgSettings", name: "org-settings", plural: "org-settings", order: 110, orgWide: true, singleton: true,
 		collect: (*exporter).orgSettings, plan: (*planner).planOrgSettings})
 	_ = registerCRDKind(crdKind{kind: "AlertCalibrationConfig", name: "alert-calibration-config", plural: "alert-calibration-configs", order: 580,
-		orgWide: true, collect: (*exporter).alertCalibration, plan: (*planner).planAlertCalibration})
+		orgWide: true, singleton: true, collect: (*exporter).alertCalibration, plan: (*planner).planAlertCalibration})
 	_ = registerCRDKind(crdKind{kind: "OncallRoutingConfig", name: "oncall-routing-config", plural: "oncall-routing-configs", order: 590,
-		orgWide: true, collect: (*exporter).oncallRouting, plan: (*planner).planOncallRouting})
-	_ = registerCRDKind(crdKind{kind: "FleetSettings", name: "fleet-settings", plural: "fleet-settings", order: 1400, orgWide: true,
+		orgWide: true, singleton: true, collect: (*exporter).oncallRouting, plan: (*planner).planOncallRouting})
+	_ = registerCRDKind(crdKind{kind: "FleetSettings", name: "fleet-settings", plural: "fleet-settings", order: 1400, orgWide: true, singleton: true,
 		collect: (*exporter).fleetSettings, plan: (*planner).planFleetSettings})
 	_ = registerCRDKind(crdKind{kind: "FleetConfig", name: "fleet-config", plural: "fleet-configs", order: 1410, orgWide: true,
 		collect: (*exporter).fleetConfigs, plan: (*planner).planFleetConfig})
 	_ = registerCRDKind(crdKind{kind: "Fleet", name: "fleet", plural: "fleets", order: 1420, orgWide: true,
 		collect: (*exporter).fleets, plan: (*planner).planFleet})
 )
-
-// orgObserve is the management policy under which apply only compares a singleton
-const orgObserve = "Observe"
-
-// orgEnforce is the management policy under which apply writes a singleton, and the default when none is given
-const orgEnforce = "Enforce"
-
-// singletonIgnore are the spec fields that say how a singleton is managed, not what it holds
-var singletonIgnore = map[string]bool{"configRef": true, "org": true, "managementPolicy": true, "resetOnDelete": true}
 
 // orgSettings exports the organization's settings as one OrgSettings; --name-prefix does not apply to a singleton
 func (e *exporter) orgSettings() ([]exportedObject, error) {
@@ -161,9 +152,7 @@ func (p *planner) planOrgSettings(doc manifestDoc) (*objectPlan, error) {
 	if err != nil {
 		return nil, err
 	}
-	server, _ := openobserve.OrgSettingsSpecFromServer(*got)
-	// Settings the file leaves out are kept by the server, so only the ones it sets are compared.
-	diffs, err := compareSpecs(spec, server, compareRules{ignore: singletonIgnore, partial: func(path []string) bool { return len(path) == 1 }})
+	diffs, err := o2plan.OrgSettings(spec, *got)
 	if err != nil {
 		return nil, err
 	}
@@ -194,7 +183,7 @@ func (p *planner) planAlertCalibration(doc manifestDoc) (*objectPlan, error) {
 		return nil, err
 	}
 	want := openobserve.AlertCalibrationFromSpec(&spec)
-	diffs, err := compareSpecs(want, *got, compareRules{})
+	diffs, err := o2plan.AlertCalibration(spec, *got)
 	if err != nil {
 		return nil, err
 	}
@@ -224,11 +213,7 @@ func (p *planner) planOncallRouting(doc manifestDoc) (*objectPlan, error) {
 	if err != nil {
 		return nil, err
 	}
-	have := ""
-	if got.DefaultTeamID != nil {
-		have = *got.DefaultTeamID
-	}
-	diffs := compareValues(map[string]interface{}{"defaultTeamId": teamID}, map[string]interface{}{"defaultTeamId": have}, compareRules{})
+	diffs := o2plan.OncallRouting(teamID, *got)
 	return singletonPlan("oncall-routing-config/"+org, spec.ManagementPolicy, diffs, func(ctx context.Context) error {
 		return p.client.SetOncallRoutingConfig(ctx, org, &teamID)
 	}), nil
@@ -281,13 +266,9 @@ func (p *planner) planFleetSettings(doc manifestDoc) (*objectPlan, error) {
 		return nil, err
 	}
 	body := openobserve.FleetOrgSettingsFromSpec(&spec)
-	// Null is the built-in default, which the server stores, so both sides are compared with the defaults filled in.
-	want, have := body, *got
-	want.FleetDefaults, have.FleetDefaults = openobserve.FleetSettingsWithDefaults(want.FleetDefaults), openobserve.FleetSettingsWithDefaults(have.FleetDefaults)
-	sort.Strings(want.RestrictedComponents)
-	have.RestrictedComponents = append([]string{}, have.RestrictedComponents...)
-	sort.Strings(have.RestrictedComponents)
-	diffs, err := compareSpecs(want, have, compareRules{})
+	// The components are sent in the sorted order the comparison reads them in.
+	sort.Strings(body.RestrictedComponents)
+	diffs, err := o2plan.FleetSettings(spec, *got)
 	if err != nil {
 		return nil, err
 	}
@@ -299,20 +280,21 @@ func (p *planner) planFleetSettings(doc manifestDoc) (*objectPlan, error) {
 // checkPolicy refuses a managementPolicy the CRD does not allow, as an unknown spelling must never enable writes
 func checkPolicy(policy string) error {
 	switch policy {
-	case "", orgEnforce, orgObserve:
+	case "", o2types.ManagementPolicyEnforce, o2types.ManagementPolicyObserve, o2types.ManagementPolicyDryRun:
 		return nil
 	}
-	return fmt.Errorf("managementPolicy %q is not allowed; use %s or %s (the default is %s)", policy, orgEnforce, orgObserve, orgEnforce)
+	return fmt.Errorf("managementPolicy %q is not allowed; use %s, %s or %s (the default is %s)", policy, o2types.ManagementPolicyEnforce,
+		o2types.ManagementPolicyObserve, o2types.ManagementPolicyDryRun, o2types.ManagementPolicyEnforce)
 }
 
 // singletonPlan is the plan of an object every organization has, which apply updates only when its policy is Enforce or empty
-func singletonPlan(label, policy string, diffs []fieldDiff, write func(ctx context.Context) error) *objectPlan {
+func singletonPlan(label, policy string, diffs []o2plan.Diff, write func(ctx context.Context) error) *objectPlan {
 	plan := &objectPlan{label: label, prefix: "spec", exists: true, diffs: diffs, update: write}
 	switch policy {
-	case "", orgEnforce:
-	case orgObserve:
+	case "", o2types.ManagementPolicyEnforce:
+	case o2types.ManagementPolicyObserve, o2types.ManagementPolicyDryRun:
 		plan.update = func(context.Context) error {
-			return fmt.Errorf("managementPolicy is Observe, so apply only compares; set it to Enforce to write the %s",
+			return fmt.Errorf("managementPolicy is %s, so apply only compares; set it to Enforce to write the %s", policy,
 				plural(len(diffs), "difference"))
 		}
 	default:
@@ -397,44 +379,13 @@ func (p *planner) planFleetConfig(doc manifestDoc) (*objectPlan, error) {
 }
 
 // collectorYAMLDiffs compares collector YAML by content, hiding credential values; YAML that does not parse is compared, hidden, as text
-func collectorYAMLDiffs(file, server string) []fieldDiff {
-	f, ferr := yamlValue(file)
-	s, serr := yamlValue(server)
-	if ferr != nil || serr != nil {
-		return compareValues(map[string]interface{}{"yaml": file}, map[string]interface{}{"yaml": server},
-			compareRules{secret: func([]string) bool { return true }})
-	}
-	rf, fok := redactedYAML(file)
-	rs, sok := redactedYAML(server)
-	rules := compareRules{secret: openobserve.FleetConfigSecretPath}
-	if !fok || !sok {
-		rules.secret = func([]string) bool { return true }
-	}
-	rules.redacted = &redactedPair{file: map[string]interface{}{"yaml": rf}, server: map[string]interface{}{"yaml": rs}}
-	return compareValues(map[string]interface{}{"yaml": f}, map[string]interface{}{"yaml": s}, rules)
+func collectorYAMLDiffs(file, server string) []o2plan.Diff {
+	return o2plan.CollectorYAML(file, server, yamlValue)
 }
 
 // collectorYAMLSecrets lists the credentials of collector YAML, for removal from error messages
 func collectorYAMLSecrets(text string) []string {
-	v, err := yamlValue(text)
-	if err != nil {
-		return nil
-	}
-	redacted, _ := redactedYAML(text)
-	return secretStrings(v, redacted, openobserve.FleetConfigSecretPath)
-}
-
-// redactedYAML is collector YAML parsed after the export's redaction; ok is false when the redaction cannot read it
-func redactedYAML(text string) (interface{}, bool) {
-	if strings.TrimSpace(text) == "" {
-		return nil, true
-	}
-	out, _, err := openobserve.FleetConfigYAMLRedact(text)
-	if err != nil {
-		return nil, false
-	}
-	v, err := yamlValue(out)
-	return v, err == nil
+	return o2plan.CollectorYAMLSecrets(text, yamlValue)
 }
 
 // yamlValue is YAML as JSON values; a stream of several documents is the list of them, so no later document goes uncompared.
@@ -504,25 +455,17 @@ func (p *planner) planFleet(doc manifestDoc) (*objectPlan, error) {
 		return plan, err
 	}
 	plan.exists = true
-	file := map[string]interface{}{"settings": settings}
-	server := map[string]interface{}{"settings": current.Settings}
+	var desired interface{}
 	if configID != "" {
-		server["desired"] = current.Desired()
-		file["desired"] = map[string]interface{}{"config": configID, "version": "latest, once published"}
+		desired = o2plan.PendingFleetVersion(configID)
 		// A configuration applied in the same run may not be published yet; the write resolves its version again.
 		if version, err := p.fleetConfigVersion(p.ctx, org, configID, spec.ConfigVersion); err == nil {
-			file["desired"] = openobserve.FleetVersion{Config: configID, Version: version}
+			desired = openobserve.FleetVersion{Config: configID, Version: version}
 		}
 	}
-	fg, err := toGeneric(file)
-	if err != nil {
+	if plan.diffs, err = o2plan.Fleet(settings, current, desired); err != nil {
 		return nil, err
 	}
-	sg, err := toGeneric(server)
-	if err != nil {
-		return nil, err
-	}
-	plan.diffs = compareValues(fg, sg, compareRules{})
 	plan.update = func(ctx context.Context) error {
 		if err := p.client.PutFleetSettings(ctx, org, current.ID, settings); err != nil {
 			return err

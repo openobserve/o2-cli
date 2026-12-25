@@ -12,6 +12,7 @@ import (
 	"github.com/openobserve/o2-cli/v2/internal/output"
 	o2types "github.com/openobserve/o2-k8s-operator/v2/api/v1"
 	"github.com/openobserve/o2-k8s-operator/v2/pkg/openobserve"
+	o2plan "github.com/openobserve/o2-k8s-operator/v2/pkg/plan"
 	"github.com/spf13/cobra"
 )
 
@@ -372,7 +373,7 @@ func runDowntimeUpdate(ref, folder, file string, crd bool) error {
 			if err != nil {
 				return err
 			}
-			if !sameFolderID(to, current.FolderID) {
+			if !o2plan.SameFolderID(to, current.FolderID) {
 				if err := s.client.MoveDowntime(ctx, s.org, current.ID, to); err != nil {
 					return enterpriseFail(err, fmt.Sprintf("move downtime '%s'", current.Name))
 				}
@@ -471,7 +472,7 @@ func runDowntimeMove(ref, folder, toFolder string) error {
 	if err != nil {
 		return err
 	}
-	if sameFolderID(d.FolderID, to) {
+	if o2plan.SameFolderID(d.FolderID, to) {
 		output.PrintInfo(fmt.Sprintf("Downtime '%s' is already in folder '%s'", d.Name, toFolder))
 		return nil
 	}
@@ -516,7 +517,7 @@ func lookupDowntime(ctx context.Context, s *session, ref, folder string) (*openo
 func downtimesInFolder(list []openobserve.Downtime, folderID string) []openobserve.Downtime {
 	var out []openobserve.Downtime
 	for _, d := range list {
-		if sameFolderID(d.FolderID, folderID) {
+		if o2plan.SameFolderID(d.FolderID, folderID) {
 			out = append(out, d)
 		}
 	}
@@ -650,16 +651,7 @@ func (p *planner) planDowntime(doc manifestDoc) (*objectPlan, error) {
 	current := &matches[0]
 	plan.exists = true
 	plan.label += " (" + current.ID + ")"
-	stored, _, err := openobserve.DowntimeSpecFromServer(current, "")
-	if err != nil {
-		return nil, err
-	}
-	want, err := openobserve.DowntimeSpecCanonical(&spec, targets)
-	if err != nil {
-		return nil, err
-	}
-	want.FolderName, want.FolderID = "", ""
-	if plan.diffs, err = compareSpecs(want, stored, compareRules{}); err != nil {
+	if plan.diffs, err = o2plan.Downtime(spec, targets, current); err != nil {
 		return nil, err
 	}
 	folderDiff, err := p.folderDiff(org, "downtimes", folderRef, current.FolderID)

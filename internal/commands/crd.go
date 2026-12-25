@@ -47,6 +47,10 @@ type crdKind struct {
 	defaultExport bool
 	// orgWide kinds change the whole organization, so apply creates or updates them only with --yes
 	orgWide bool
+	// singleton kinds are one object per organization, whose managementPolicy also takes Observe
+	singleton bool
+	// dryRunUnread, when set, is why a DryRun document of the kind is never planned: its only matching read changes the server
+	dryRunUnread string
 	// collect, plan, planRaw and rawMatch handle a registered kind that the built-in switches do not know
 	collect  func(e *exporter) ([]exportedObject, error)
 	plan     func(p *planner, doc manifestDoc) (*objectPlan, error)

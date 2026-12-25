@@ -2,6 +2,7 @@ package commands
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
@@ -9,7 +10,9 @@ import (
 
 	"github.com/openobserve/o2-cli/v2/internal/config"
 	"github.com/openobserve/o2-cli/v2/internal/output"
+	o2types "github.com/openobserve/o2-k8s-operator/v2/api/v1"
 	"github.com/openobserve/o2-k8s-operator/v2/pkg/openobserve"
+	o2plan "github.com/openobserve/o2-k8s-operator/v2/pkg/plan"
 	"github.com/spf13/cobra"
 )
 
@@ -20,7 +23,7 @@ const applyTimeout = 30 * time.Minute
 type objectPlan struct {
 	label  string
 	exists bool
-	diffs  []fieldDiff
+	diffs  []o2plan.Diff
 	// prefix is put before field paths when they are shown, "spec" for a CRD
 	prefix string
 	create func(ctx context.Context) error
@@ -142,6 +145,10 @@ func runApply(files []string, crd, dryRun, yes bool) error {
 	if err != nil {
 		return err
 	}
+	policies, err := docPolicies(docs)
+	if err != nil {
+		return err
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), applyTimeout)
 	defer cancel()
 	p, err := newPlanner(ctx)
@@ -149,18 +156,25 @@ func runApply(files []string, crd, dryRun, yes bool) error {
 		return err
 	}
 	p.refs = refs
-	if err := p.checkDestinationTargets(docs); err != nil {
+	// A DryRun document writes nothing, so it cannot collide with another one's writes.
+	var writers []manifestDoc
+	for i, doc := range docs {
+		if !o2types.IsDryRun(policies[i]) {
+			writers = append(writers, doc)
+		}
+	}
+	if err := p.checkDestinationTargets(writers); err != nil {
 		return err
 	}
 	guard := !dryRun && !yes
 	if guard {
-		if err := confirmOrgWide(p, docs); err != nil {
+		if err := confirmOrgWide(p, docs, policies); err != nil {
 			return err
 		}
 	}
 	failed := 0
-	for _, doc := range docs {
-		if err := applyOne(ctx, p, doc, dryRun, guard && doc.kind.orgWide); err != nil {
+	for i, doc := range docs {
+		if err := applyOne(ctx, p, doc, policies[i], dryRun, guard && doc.kind.orgWide); err != nil {
 			output.PrintError(fmt.Sprintf("%s: %v", doc.source, err))
 			failed++
 		}
@@ -171,11 +185,19 @@ func runApply(files []string, crd, dryRun, yes bool) error {
 	return nil
 }
 
-// applyOne plans one document and, unless dryRun, creates or updates it; unconfirmed refuses any write, which --yes would have confirmed
-func applyOne(ctx context.Context, p *planner, doc manifestDoc, dryRun, unconfirmed bool) error {
+// applyOne plans one document and, unless dryRun or its policy is DryRun, creates or updates it; unconfirmed refuses any write,
+// which --yes would have confirmed
+func applyOne(ctx context.Context, p *planner, doc manifestDoc, policy string, dryRun, unconfirmed bool) error {
+	if o2types.IsDryRun(policy) && doc.kind.dryRunUnread != "" {
+		return printUnplanned(doc)
+	}
 	plan, err := p.plan(doc)
 	if err != nil {
 		return err
+	}
+	if o2types.IsDryRun(policy) {
+		printDryRunPlan(plan)
+		return nil
 	}
 	if unconfirmed && (!plan.exists || len(plan.diffs) > 0) {
 		return requireYes(false, fmt.Sprintf("%s changed on the server after the check, and applying it changes the whole organization", plan.label))
@@ -202,11 +224,159 @@ func applyOne(ctx context.Context, p *planner, doc manifestDoc, dryRun, unconfir
 	return nil
 }
 
+// docPolicies are the managementPolicy of each document, in order; one that a document misspells or its kind does not take stops
+// the run before any request, as it must never enable writes
+func docPolicies(docs []manifestDoc) ([]string, error) {
+	out := make([]string, len(docs))
+	for i, doc := range docs {
+		policy, err := docPolicy(doc)
+		if err != nil {
+			return nil, fmt.Errorf("%s: %w", doc.source, err)
+		}
+		out[i] = policy
+	}
+	return out, nil
+}
+
+// docPolicy is a CRD document's spec.managementPolicy; the key must be spelled exactly and set, since the decoder would case-fold
+// one spelling over another and drop the rest, and a dropped or blank policy writes
+func docPolicy(doc manifestDoc) (string, error) {
+	if !doc.crd {
+		return "", nil
+	}
+	var obj map[string]interface{}
+	// A document that does not decode is reported by its planner.
+	if json.Unmarshal(doc.raw, &obj) != nil {
+		return "", nil
+	}
+	policy := ""
+	for top, topValue := range obj {
+		if policyLike(top) {
+			return "", fmt.Errorf("%s must be spec.managementPolicy", top)
+		}
+		inner, ok := topValue.(map[string]interface{})
+		if !ok {
+			continue
+		}
+		for key, value := range inner {
+			if !policyLike(key) {
+				continue
+			}
+			if !lookalike(top, "spec") {
+				return "", fmt.Errorf("%s.%s must be spec.managementPolicy", top, key)
+			}
+			if err := spelled(top, "spec", ""); err != nil {
+				return "", err
+			}
+			if err := spelled(key, "managementPolicy", "spec."); err != nil {
+				return "", err
+			}
+			s, err := policyValue(value)
+			if err != nil {
+				return "", err
+			}
+			policy = s
+		}
+	}
+	return policy, kindTakesPolicy(doc.kind, policy)
+}
+
+// policyValue is a set spec.managementPolicy, which must be a string that is not blank; leaving the key out means Enforce
+func policyValue(value interface{}) (string, error) {
+	s, ok := value.(string)
+	switch {
+	case value == nil:
+		return "", errors.New("spec.managementPolicy is null; leave it out for Enforce, or set Enforce or DryRun")
+	case !ok:
+		return "", errors.New("spec.managementPolicy must be a string")
+	case strings.TrimSpace(s) == "":
+		return "", errors.New("spec.managementPolicy is empty; leave it out for Enforce, or set Enforce or DryRun")
+	}
+	return s, nil
+}
+
+// policyLike reports whether key is managementPolicy up to letter case, separators (_, -, ., spaces) and one typo
+func policyLike(key string) bool {
+	var b strings.Builder
+	for _, r := range strings.ToLower(key) {
+		if !strings.ContainsRune("_-. \t", r) {
+			b.WriteRune(r)
+		}
+	}
+	return withinOneEdit(b.String(), "managementpolicy")
+}
+
+// withinOneEdit reports whether a and b are equal or one insertion, deletion, substitution or swap of neighbours apart
+func withinOneEdit(a, b string) bool {
+	if len(a) < len(b) {
+		a, b = b, a
+	}
+	if len(a)-len(b) > 1 {
+		return false
+	}
+	i := 0
+	for i < len(b) && a[i] == b[i] {
+		i++
+	}
+	switch {
+	case i == len(b):
+		return true
+	case len(a) > len(b):
+		return a[i+1:] == b[i:]
+	case a[i+1:] == b[i+1:]:
+		return true
+	}
+	return i+1 < len(b) && a[i] == b[i+1] && a[i+1] == b[i] && a[i+2:] == b[i+2:]
+}
+
+// kindTakesPolicy refuses a policy the kind's CRD does not allow
+func kindTakesPolicy(kind crdKind, policy string) error {
+	switch {
+	case policy == "", policy == o2types.ManagementPolicyEnforce, policy == o2types.ManagementPolicyDryRun:
+		return nil
+	case kind.singleton:
+		return checkPolicy(policy)
+	}
+	return fmt.Errorf("managementPolicy %q is not allowed; use %s or %s (the default is %s)", policy, o2types.ManagementPolicyEnforce,
+		o2types.ManagementPolicyDryRun, o2types.ManagementPolicyEnforce)
+}
+
+// printUnplanned reports a DryRun document of a kind whose only matching read changes the server, so it is not read at all
+func printUnplanned(doc manifestDoc) error {
+	var obj struct {
+		Spec struct {
+			Name string `json:"name"`
+		} `json:"spec"`
+	}
+	if err := decodeCRD(doc, &obj); err != nil {
+		return err
+	}
+	if err := requireName(doc, obj.Spec.Name); err != nil {
+		return err
+	}
+	fmt.Fprintf(output.Stdout, "not compared %s/%s (managementPolicy DryRun, nothing written): %s\n", doc.kind.name, obj.Spec.Name, doc.kind.dryRunUnread)
+	return nil
+}
+
+// printDryRunPlan prints what applying a DryRun document would do, in the form --dry-run prints it, and that nothing was written
+func printDryRunPlan(plan *objectPlan) {
+	const note = " (managementPolicy DryRun, nothing written)"
+	switch {
+	case !plan.exists:
+		fmt.Fprintf(output.Stdout, "would create %s%s\n", plan.label, note)
+	case len(plan.diffs) == 0:
+		fmt.Fprintf(output.Stdout, "unchanged %s%s\n", plan.label, note)
+	default:
+		fmt.Fprintf(output.Stdout, "would update %s%s\n", plan.label, note)
+		printDiffs(plan)
+	}
+}
+
 // confirmOrgWide plans the org-wide documents and refuses, before any write, when one would be created or updated
-func confirmOrgWide(p *planner, docs []manifestDoc) error {
+func confirmOrgWide(p *planner, docs []manifestDoc, policies []string) error {
 	var changes []string
-	for _, doc := range docs {
-		if !doc.kind.orgWide {
+	for i, doc := range docs {
+		if !doc.kind.orgWide || o2types.IsDryRun(policies[i]) {
 			continue
 		}
 		plan, err := p.plan(doc)
@@ -288,7 +458,7 @@ func loadApplyDocs(files []string, crd bool) ([]manifestDoc, *manifestRefs, erro
 
 func printDiffs(plan *objectPlan) {
 	for _, d := range plan.diffs {
-		fmt.Fprintf(output.Stdout, "  ~ %s\n", formatDiff(plan.prefix, d))
+		fmt.Fprintf(output.Stdout, "  ~ %s\n", o2plan.FormatDiff(plan.prefix, d))
 	}
 }
 

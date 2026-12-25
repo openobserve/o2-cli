@@ -13,6 +13,7 @@ import (
 	"github.com/openobserve/o2-cli/v2/internal/output"
 	o2types "github.com/openobserve/o2-k8s-operator/v2/api/v1"
 	"github.com/openobserve/o2-k8s-operator/v2/pkg/openobserve"
+	o2plan "github.com/openobserve/o2-k8s-operator/v2/pkg/plan"
 	"github.com/spf13/cobra"
 )
 
@@ -979,7 +980,8 @@ func (p *planner) planOncallTeam(doc manifestDoc) (*objectPlan, error) {
 	if err != nil {
 		return nil, err
 	}
-	plan.diffs, err = compareSpecs(want, stored.spec, compareRules{keepUnset: map[string]bool{"schedule": true, "escalationPolicy": true, "channel": true}})
+	have, _ := stored.spec.(o2types.OpenObserveOncallTeamSpec)
+	plan.diffs, err = o2plan.OncallTeam(want, have)
 	plan.update = func(ctx context.Context) error {
 		_, err := writeOncallTeam(ctx, p.client, org, current, &spec, refs)
 		return err
@@ -1048,9 +1050,7 @@ func (p *planner) planOncallOwnershipRule(doc manifestDoc) (*objectPlan, error) 
 		current := list[i]
 		plan.exists = true
 		plan.label += " (" + current.ID + ")"
-		if current.TeamID != teamID {
-			plan.diffs = []fieldDiff{{path: []string{"team"}, server: current.TeamID, file: teamID}}
-		}
+		plan.diffs = o2plan.OncallOwnershipRule(teamID, current)
 		plan.update = func(ctx context.Context) error {
 			return p.client.UpdateOncallOwnershipRule(ctx, org, &openobserve.OncallOwnershipRule{ID: current.ID, TeamID: teamID, Dimensions: spec.Dimensions})
 		}

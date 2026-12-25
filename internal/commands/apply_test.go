@@ -13,6 +13,7 @@ import (
 	"testing"
 
 	"github.com/openobserve/o2-k8s-operator/v2/pkg/openobserve"
+	o2plan "github.com/openobserve/o2-k8s-operator/v2/pkg/plan"
 )
 
 const applyManifest = `apiVersion: openobserve.ai/v1alpha1
@@ -251,22 +252,22 @@ func TestLoadManifestsReadsDirectoriesInApplyOrder(t *testing.T) {
 func TestCompareValuesRules(t *testing.T) {
 	server := map[string]interface{}{"a": 1.0, "b": "x\n", "c": map[string]interface{}{"d": true, "e": "kept"}, "f": []interface{}{1.0, 2.0}, "h": "secret1"}
 	file := map[string]interface{}{"a": json.Number("1"), "b": "x", "c": map[string]interface{}{"d": true}, "f": []interface{}{1.0}, "g": false, "h": "secret2"}
-	diffs := compareValues(file, server, compareRules{
-		partial: func(p []string) bool { return len(p) == 2 && p[0] == "c" },
-		secret:  func(p []string) bool { return p[0] == "h" },
+	diffs := o2plan.Compare(file, server, o2plan.Rules{
+		Partial: func(p []string) bool { return len(p) == 2 && p[0] == "c" },
+		Secret:  func(p []string) bool { return p[0] == "h" },
 	})
 	var got []string
 	for _, d := range diffs {
-		got = append(got, formatDiff("spec", d))
+		got = append(got, o2plan.FormatDiff("spec", d))
 	}
 	want := []string{"spec.f: server [1,2], file [1]", "spec.h: differs (secret, not shown)"}
 	if strings.Join(got, "|") != strings.Join(want, "|") {
 		t.Fatalf("got %q, want %q", got, want)
 	}
-	if d := compareValues(map[string]interface{}{"k": "v"}, map[string]interface{}{"k": "v", "z": 1.0}, compareRules{keepUnset: map[string]bool{"z": true}}); len(d) != 0 {
+	if d := o2plan.Compare(map[string]interface{}{"k": "v"}, map[string]interface{}{"k": "v", "z": 1.0}, o2plan.Rules{KeepUnset: map[string]bool{"z": true}}); len(d) != 0 {
 		t.Fatalf("a keep-unset field must not differ: %v", d)
 	}
-	if d := compareValues(map[string]interface{}{"u": openobserve.SecretPlaceholder}, map[string]interface{}{"u": "real"}, compareRules{}); len(d) != 0 {
+	if d := o2plan.Compare(map[string]interface{}{"u": openobserve.SecretPlaceholder}, map[string]interface{}{"u": "real"}, o2plan.Rules{}); len(d) != 0 {
 		t.Fatalf("a placeholder stands for the server's value: %v", d)
 	}
 }
@@ -385,13 +386,13 @@ func TestApplySameNameAlertsWithOrgOverrideCreatesBoth(t *testing.T) {
 func TestCompareValuesKeepsTypesOfPresentValues(t *testing.T) {
 	server := map[string]interface{}{"data": map[string]interface{}{"value": 0.0, "list": []interface{}{}, "text": ""}}
 	file := map[string]interface{}{"data": map[string]interface{}{"value": false, "list": map[string]interface{}{}, "text": 0.0}}
-	if d := compareValues(file, server, compareRules{}); len(d) != 3 {
+	if d := o2plan.Compare(file, server, o2plan.Rules{}); len(d) != 3 {
 		t.Fatalf("present values of different JSON types must differ, got %v", d)
 	}
-	if d := compareValues(map[string]interface{}{"data": map[string]interface{}{}}, server, compareRules{}); len(d) != 0 {
+	if d := o2plan.Compare(map[string]interface{}{"data": map[string]interface{}{}}, server, o2plan.Rules{}); len(d) != 0 {
 		t.Fatalf("a field the file leaves out equals the server's zero value: %v", d)
 	}
-	if d := compareValues(map[string]interface{}{"n": json.Number("0"), "s": "x\n"}, map[string]interface{}{"n": 0.0, "s": "x", "b": false}, compareRules{}); len(d) != 0 {
+	if d := o2plan.Compare(map[string]interface{}{"n": json.Number("0"), "s": "x\n"}, map[string]interface{}{"n": 0.0, "s": "x", "b": false}, o2plan.Rules{}); len(d) != 0 {
 		t.Fatalf("numbers compare by value and a missing value equals false: %v", d)
 	}
 }

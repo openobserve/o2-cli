@@ -225,7 +225,18 @@ its place. 'o2 diff' compares the resolved headers byte for byte and never
 shows them.
 
 --dry-run prints what would be created and updated, with the fields that would
-change (secret values hidden as in 'o2 diff'), and changes nothing. A failed
+change (secret values hidden as in 'o2 diff'), and changes nothing. A CRD
+document with spec.managementPolicy DryRun is treated the same way on its own:
+apply prints its plan, marked "managementPolicy DryRun, nothing written", and
+writes nothing for it, while the other documents are applied; it needs no
+--yes and is no second writer of a Destination with headersFrom. A DryRun
+IncidentIntegration is not read at all, since the list it is matched through
+creates the default integration; status pages stay skipped. managementPolicy
+is never compared or sent; a value other than Enforce or DryRun (or Observe on
+OrgSettings, AlertCalibrationConfig, OncallRoutingConfig and FleetSettings), a
+null, empty or non-string value, a key that is managementPolicy up to letter
+case, separators or one typo, or one outside spec stops the run before any
+request; leave the key out for Enforce. A failed
 object is reported and the others are still applied; the command then exits 1.
 A kind that changes the whole organization is created or updated only with
 --yes; without it nothing is sent.`

@@ -10,6 +10,7 @@ import (
 
 	"github.com/openobserve/o2-cli/v2/internal/config"
 	"github.com/openobserve/o2-k8s-operator/v2/pkg/openobserve"
+	o2plan "github.com/openobserve/o2-k8s-operator/v2/pkg/plan"
 )
 
 // storedAlert is an alert as the server returns it, with settings beyond the CRD defaults
@@ -66,8 +67,8 @@ func TestExportThenCreateReproducesTheAlert(t *testing.T) {
 	}
 	var sent map[string]interface{}
 	_ = json.Unmarshal([]byte(posts[0].Body), &sent)
-	stored, _ := toGeneric(storedAlert)
-	if diffs := compareValues(sent, stored, compareRules{ignore: alertServerOnly}); len(diffs) != 0 {
+	stored, _ := o2plan.ToGeneric(storedAlert)
+	if diffs := o2plan.Compare(sent, stored, o2plan.Rules{Ignore: alertServerOnly}); len(diffs) != 0 {
 		t.Fatalf("the created alert differs from the exported one: %v", diffs)
 	}
 }
@@ -124,8 +125,8 @@ func TestExportThenCreateReproducesDashboardPipelineAndFolder(t *testing.T) {
 	if len(posts) != 1 || posts[0].Query != "folder=f2" || json.Unmarshal([]byte(posts[0].Body), &sent) != nil {
 		t.Fatalf("want one dashboard create in f2, got %+v", posts)
 	}
-	want, _ := toGeneric(inner)
-	if diffs := compareValues(sent, want, compareRules{ignore: map[string]bool{"dashboardId": true, "owner": true, "folder_id": true}}); len(diffs) != 0 {
+	want, _ := o2plan.ToGeneric(inner)
+	if diffs := o2plan.Compare(sent, want, o2plan.Rules{Ignore: map[string]bool{"dashboardId": true, "owner": true, "folder_id": true}}); len(diffs) != 0 {
 		t.Fatalf("the created dashboard differs: %v", diffs)
 	}
 
@@ -140,9 +141,9 @@ func TestExportThenCreateReproducesDashboardPipelineAndFolder(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	stored, _ := toGeneric(pipeline)
+	stored, _ := o2plan.ToGeneric(pipeline)
 	orig, _ := pipelineComparableOf(stored)
-	if diffs := compareValues(got, orig, compareRules{}); len(diffs) != 0 {
+	if diffs := o2plan.Compare(got, orig, o2plan.Rules{}); len(diffs) != 0 {
 		t.Fatalf("the created pipeline differs: %v", diffs)
 	}
 

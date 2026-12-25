@@ -26,7 +26,10 @@ fragments below.
 | `failed to parse YAML` | Not valid YAML for `--crd` or `delete -f` | Fix the file |
 | `is not JSON; it looks like a Kubernetes CRD, so pass --crd` | A CRD given to `create` or `update` without `--crd` | Add `--crd` |
 | `is a Kubernetes CRD, so pass --crd` | A CRD in JSON given to `create`, `update`, `apply` or `diff` without `--crd` | Add `--crd` |
-| `managementPolicy "..." is not allowed` | An org singleton's policy is not exactly `Enforce`, `Observe` or empty | Spell it `Enforce` or `Observe`; nothing was sent |
+| `managementPolicy "..." is not allowed` | A policy is not exactly `Enforce` or `DryRun` (or `Observe` on an org singleton) | Spell it exactly; nothing was sent |
+| `spec.managementPolicy is null` or `is empty` | The key is set without a value | Leave the key out for `Enforce`, or set `Enforce` or `DryRun`; nothing was sent |
+| `must be spelled managementPolicy` or `Spec must be spelled spec` | A policy key that is `managementPolicy` up to case, separators, spaces or one typo, or under `Spec` | Spell the key `spec.managementPolicy`; nothing was sent |
+| `must be spec.managementPolicy` | A policy key at the document root or under another field such as `metadata` | Move it under `spec`; nothing was sent |
 | `--secret-yaml and --token-file must name different files` | The two paths reach one file (spelling, symlink, hard link or letter case) | Give two different files; nothing was sent |
 | `without an ID, so it cannot be changed` | The server listed a pipeline with neither `pipeline_id` nor `id` | Check the server; nothing was sent |
 | `composite_invalid_expression` | Bad composite expression | Brace-wrap alert IDs; use `&&`, `||`, `!` |

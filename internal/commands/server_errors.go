@@ -18,6 +18,7 @@ import (
 	"sync"
 
 	"github.com/openobserve/o2-k8s-operator/v2/pkg/openobserve"
+	o2plan "github.com/openobserve/o2-k8s-operator/v2/pkg/plan"
 )
 
 // envShowServerErrors hands the client the reply to a refused credential-bearing write, scrubbed, instead of a sanitised one
@@ -1034,13 +1035,13 @@ func credentialWrite(req *http.Request, body []byte) (credentialRequest, bool) {
 
 // requestSecrets lists the credential strings of a request body by the export classifiers, and those of its kind
 func requestSecrets(path string, v interface{}) []string {
-	out := secretStrings(v, nil, nil)
+	out := o2plan.SecretStrings(v, nil, nil)
 	m, ok := v.(map[string]interface{})
 	if !ok {
 		return out
 	}
 	if strings.Contains(path, "/synthetics") {
-		out = append(out, syntheticSecrets(m)...)
+		out = append(out, o2plan.SyntheticSecrets(m)...)
 	}
 	if pw, ok := m["password"].(string); ok && pw != "" && strings.Contains(path, "/status_pages") {
 		out = append(out, pw)
@@ -1098,7 +1099,7 @@ func guardMessage(line string) string {
 		}
 		line = scrubSecrets(line, w.secrets)
 	}
-	return redactURLs(line)
+	return o2plan.RedactURLs(line)
 }
 
 // pieceIndexes finds piece in line, short pieces only as whole words

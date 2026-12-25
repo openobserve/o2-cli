@@ -10,24 +10,8 @@ import (
 
 	o2types "github.com/openobserve/o2-k8s-operator/v2/api/v1"
 	"github.com/openobserve/o2-k8s-operator/v2/pkg/openobserve"
+	o2plan "github.com/openobserve/o2-k8s-operator/v2/pkg/plan"
 )
-
-// compositeServerKeys are raw composite fields the server maintains or that say where the composite lives
-var compositeServerKeys = map[string]bool{
-	"id": true, "folderId": true, "folder_id": true, "owner": true, "children": true, "evaluation": true,
-	"scheduler_job_present": true, "last_triggered_at": true, "last_satisfied_at": true, "updated_at": true, "last_edited_by": true,
-}
-
-// sloServerKeys are raw SLO fields the server maintains or that say where the SLO lives
-var sloServerKeys = map[string]bool{
-	"id": true, "org": true, "folder_id": true, "owner": true, "definition_generation": true, "groups_reserved": true, "status": true,
-}
-
-// syntheticServerKeys are raw synthetic fields the server maintains or that say where the check lives
-var syntheticServerKeys = map[string]bool{
-	"id": true, "org_id": true, "folder_id": true, "owner": true, "created_at": true, "updated_at": true, "next_run_at": true,
-	"last_triggered_at": true, "last_check_status": true, "environments": true,
-}
 
 // manifestRefs are what documents of the same files refer to, by metadata.name and then metadata.namespace
 type manifestRefs struct {
@@ -281,36 +265,6 @@ func compositeWrite(ctx context.Context, client *openobserve.Client, org string,
 	return body, nil
 }
 
-// compositeComparable is a composite body as plain fields, with the expression in the server's canonical form
-func compositeComparable(w openobserve.CompositeAlertWrite, folder string) map[string]interface{} {
-	expr := w.CompositeCondition.Expression
-	if canonical, err := openobserve.CanonicalCompositeExpression(expr); err == nil {
-		expr = canonical
-	}
-	return map[string]interface{}{
-		"name": w.Name, "description": w.Description, "enabled": w.Enabled, "destinations": w.Destinations, "template": w.Template,
-		"contextAttributes": w.ContextAttributes, "silence": w.TriggerCondition.Silence, "pendingPeriodSec": w.PendingPeriodSec,
-		"priority": w.Priority, "tags": w.Tags, "expression": expr, "warningCountsAsFiring": w.CompositeCondition.WarningCountsAsFiring,
-		"staleChildPolicy": w.CompositeCondition.StaleChildPolicy, "folderName": folderOrDefault(folder),
-	}
-}
-
-// compositeStoredWrite is the write body that would reproduce a stored composite
-func compositeStoredWrite(ca *openobserve.CompositeAlert) openobserve.CompositeAlertWrite {
-	w := openobserve.CompositeAlertWrite{
-		Name: ca.Name, Enabled: ca.Enabled, Destinations: ca.Destinations, ContextAttributes: ca.ContextAttributes,
-		PendingPeriodSec: ca.PendingPeriodSec, Priority: ca.Priority, Tags: ca.Tags, CompositeCondition: ca.CompositeCondition,
-	}
-	if ca.Description != nil {
-		w.Description = *ca.Description
-	}
-	if ca.Template != nil {
-		w.Template = *ca.Template
-	}
-	w.TriggerCondition.Silence = ca.TriggerCondition.Silence
-	return w
-}
-
 // findComposite finds the composite named name, in folderRef when the name is used in several folders; nil if absent
 func findComposite(ctx context.Context, client *openobserve.Client, org, name, folderRef string) (*openobserve.CompositeAlert, error) {
 	existing, err := lookupAlert(ctx, client, org, name, "")
@@ -340,7 +294,7 @@ func writeComposite(ctx context.Context, client *openobserve.Client, org, folder
 		id, err := client.CreateCompositeAlert(ctx, org, folderID, body)
 		return id, withCompositeHint(err)
 	}
-	if !sameFolderID(current.FolderID, folderID) {
+	if !o2plan.SameFolderID(current.FolderID, folderID) {
 		if err := client.MoveAlerts(ctx, org, orDefaultFolder(current.FolderID), folderID, []string{current.ID}); err != nil {
 			return "", fmt.Errorf("failed to move it to folder '%s': %w", folderRef, err)
 		}
@@ -354,10 +308,6 @@ func withCompositeHint(err error) error {
 		return fmt.Errorf("%w (%s)", err, hint)
 	}
 	return err
-}
-
-func sameFolderID(a, b string) bool {
-	return orDefaultFolder(a) == orDefaultFolder(b)
 }
 
 func orDefaultFolder(id string) string {
@@ -407,7 +357,7 @@ func (p *planner) planCompositeAlert(doc manifestDoc) (*objectPlan, error) {
 	if err != nil {
 		return nil, err
 	}
-	plan.diffs, err = compareSpecs(compositeComparable(body, want), compositeComparable(compositeStoredWrite(current), have), compareRules{})
+	plan.diffs, err = o2plan.CompositeAlert(body, want, current, have)
 	return plan, err
 }
 
@@ -436,7 +386,7 @@ func (p *planner) planCompositeAlertRaw(doc manifestDoc) (*objectPlan, error) {
 	}
 	plan.exists = true
 	plan.label += " (" + current.ID + ")"
-	plan.diffs = rawDiffs(canonicalCompositeBody(d.body), stored, compositeServerKeys, nil)
+	plan.diffs = o2plan.RawDiffs(o2plan.CanonicalCompositeBody(d.body), stored, o2plan.CompositeServerKeys, nil)
 	plan.update = func(ctx context.Context) error {
 		fixed, err := setAlertFolderID(body, orDefaultFolder(current.FolderID))
 		if err != nil {
@@ -445,30 +395,6 @@ func (p *planner) planCompositeAlertRaw(doc manifestDoc) (*objectPlan, error) {
 		return withCompositeHint(p.client.UpdateAlertRaw(ctx, d.org, current.ID, orDefaultFolder(current.FolderID), fixed))
 	}
 	return plan, nil
-}
-
-// canonicalCompositeBody puts a raw body's expression in the server's canonical form, for comparing
-func canonicalCompositeBody(body map[string]interface{}) map[string]interface{} {
-	cond, ok := body["composite_condition"].(map[string]interface{})
-	if !ok {
-		return body
-	}
-	expr, _ := cond["expression"].(string)
-	canonical, err := openobserve.CanonicalCompositeExpression(expr)
-	if err != nil {
-		return body
-	}
-	out := map[string]interface{}{}
-	for k, v := range body {
-		out[k] = v
-	}
-	c := map[string]interface{}{}
-	for k, v := range cond {
-		c[k] = v
-	}
-	c["expression"] = canonical
-	out["composite_condition"] = c
-	return out
 }
 
 // sloBody resolves an SLO spec's alert indicator and builds the body the operator sends, for folderID
@@ -498,7 +424,7 @@ func findSLOByName(ctx context.Context, client *openobserve.Client, org, name, f
 		if s.Name != name {
 			continue
 		}
-		if folderID != "" && sameFolderID(s.FolderID, folderID) {
+		if folderID != "" && o2plan.SameFolderID(s.FolderID, folderID) {
 			return &s, nil
 		}
 		named = append(named, s)
@@ -525,7 +451,7 @@ func (p *planner) findManifestSLO(org, name, folderID string) (*openobserve.SLO,
 		return nil, err
 	}
 	for _, s := range list {
-		if s.Name == name && sameFolderID(s.FolderID, folderID) {
+		if s.Name == name && o2plan.SameFolderID(s.FolderID, folderID) {
 			return &s, nil
 		}
 	}
@@ -574,29 +500,18 @@ func (p *planner) planSLO(doc manifestDoc) (*objectPlan, error) {
 	}
 	plan.label += " (" + current.ID + ")"
 	known := ""
-	if folder != nil && sameFolderID(folder.FolderID, current.FolderID) {
+	if folder != nil && o2plan.SameFolderID(folder.FolderID, current.FolderID) {
 		known = folder.Name
 	}
 	have, err := p.folderName(org, "alerts", current.FolderID, known)
 	if err != nil {
 		return nil, err
 	}
-	server, err := openobserve.SLOSpecFromServer(current, have)
+	want, err := p.folderName(org, "alerts", folderRef, "")
 	if err != nil {
 		return nil, err
 	}
-	want := spec
-	if want.FolderName, err = p.folderName(org, "alerts", folderRef, ""); err != nil {
-		return nil, err
-	}
-	server.FolderName = folderOrDefault(server.FolderName)
-	if want.SliceIntervalSecs == 300 {
-		want.SliceIntervalSecs = 0
-	}
-	if want.SLI.Alert != nil {
-		want.SLI.Alert = &o2types.SLOAlertIndicator{AlertID: alertID}
-	}
-	plan.diffs, err = compareSpecs(want, server, compareRules{})
+	plan.diffs, err = o2plan.SLO(spec, want, alertID, current, have)
 	return plan, err
 }
 
@@ -611,7 +526,7 @@ func writeSLO(ctx context.Context, client *openobserve.Client, org, folderRef st
 	if current == nil {
 		return client.CreateSLO(ctx, org, &out)
 	}
-	if !sameFolderID(current.FolderID, folderID) {
+	if !o2plan.SameFolderID(current.FolderID, folderID) {
 		if err := client.MoveSLOs(ctx, org, current.FolderID, folderID, []string{current.ID}); err != nil {
 			return "", err
 		}
@@ -633,13 +548,13 @@ func (p *planner) planSLORaw(doc manifestDoc) (*objectPlan, error) {
 	if err != nil || current == nil {
 		return plan, err
 	}
-	stored, err := toGeneric(current)
+	stored, err := o2plan.ToGeneric(current)
 	if err != nil {
 		return nil, err
 	}
 	plan.exists = true
 	plan.label += " (" + current.ID + ")"
-	plan.diffs = rawDiffs(d.body, stored, sloServerKeys, nil)
+	plan.diffs = o2plan.RawDiffs(d.body, stored, o2plan.SLOServerKeys, nil)
 	plan.update = func(ctx context.Context) error {
 		body, err := withJSONField(doc.raw, "folder_id", orDefaultFolder(current.FolderID))
 		if err != nil {
@@ -692,7 +607,7 @@ func readSyntheticStored(ctx context.Context, client *openobserve.Client, org st
 		return nil, nil, fmt.Errorf("synthetic %s is gone", listed.ID)
 	}
 	// A read naming another check would send this file, its credentials and its folder move to that check.
-	if stored.ID != listed.ID || stored.Name != listed.Name || (listed.FolderID != "" && !sameFolderID(stored.FolderID, listed.FolderID)) {
+	if stored.ID != listed.ID || stored.Name != listed.Name || (listed.FolderID != "" && !o2plan.SameFolderID(stored.FolderID, listed.FolderID)) {
 		return nil, nil, fmt.Errorf("OpenObserve listed synthetic %s as '%s', but reading it returned check %s '%s'; nothing was written, run the command again",
 			listed.ID, listed.Name, stored.ID, stored.Name)
 	}
@@ -720,7 +635,7 @@ func writeSynthetic(ctx context.Context, client *openobserve.Client, org, folder
 	if current == nil {
 		return client.CreateSyntheticRaw(ctx, org, folderID, body)
 	}
-	if !sameFolderID(current.FolderID, folderID) {
+	if !o2plan.SameFolderID(current.FolderID, folderID) {
 		if err := client.MoveSynthetic(ctx, org, current.ID, orDefaultFolder(current.FolderID), folderID); err != nil {
 			return "", err
 		}
@@ -769,7 +684,7 @@ func (p *planner) planSynthetic(doc manifestDoc) (*objectPlan, error) {
 	}
 	plan.exists = true
 	plan.label += " (" + found.ID + ")"
-	plan.secrets = syntheticSecrets(want, stored)
+	plan.secrets = o2plan.SyntheticSecrets(want, stored)
 	plan.update = func(ctx context.Context) error {
 		if err := openobserve.KeepSyntheticCredentials(want, stored); err != nil {
 			return syntheticCredentialError(err, true)
@@ -780,23 +695,13 @@ func (p *planner) planSynthetic(doc manifestDoc) (*objectPlan, error) {
 	if err != nil {
 		return nil, err
 	}
-	server, _, err := openobserve.SyntheticSpecFromServer(current, have)
+	wantFolder, err := p.folderName(org, "synthetics", folderRef, "")
 	if err != nil {
 		return nil, err
 	}
-	server.FolderName = folderOrDefault(server.FolderName)
-	normalized, err := comparableSyntheticSpec(spec)
-	if err != nil {
+	if plan.diffs, err = o2plan.Synthetic(spec, wantFolder, want, current, stored, have); err != nil {
 		return nil, err
 	}
-	if normalized.FolderName, err = p.folderName(org, "synthetics", folderRef, ""); err != nil {
-		return nil, err
-	}
-	plan.diffs, err = compareSpecs(normalized, server, compareRules{partial: func(path []string) bool { return len(path) > 0 && path[0] == "config" }, secret: syntheticSpecSecretPath})
-	if err != nil {
-		return nil, err
-	}
-	plan.diffs = append(plan.diffs, credentialDiffs(want, stored)...)
 	return plan, nil
 }
 
@@ -808,35 +713,6 @@ func sendSynthetic(ctx context.Context, client *openobserve.Client, org, folderR
 	}
 	_, err = writeSynthetic(ctx, client, org, folderRef, current, raw)
 	return err
-}
-
-// comparableSyntheticSpec is a spec in the form an export gives, so credentials, which the server may not return, are not compared
-func comparableSyntheticSpec(spec o2types.OpenObserveSyntheticSpec) (o2types.OpenObserveSyntheticSpec, error) {
-	body := openobserve.SyntheticFromSpec(&spec, func(string, string) (string, bool) { return "", false })
-	out, _, err := openobserve.SyntheticSpecFromServer(body, spec.FolderName)
-	if err != nil {
-		return out, err
-	}
-	out.FolderName = spec.FolderName
-	return out, nil
-}
-
-// credentialDiffs lists the credentials the file and the server both have and that differ, never showing them
-func credentialDiffs(want, stored map[string]interface{}) []fieldDiff {
-	have := map[string]string{}
-	for _, c := range openobserve.SyntheticCredentials(stored) {
-		have[c.Path] = c.Value
-	}
-	var out []fieldDiff
-	for _, c := range openobserve.SyntheticCredentials(want) {
-		server := have[c.Path]
-		if openobserve.IsSecretPlaceholder(c.Value) || server == "" || openobserve.IsSecretPlaceholder(server) || server == c.Value {
-			continue
-		}
-		out = append(out, fieldDiff{path: strings.Split(c.Path, "."), server: "", file: "", secret: true})
-	}
-	sort.SliceStable(out, func(i, j int) bool { return strings.Join(out[i].path, ".") < strings.Join(out[j].path, ".") })
-	return out
 }
 
 func (p *planner) planSyntheticRaw(doc manifestDoc) (*objectPlan, error) {
@@ -862,8 +738,8 @@ func (p *planner) planSyntheticRaw(doc manifestDoc) (*objectPlan, error) {
 	}
 	plan.exists = true
 	plan.label += " (" + found.ID + ")"
-	plan.secrets = syntheticSecrets(d.body, stored)
-	plan.diffs, err = syntheticRawDiffs(d.body, stored)
+	plan.secrets = o2plan.SyntheticSecrets(d.body, stored)
+	plan.diffs, err = o2plan.SyntheticRawDiffs(d.body, stored)
 	if err != nil {
 		return nil, err
 	}
@@ -874,57 +750,4 @@ func (p *planner) planSyntheticRaw(doc manifestDoc) (*objectPlan, error) {
 		return sendSynthetic(ctx, p.client, d.org, current.FolderID, current, d.body)
 	}
 	return plan, nil
-}
-
-// syntheticRawDiffs compares a raw check body with the stored one, showing values only after the export's credential redaction
-func syntheticRawDiffs(body, stored map[string]interface{}) ([]fieldDiff, error) {
-	rf, err := toGeneric(body)
-	if err != nil {
-		return nil, err
-	}
-	rs, err := toGeneric(stored)
-	if err != nil {
-		return nil, err
-	}
-	openobserve.RedactSyntheticCredentials(rf)
-	openobserve.RedactSyntheticCredentials(rs)
-	return compareValues(body, stored, compareRules{partial: everyField, ignore: syntheticServerKeys, secret: syntheticSecretPath,
-		redacted: &redactedPair{file: rf, server: rs}, nullSet: true}), nil
-}
-
-// syntheticSecrets lists the credential strings of raw check bodies, for removal from error messages
-func syntheticSecrets(bodies ...map[string]interface{}) []string {
-	var out []string
-	for _, body := range bodies {
-		redacted, err := toGeneric(body)
-		if err != nil {
-			continue
-		}
-		openobserve.RedactSyntheticCredentials(redacted)
-		out = append(out, secretStrings(body, redacted, syntheticSecretPath)...)
-	}
-	return out
-}
-
-// syntheticSpecSecretPath is true for credentials in a Synthetic spec's config; its auth, cookies and variables only name Secrets
-func syntheticSpecSecretPath(path []string) bool {
-	return len(path) > 0 && path[0] == "config" && syntheticSecretPath(path)
-}
-
-// syntheticSecretPath is true for raw check fields that hold or may hold credentials
-func syntheticSecretPath(path []string) bool {
-	if len(path) == 0 {
-		return false
-	}
-	switch path[0] {
-	case "auth", "cookies", "variables":
-		return true
-	case "config":
-		for _, p := range path {
-			if p == "headers" || p == "secrets" || p == "auth" {
-				return true
-			}
-		}
-	}
-	return false
 }
