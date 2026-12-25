@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [2.4.0] - 2026-12-25
+
 ### Added
 
 - `o2 apply` honours `spec.managementPolicy: DryRun` on every CRD kind it applies: it prints that document's plan, as
