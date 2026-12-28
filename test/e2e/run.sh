@@ -27,8 +27,10 @@ cleanup() {
 trap cleanup EXIT
 
 # Publishing to port 0 lets Docker pick a free host port, so parallel runs never collide.
+# Stream statistics reach the stream list after the WAL is persisted (ZO_MAX_FILE_RETENTION_TIME), the stats job runs (every
+# max(10s, ZO_CALCULATE_STATS_INTERVAL)) and the stats cache reloads (every max(60s, it)): about 90 s with these, not 20 minutes.
 docker run -d --name "$name" -p 127.0.0.1:0:5080 \
-  -e ZO_ROOT_USER_EMAIL="$user" -e ZO_ROOT_USER_PASSWORD="$pass" \
+  -e ZO_ROOT_USER_EMAIL="$user" -e ZO_ROOT_USER_PASSWORD="$pass" -e ZO_MAX_FILE_RETENTION_TIME=10 -e ZO_CALCULATE_STATS_INTERVAL=10 \
   "$image" >/dev/null
 # On a busy host the published port can appear a moment after docker run returns.
 port=""
@@ -63,7 +65,7 @@ rc=0
 docker run -d --name "$ent_name" -p 127.0.0.1:0:5080 \
   -e ZO_ROOT_USER_EMAIL="$user" -e ZO_ROOT_USER_PASSWORD="$pass" -e ZO_SKIP_SSRF_CHECKS=true \
   -e ZO_SMTP_ENABLED=true -e ZO_SMTP_HOST=localhost -e ZO_SMTP_FROM_EMAIL=alerts@example.com -e O2_INCIDENTS_ENABLED=true \
-  -e ZO_STATUS_PAGE_DOMAIN_TLS=proxy \
+  -e ZO_STATUS_PAGE_DOMAIN_TLS=proxy -e ZO_MAX_FILE_RETENTION_TIME=10 -e ZO_CALCULATE_STATS_INTERVAL=10 \
   "$ent_image" >/dev/null
 ent_port=""
 for _ in $(seq 1 15); do

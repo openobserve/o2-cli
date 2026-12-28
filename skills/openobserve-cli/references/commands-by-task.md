@@ -28,7 +28,7 @@ o2 delete dashboard -f dashboard.yaml          # every dashboard with that title
 ## Alerts
 
 ```bash
-o2 list alert                                  # whole organization
+o2 list alert                                  # whole organization, with STATE and LAST_TRIGGERED
 o2 list alert --folder team-a --enabled-only
 o2 get alert high-error-rate --folder team-a
 o2 create alert -f alert.json --folder team-a  # creates team-a if missing
@@ -119,7 +119,7 @@ o2 configure list
 ## Streams, saved views and reports
 
 ```bash
-o2 stream list --type logs                                 # name, type, docs, size, retention
+o2 stream list --type logs                                 # name, type, docs, size, retention, compressed size, last data
 o2 stream get app_logs -o json                             # settings in the server's form
 o2 stream create app_logs -f settings.json                 # empty stream, then the file's settings
 o2 stream update-settings app_logs -f settings.json        # only the keys in the file; lists are the whole list
@@ -139,11 +139,21 @@ o2 report create -f report.json --folder weekly            # raw /api/v2 report 
 o2 export --kind alert,template,destination --dir ./crds   # read-only; one file per object
 o2 export --kind dashboard --folder Team --config-ref openobserve-prod > team.yaml
 o2 get alert high-error-rate -o crd                        # one object as a CRD
-o2 diff -f ./crds --crd                                    # exit 0 same, 1 different, 2 error
+o2 diff -f ./crds --crd                                    # exit 0 same, 1 different, 2 error or invalid query
 o2 apply -f ./crds --crd --dry-run                         # what would be created or updated
 o2 apply -f ./crds --crd                                   # in dependency order: streams ... alerts, composites, SLOs ... synthetics
 o2 apply -f alert.json -f dashboard.json                   # raw API JSON; the kind is told from the fields
+o2 apply -f ./crds --crd --skip-query-validation           # do not ask the server to check Alert and SLO queries
 ```
+
+Before writing a document, `apply` (and `diff`) ask the server to parse new or
+changed Alert and SLO queries, without running a search. A query the server
+calls invalid is refused under its field path, such as
+`spec.queryCondition.sql: Schema error: No field named nope`, and nothing is
+written for that document; an unreachable server or a 5xx, 401, 403 or 404
+only warns. Copying alerts into another organization with `--org` refuses SQL
+over a stream that organization lacks (other than the alert's own stream):
+create the streams there first, or pass `--skip-query-validation`.
 
 Exported destinations hold `REDACTED_BY_O2_EXPORT` instead of header values,
 secret metadata and URL credentials. Redaction is classification-based; review
@@ -169,7 +179,7 @@ The Secret file still holds the value, so keep it private.
 o2 alert composite create -f composite.yaml --crd   # children: alertRef to an Alert in the file, or alertId
 o2 alert composite get checkout-down -o crd         # children named by alert ID
 o2 alert composite delete checkout-down             # the children are kept
-o2 slo list
+o2 slo list                                         # adds ATTAINMENT and BUDGET_LEFT, - until measured
 o2 slo create -f slo.json --folder Production       # raw API JSON; --crd for SLO CRDs
 o2 slo disable checkout-availability                # stop measuring, keep the definition
 o2 slo move checkout-availability --to-folder Team

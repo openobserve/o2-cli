@@ -185,8 +185,28 @@ func runAlertList(filterFolder string, enabledOnly bool) error {
 		output.PrintWarning("No alerts found")
 		return nil
 	}
+	if err := addAlertLive(ctx, client, org, items); err != nil {
+		return fail(err, fmt.Sprintf("Failed to read the alerts' state: %v", err))
+	}
 
 	return output.PrintAlerts(items, outputFormat)
+}
+
+// addAlertLive fills the state and last trigger of items from one list of the organization's alerts, whatever their number
+func addAlertLive(ctx context.Context, client *openobserve.Client, org string, items []output.AlertItem) error {
+	live, err := liveAlertStates(ctx, client, org)
+	if err != nil {
+		return err
+	}
+	for i := range items {
+		if l, ok := live[items[i].AlertID]; ok {
+			items[i].State = l.state
+			if l.lastTriggered != "" {
+				items[i].LastTriggered = l.lastTriggered
+			}
+		}
+	}
+	return nil
 }
 
 // alertItem is the one row conversion list and get share, so both report the same trigger timing
@@ -203,17 +223,18 @@ func alertItem(a openobserve.AlertListItem) output.AlertItem {
 		period = int64(per)
 	}
 	return output.AlertItem{
-		AlertID:     a.AlertID,
-		Name:        a.Name,
-		FolderID:    a.FolderID,
-		FolderName:  a.FolderName,
-		Owner:       a.Owner,
-		Description: a.Description,
-		QueryType:   queryType,
-		Enabled:     a.Enabled,
-		IsRealTime:  a.IsRealTime,
-		Frequency:   frequency,
-		Period:      period,
+		AlertID:       a.AlertID,
+		Name:          a.Name,
+		FolderID:      a.FolderID,
+		FolderName:    a.FolderName,
+		Owner:         a.Owner,
+		Description:   a.Description,
+		QueryType:     queryType,
+		Enabled:       a.Enabled,
+		IsRealTime:    a.IsRealTime,
+		Frequency:     frequency,
+		Period:        period,
+		LastTriggered: microsRFC3339(a.LastTriggeredAt),
 	}
 }
 
@@ -359,7 +380,7 @@ func newAlertGetCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "get <alert-name>",
 		Short: "Get an alert by name",
-		Long:  longAlertLookup,
+		Long:  longAlertGet,
 		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			alertName := args[0]
@@ -398,6 +419,9 @@ func runAlertGet(alertName string, folder string) error {
 	}
 
 	items := []output.AlertItem{alertItem(*alert)}
+	if err := addAlertLive(ctx, client, org, items); err != nil {
+		return fail(err, fmt.Sprintf("Failed to read the alert's state: %v", err))
+	}
 	return output.PrintAlerts(items, outputFormat)
 }
 

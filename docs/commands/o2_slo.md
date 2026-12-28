@@ -23,6 +23,13 @@ Deleting an SLO deletes the SLO alerts that watch it. Some Enterprise and Cloud
 roles may create and list SLOs but not read, update or delete one by ID; get
 then reads the SLO from the list, and the other commands report the 403.
 
+list and get show ATTAINMENT (the measured indicator over the window) and
+BUDGET_LEFT (error budget left, negative once overspent), in percent, from the
+server's current measurement; - means it is not measured yet, or has measured
+too little of the window. -o json and -o yaml add them under live_status
+({"attainment", "error_budget_remaining"}), which slo create, slo update, apply
+and diff drop from a raw file, so the output can be applied again.
+
 ### Options
 
 ```

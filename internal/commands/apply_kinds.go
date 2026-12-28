@@ -220,7 +220,7 @@ func (p *planner) planAlert(doc manifestDoc) (*objectPlan, error) {
 		obj.Spec.FolderID, obj.Spec.FolderName = folderID, ""
 		_, err = p.client.CreateAlert(ctx, org, &obj)
 		return err
-	}}
+	}, queries: alertSpecQueries(obj.Spec), queryOrg: org}
 	existing, err := p.lookupManifestAlert(org, name, folderRef)
 	if err != nil || existing == nil {
 		return plan, err
@@ -231,6 +231,7 @@ func (p *planner) planAlert(doc manifestDoc) (*objectPlan, error) {
 	if err != nil {
 		return nil, err
 	}
+	plan.queries = changedQueries(plan.queries, alertBodyQueries(stored, true))
 	serverFolder, err := p.folderName(org, "alerts", existing.FolderID, existing.FolderName)
 	if err != nil {
 		return nil, err

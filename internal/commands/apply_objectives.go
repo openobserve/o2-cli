@@ -489,7 +489,8 @@ func (p *planner) planSLO(doc manifestDoc) (*objectPlan, error) {
 	if err != nil {
 		return nil, err
 	}
-	plan := &objectPlan{label: "slo/" + spec.Name, prefix: "spec", exists: current != nil}
+	plan := &objectPlan{label: "slo/" + spec.Name, prefix: "spec", exists: current != nil, queryOrg: org,
+		queries: changedQueries(sloSpecQueries(spec), storedSLOQueries(current, true))}
 	write := func(ctx context.Context) error {
 		_, err := writeSLO(ctx, p.client, org, folderRef, current, body)
 		return err
@@ -535,6 +536,7 @@ func writeSLO(ctx context.Context, client *openobserve.Client, org, folderRef st
 }
 
 func (p *planner) planSLORaw(doc manifestDoc) (*objectPlan, error) {
+	doc.raw = withoutJSONField(doc.raw, sloLiveKey)
 	d, err := p.openRaw(doc, "name", false)
 	if err != nil {
 		return nil, err
@@ -543,11 +545,12 @@ func (p *planner) planSLORaw(doc manifestDoc) (*objectPlan, error) {
 	plan := &objectPlan{label: "slo/" + d.name, create: func(ctx context.Context) error {
 		_, err := p.client.CreateSLORaw(ctx, d.org, doc.raw)
 		return err
-	}}
+	}, queries: rawSLOQueries(d.body), queryOrg: d.org}
 	current, err := p.findManifestSLO(d.org, d.name, orDefaultFolder(folderID))
 	if err != nil || current == nil {
 		return plan, err
 	}
+	plan.queries = changedQueries(plan.queries, storedSLOQueries(current, false))
 	stored, err := o2plan.ToGeneric(current)
 	if err != nil {
 		return nil, err

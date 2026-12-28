@@ -30,6 +30,9 @@ type objectPlan struct {
 	update func(ctx context.Context) error
 	// secrets are credential values the writes carry, removed from the errors they return
 	secrets []string
+	// queries are the document's queries the server does not hold unchanged, checked in queryOrg before any write
+	queries  []serverQuery
+	queryOrg string
 }
 
 // Format prints a plan with every verb, %#v included, as its label and counts, so a printed plan never holds a credential it carries.
@@ -47,11 +50,17 @@ type planner struct {
 	orgErrs map[string]error
 	// refs are the Alert resources and Secrets of the files, which composites, SLOs and synthetics refer to
 	refs *manifestRefs
+	// skipQueryChecks is --skip-query-validation
+	skipQueryChecks bool
+	// readOnlyNoted is set once read-only mode has been reported as the reason queries are not checked
+	readOnlyNoted bool
+	// checksUnanswered is set once a query check got no answer, so later documents do not each wait for the budget
+	checksUnanswered bool
 }
 
 func newApplyCmd() *cobra.Command {
 	var files []string
-	var crd, dryRun, yes bool
+	var crd, dryRun, yes, skipQueries bool
 	cmd := &cobra.Command{
 		Use:   "apply",
 		Short: "Create or update objects from files, leaving unchanged ones alone",
@@ -62,12 +71,13 @@ func newApplyCmd() *cobra.Command {
   o2 export --kind alert | o2 apply -f - --crd --org staging`,
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
-			return runApply(files, crd, dryRun, yes)
+			return runApply(files, crd, dryRun, yes, skipQueries)
 		},
 	}
 	cmd.Flags().StringSliceVarP(&files, "file", "f", nil, "file or directory to apply, repeatable; - reads stdin (required)")
 	cmd.Flags().BoolVar(&crd, "crd", false, "read Kubernetes CRD YAML (multi-document) instead of raw API JSON")
 	cmd.Flags().BoolVar(&dryRun, "dry-run", false, "only print what would be created and updated, and the fields that would change")
+	addSkipQueryValidationFlag(cmd, &skipQueries)
 	addYesFlag(cmd, &yes, "creating or updating kinds that change the whole organization")
 	_ = cmd.MarkFlagRequired("file")
 	return cmd
@@ -75,7 +85,7 @@ func newApplyCmd() *cobra.Command {
 
 func newDiffCmd() *cobra.Command {
 	var files []string
-	var crd bool
+	var crd, skipQueries bool
 	cmd := &cobra.Command{
 		Use:   "diff",
 		Short: "Compare objects in files with the server, field by field",
@@ -86,7 +96,7 @@ func newDiffCmd() *cobra.Command {
 		Args:        cobra.NoArgs,
 		Annotations: map[string]string{errorExitCodeAnnotation: "2"},
 		RunE: func(cmd *cobra.Command, args []string) error {
-			changed, err := runDiff(files, crd)
+			changed, err := runDiff(files, crd, skipQueries)
 			if err != nil {
 				return &exitError{code: 2, err: err}
 			}
@@ -98,8 +108,14 @@ func newDiffCmd() *cobra.Command {
 	}
 	cmd.Flags().StringSliceVarP(&files, "file", "f", nil, "file or directory to compare, repeatable; - reads stdin (required)")
 	cmd.Flags().BoolVar(&crd, "crd", false, "read Kubernetes CRD YAML (multi-document) instead of raw API JSON")
+	addSkipQueryValidationFlag(cmd, &skipQueries)
 	_ = cmd.MarkFlagRequired("file")
 	return cmd
+}
+
+// addSkipQueryValidationFlag adds --skip-query-validation, which turns off the parse-only checks of Alert and SLO queries
+func addSkipQueryValidationFlag(cmd *cobra.Command, skip *bool) {
+	cmd.Flags().BoolVar(skip, "skip-query-validation", false, "do not ask OpenObserve to check Alert and SLO queries before writing or comparing")
 }
 
 func newPlanner(ctx context.Context) (*planner, error) {
@@ -140,7 +156,7 @@ func (p *planner) org(docOrg string) (string, error) {
 	return id, nil
 }
 
-func runApply(files []string, crd, dryRun, yes bool) error {
+func runApply(files []string, crd, dryRun, yes, skipQueries bool) error {
 	docs, refs, err := loadApplyDocs(files, crd)
 	if err != nil {
 		return err
@@ -155,7 +171,7 @@ func runApply(files []string, crd, dryRun, yes bool) error {
 	if err != nil {
 		return err
 	}
-	p.refs = refs
+	p.refs, p.skipQueryChecks = refs, skipQueries
 	// A DryRun document writes nothing, so it cannot collide with another one's writes.
 	var writers []manifestDoc
 	for i, doc := range docs {
@@ -194,6 +210,9 @@ func applyOne(ctx context.Context, p *planner, doc manifestDoc, policy string, d
 	plan, err := p.plan(doc)
 	if err != nil {
 		return err
+	}
+	if err := p.validateQueries(plan); err != nil {
+		return fmt.Errorf("%w; nothing was written for it", err)
 	}
 	if o2types.IsDryRun(policy) {
 		printDryRunPlan(plan)
@@ -394,7 +413,7 @@ func confirmOrgWide(p *planner, docs []manifestDoc, policies []string) error {
 }
 
 // runDiff prints the differences of every document and reports whether any differs or is missing
-func runDiff(files []string, crd bool) (bool, error) {
+func runDiff(files []string, crd, skipQueries bool) (bool, error) {
 	docs, refs, err := loadApplyDocs(files, crd)
 	if err != nil {
 		return false, err
@@ -405,13 +424,16 @@ func runDiff(files []string, crd bool) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	p.refs = refs
+	p.refs, p.skipQueryChecks = refs, skipQueries
 	if err := p.checkDestinationTargets(docs); err != nil {
 		return false, err
 	}
 	changed, failed := false, 0
 	for _, doc := range docs {
 		plan, err := p.plan(doc)
+		if err == nil {
+			err = p.validateQueries(plan)
+		}
 		switch {
 		case err != nil:
 			output.PrintError(fmt.Sprintf("%s: %v", doc.source, err))

@@ -10,7 +10,8 @@ Show an SLO with its indicator
 
 ### Synopsis
 
-Show an SLO, given by ID or name. With -o crd it is printed as the SLO CRD the
+Show an SLO, given by ID or name, with its measured attainment and error budget
+left as in 'o2 slo list'. With -o crd it is printed as the SLO CRD the
 OpenObserve operator applies; an alert indicator names its alert by ID.
 
 ```

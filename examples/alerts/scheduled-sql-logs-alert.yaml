@@ -60,7 +60,7 @@ spec:
         service,
         COUNT(*) as error_count,
         MAX(response_time) as max_response_time
-      FROM stream
+      FROM "default"
       WHERE
         level = 'ERROR'
         AND _timestamp >= now() - INTERVAL '1 hour'

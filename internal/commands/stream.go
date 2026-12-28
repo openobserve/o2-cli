@@ -63,7 +63,12 @@ func newStreamListCmd() *cobra.Command {
 		Use:   "list",
 		Short: "List streams with their size and retention",
 		Long: `List the organization's logs, metrics and traces streams, or the streams of one
-type with --type. With -o json or -o yaml every stream's settings are printed too.`,
+type with --type. With -o json or -o yaml every stream's settings are printed too.
+
+COMPRESSED_MB is the stored size and LAST_DATA the newest record's time, in RFC
+3339 UTC (last_data in -o json). Like DOCS and SIZE_MB they count persisted
+files only, so they lag ingestion by a few minutes; - means the stream holds no
+persisted data yet, or the server reports no statistics for it.`,
 		Example: `  o2 stream list
   o2 stream list --type metrics --name-prefix k8s_ -o json`,
 		Args: cobra.NoArgs,
@@ -80,10 +85,11 @@ func newStreamGetCmd() *cobra.Command {
 	var streamType string
 	cmd := &cobra.Command{
 		Use:   "get <stream-name>",
-		Short: "Show a stream's settings",
-		Long: `Show a stream's settings. With -o crd the stream is printed as the Stream CRD
-the OpenObserve operator applies, which 'o2 stream update-settings --crd' and
-'o2 apply --crd' also read.`,
+		Short: "Show a stream's settings and size",
+		Long: `Show a stream's settings, its stored size and the time of its newest persisted
+record, as 'o2 stream list' shows them. With -o crd the stream is printed as the
+Stream CRD the OpenObserve operator applies, which 'o2 stream update-settings
+--crd' and 'o2 apply --crd' also read.`,
 		Example: `  o2 stream get app_logs
   o2 stream get k8s_cpu --type metrics -o json
   o2 stream get app_logs -o crd > app_logs.yaml`,
@@ -201,18 +207,28 @@ func runStreamList(streamType, prefix string) error {
 		return nil
 	}
 	sort.SliceStable(items, func(i, j int) bool { return items[i].Name < items[j].Name })
-	if printed, err := printAPIObject(items); printed || err != nil {
+	if outputFormat == "json" || outputFormat == "yaml" {
+		objs := make([]map[string]interface{}, len(items))
+		for i, item := range items {
+			obj, err := withFields(item, map[string]interface{}{"last_data": optionalText(streamLastData(item.Stats))})
+			if err != nil {
+				return err
+			}
+			objs[i] = obj
+		}
+		_, err := printAPIObject(objs)
 		return err
 	}
 	w := tabwriter.NewWriter(output.Stdout, 0, 0, 3, ' ', 0)
 	defer w.Flush()
-	fmt.Fprintln(w, "NAME\tTYPE\tDOCS\tSIZE_MB\tRETENTION_DAYS")
+	fmt.Fprintln(w, "NAME\tTYPE\tDOCS\tSIZE_MB\tRETENTION_DAYS\tCOMPRESSED_MB\tLAST_DATA")
 	for _, item := range items {
 		retention := "default"
 		if item.Settings.DataRetention > 0 {
 			retention = fmt.Sprint(item.Settings.DataRetention)
 		}
-		fmt.Fprintf(w, "%s\t%s\t%d\t%.2f\t%s\n", item.Name, item.StreamType, item.Stats.DocNum, item.Stats.StorageSize, retention)
+		fmt.Fprintf(w, "%s\t%s\t%d\t%.2f\t%s\t%s\t%s\n", item.Name, item.StreamType, item.Stats.DocNum, item.Stats.StorageSize, retention,
+			streamCompressedText(item.Stats), dash(streamLastData(item.Stats)))
 	}
 	return nil
 }
@@ -245,7 +261,20 @@ func runStreamGet(name, streamType string) error {
 	if err != nil {
 		return err
 	}
-	if printed, err := printAPIObject(details); printed || err != nil {
+	stats, err := streamListedStats(ctx, s, streamType, details.Name)
+	if err != nil {
+		return fail(err, fmt.Sprintf("Failed to read the size of stream '%s': %v", details.Name, err))
+	}
+	if outputFormat == "json" || outputFormat == "yaml" {
+		extra := map[string]interface{}{"last_data": optionalText(streamLastData(stats))}
+		if stats.Reported {
+			extra["stats"] = stats
+		}
+		obj, err := withFields(details, extra)
+		if err != nil {
+			return err
+		}
+		_, err = printAPIObject(obj)
 		return err
 	}
 	settings, err := streamSettingsYAML(*details)
@@ -253,7 +282,27 @@ func runStreamGet(name, streamType string) error {
 		return err
 	}
 	fmt.Fprintf(output.Stdout, "Name:      %s\nType:      %s\nStorage:   %s\nSettings:\n%s", details.Name, details.StreamType, details.StorageType, settings)
+	compressed := streamCompressedText(stats)
+	if stats.Reported {
+		compressed += " MB"
+	}
+	fmt.Fprintf(output.Stdout, "Compressed: %s\nLast data:  %s\n", compressed, dash(streamLastData(stats)))
 	return nil
+}
+
+// streamListedStats are the statistics the stream list reports for one stream, read with one list call; unreported when the
+// list fails or omits the stream, so the output shows - rather than an error
+func streamListedStats(ctx context.Context, s *session, streamType, name string) (openobserve.StreamStats, error) {
+	list, err := s.client.ListStreamDetails(ctx, s.org, streamType)
+	if err != nil {
+		return openobserve.StreamStats{}, liveReadError(err)
+	}
+	for _, item := range list {
+		if item.Name == name && (item.StreamType == "" || item.StreamType == streamType) {
+			return item.Stats, nil
+		}
+	}
+	return openobserve.StreamStats{}, nil
 }
 
 func runStreamCreate(args []string, opts streamFileOptions) error {

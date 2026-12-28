@@ -16,6 +16,10 @@ organization-wide list leaves out alerts a service account reaches only through
 a folder grant. A name found in several folders is an error that lists them;
 pass --folder or the ID.
 
+STATE and LAST_TRIGGERED are as in 'o2 alert list': the outcome of the alert's
+last evaluation and when it last fired, from one list of the organization's
+alerts; - when the alert has not run yet or the server does not report it.
+
 ```
 o2 get alert <alert-name> [flags]
 ```
