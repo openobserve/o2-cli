@@ -7,6 +7,37 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [2.5.0] - 2026-12-27
+
+### Added
+
+- `o2 alert list` and `o2 alert get` add `STATE` (`firing`, `ok`, `error`, `disabled` or `silenced`, mapped from the
+  last evaluation as the operator's status read-back does) and `LAST_TRIGGERED` (RFC 3339 UTC), from one more list of
+  the organization's alerts per command, never one call per alert. `o2 stream list` and `o2 stream get` add
+  `COMPRESSED_MB` and `LAST_DATA` (the newest persisted record's time); `o2 slo list` and `o2 slo get` add `ATTAINMENT`
+  and `BUDGET_LEFT` from the SLO's current measurement. The new columns follow the existing ones; `-` means not
+  evaluated or measured yet, or a server that does not report the field, never an error. `-o json` and `-o yaml` keep
+  every existing field and add `state`, `last_triggered`, `last_data` (and `stats` on `stream get`), and
+  `live_status` (`attainment`, `error_budget_remaining`) on SLOs, left out when unknown. Raw SLO files drop
+  `live_status`, so `o2 slo get -o json` output can be fed to `slo create`, `slo update`, `apply` and `diff` as before.
+- `o2 apply` and `o2 diff` check Alert (`queryCondition.sql`, `promql`) and SLO (dual-query SQL, count and time-slice
+  PromQL) queries of CRD and raw files with OpenObserve's parse-only `result_schema` and `parse_tree` endpoints before
+  any write, as the operator's admission webhook does; no search runs. A document `o2 diff` reports as unchanged, and
+  a query the server holds unchanged, is not checked again, and one document's checks share 4 seconds. An empty or
+  whitespace-only query, a time-slice query in any language included, is refused before any check or write, also with
+  `--skip-query-validation`; a query a raw file leaves out is not refused. When the server says a query is invalid,
+  `apply` refuses that document with the message under its field path (`spec.queryCondition.sql: ...`) and writes
+  nothing for it, and `diff` exits 2. A timeout, a connection error, a 5xx, 401, 403 or 404, and SQL over the
+  document's own stream before it has a schema only warn; when the first check of a document gets no answer (a timeout
+  or a connection failure), the remaining documents of the run are not checked, each with a warning. SQL naming
+  another stream the target organization lacks is refused, so copying alerts into another organization with `--org`
+  needs those streams there first, or `--skip-query-validation`, which turns the checks off. DryRun documents are
+  checked too; read-only mode skips the checks.
+
+### Changed
+
+- Builds against o2-k8s-operator v2.5.0 (replace until the release).
+
 ## [2.4.0] - 2026-12-25
 
 ### Added

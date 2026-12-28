@@ -13,6 +13,11 @@ List streams with their size and retention
 List the organization's logs, metrics and traces streams, or the streams of one
 type with --type. With -o json or -o yaml every stream's settings are printed too.
 
+COMPRESSED_MB is the stored size and LAST_DATA the newest record's time, in RFC
+3339 UTC (last_data in -o json). Like DOCS and SIZE_MB they count persisted
+files only, so they lag ingestion by a few minutes; - means the stream holds no
+persisted data yet, or the server reports no statistics for it.
+
 ```
 o2 stream list [flags]
 ```

@@ -42,7 +42,7 @@ data, so 'o2 stream delete' needs --yes.
 * [o2](o2.md)	 - OpenObserve CLI - Manage OpenObserve resources from the command line
 * [o2 stream create](o2_stream_create.md)	 - Create an empty stream, optionally with settings
 * [o2 stream delete](o2_stream_delete.md)	 - Delete a stream and all of its data
-* [o2 stream get](o2_stream_get.md)	 - Show a stream's settings
+* [o2 stream get](o2_stream_get.md)	 - Show a stream's settings and size
 * [o2 stream list](o2_stream_list.md)	 - List streams with their size and retention
 * [o2 stream update-settings](o2_stream_update-settings.md)	 - Change a stream's settings to match a file
 

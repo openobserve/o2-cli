@@ -120,7 +120,7 @@ func (p *planner) planAlertRaw(doc manifestDoc) (*objectPlan, error) {
 	plan := &objectPlan{label: "alert/" + d.name, create: func(ctx context.Context) error {
 		_, err := p.client.CreateAlertRaw(ctx, d.org, folderID, doc.raw)
 		return err
-	}}
+	}, queries: alertBodyQueries(d.body, false), queryOrg: d.org}
 	existing, err := lookupAlert(p.ctx, p.client, d.org, d.name, "")
 	if err != nil || existing == nil {
 		return plan, err
@@ -129,6 +129,7 @@ func (p *planner) planAlertRaw(doc manifestDoc) (*objectPlan, error) {
 	if err != nil {
 		return nil, err
 	}
+	plan.queries = changedQueries(alertBodyQueries(withStoredAlertQuery(d.body, stored), false), alertBodyQueries(stored, false))
 	plan.exists = true
 	plan.diffs = o2plan.RawDiffs(d.body, stored, o2plan.AlertServerKeys, nil)
 	plan.update = func(ctx context.Context) error {

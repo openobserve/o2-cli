@@ -152,6 +152,14 @@ func PrintInfo(message string) {
 
 // Internal helpers
 
+// orDash is a table cell for a value the server may not report
+func orDash(v string) string {
+	if v == "" {
+		return "-"
+	}
+	return v
+}
+
 func filtered(message string) string {
 	if MessageFilter == nil {
 		return message
@@ -233,17 +241,17 @@ func printAlertTable(data interface{}, wide bool) error {
 	defer w.Flush()
 
 	if wide {
-		fmt.Fprintln(w, "ALERT_ID\tNAME\tFOLDER\tQUERY_TYPE\tENABLED\tREALTIME\tFREQ\tPERIOD\tOWNER")
+		fmt.Fprintln(w, "ALERT_ID\tNAME\tFOLDER\tQUERY_TYPE\tENABLED\tREALTIME\tFREQ\tPERIOD\tOWNER\tSTATE\tLAST_TRIGGERED")
 		for _, a := range alerts {
-			fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%v\t%v\t%dm\t%dm\t%s\n",
+			fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%v\t%v\t%dm\t%dm\t%s\t%s\t%s\n",
 				a.AlertID, a.Name, a.FolderName, a.QueryType, a.Enabled, a.IsRealTime,
-				a.Frequency, a.Period, a.Owner)
+				a.Frequency, a.Period, a.Owner, orDash(a.State), orDash(a.LastTriggered))
 		}
 	} else {
-		fmt.Fprintln(w, "ALERT_ID\tNAME\tFOLDER\tQUERY_TYPE\tENABLED")
+		fmt.Fprintln(w, "ALERT_ID\tNAME\tFOLDER\tQUERY_TYPE\tENABLED\tSTATE\tLAST_TRIGGERED")
 		for _, a := range alerts {
-			fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%v\n",
-				a.AlertID, a.Name, a.FolderName, a.QueryType, a.Enabled)
+			fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%v\t%s\t%s\n",
+				a.AlertID, a.Name, a.FolderName, a.QueryType, a.Enabled, orDash(a.State), orDash(a.LastTriggered))
 		}
 	}
 
@@ -398,6 +406,10 @@ type AlertItem struct {
 	IsRealTime  bool   `json:"is_realtime" yaml:"is_realtime"`
 	Frequency   int64  `json:"frequency,omitempty" yaml:"frequency,omitempty"`
 	Period      int64  `json:"period,omitempty" yaml:"period,omitempty"`
+	// State is the outcome of the alert's last evaluation as the operator reads it back; empty when unknown
+	State string `json:"state,omitempty" yaml:"state,omitempty"`
+	// LastTriggered is when the alert last fired, RFC 3339 in UTC
+	LastTriggered string `json:"last_triggered,omitempty" yaml:"last_triggered,omitempty"`
 }
 
 type PipelineItem struct {

@@ -75,13 +75,27 @@ organization-wide list leaves out alerts a service account reaches only through
 a folder grant. A name found in several folders is an error that lists them;
 pass --folder or the ID.`
 
+	longAlertGet = longAlertLookup + `
+
+STATE and LAST_TRIGGERED are as in 'o2 alert list': the outcome of the alert's
+last evaluation and when it last fired, from one list of the organization's
+alerts; - when the alert has not run yet or the server does not report it.`
+
 	longListAlert = `List alerts in the organization, or in one folder with --folder.
 
 The organization-wide list is merged with the list of every alert folder the
 account can see, so alerts reachable only through a folder grant are included;
 a refused organization-wide list, as a service account can get, leaves the
 folder lists. A folder that cannot be listed fails the command instead of
-printing a partial list.`
+printing a partial list.
+
+STATE is the outcome of each alert's last evaluation, as the OpenObserve
+operator reads it back: firing, ok, error, disabled, or silenced while a
+downtime mutes it (Enterprise). LAST_TRIGGERED is when it last fired, in RFC
+3339 UTC. Both come from one more list of the organization's alerts, however
+many alerts there are; - means the alert has not run yet, or the server does
+not report it (before v0.92.0, or an account that cannot list every alert).
+-o json and -o yaml carry them as state and last_triggered.`
 
 	longFolder = `Manage folders of alerts, dashboards, reports and the other folder types.
 
@@ -238,6 +252,26 @@ null, empty or non-string value, a key that is managementPolicy up to letter
 case, separators or one typo, or one outside spec stops the run before any
 request; leave the key out for Enforce. A failed
 object is reported and the others are still applied; the command then exits 1.
+
+Before any write for a document, apply asks OpenObserve to check the queries of
+Alerts (queryCondition.sql and promql) and SLOs (dual-query SQL, and the count
+and time-slice PromQL expressions), in CRD and raw files, DryRun documents and
+--dry-run included. The checks only parse and plan (result_schema and
+parse_tree): no search runs. A document 'o2 diff' reports as unchanged, and a
+query the server holds unchanged, is not checked again; one document's checks
+share 4 seconds. An empty or whitespace-only query, a time-slice query in any
+language included, is refused before any check or write, as the operator refuses
+it, also with --skip-query-validation; a query a raw file leaves out is not
+refused. When the first check of a document gets no answer (a timeout or a
+connection failure), the server is taken to be down: the remaining documents of
+the run are not checked, each with a warning. When the server says a query is
+invalid, the document is refused with the message under its field path, such as
+"spec.queryCondition.sql: Schema error: No field named nope", and nothing is
+written for it. A timeout, a connection error, a 5xx, 401, 403 or 404, and SQL
+over the document's own stream before it has a schema only print a warning. SQL
+naming any other stream the target organization lacks is refused, so copying
+alerts into another organization with --org needs their streams there first, or
+--skip-query-validation, which turns the checks off; read-only mode skips them.
 A kind that changes the whole organization is created or updated only with
 --yes; without it nothing is sent.`
 
@@ -303,7 +337,14 @@ with --crd, SLO CRD YAML.
 
 Deleting an SLO deletes the SLO alerts that watch it. Some Enterprise and Cloud
 roles may create and list SLOs but not read, update or delete one by ID; get
-then reads the SLO from the list, and the other commands report the 403.`
+then reads the SLO from the list, and the other commands report the 403.
+
+list and get show ATTAINMENT (the measured indicator over the window) and
+BUDGET_LEFT (error budget left, negative once overspent), in percent, from the
+server's current measurement; - means it is not measured yet, or has measured
+too little of the window. -o json and -o yaml add them under live_status
+({"attainment", "error_budget_remaining"}), which slo create, slo update, apply
+and diff drop from a raw file, so the output can be applied again.`
 
 	longSLOCreate = `Create SLOs from raw API JSON, or from the SLO documents of a CRD file with
 --crd. An alert indicator's alertRef is resolved through the Alert document of
@@ -384,6 +425,11 @@ that differs as a whole, show as REDACTED_BY_O2_EXPORT, and a field that
 differs only in one reads "differs (secret, not shown)". A credential under a
 name the classifiers do not recognise is shown as it is.
 
+Alert and SLO queries are checked with OpenObserve as 'o2 apply' checks
+them; a query the server says is invalid is reported as an error, and so is an
+empty or whitespace-only query, also with --skip-query-validation, which turns
+the server checks off.
+
 Exits 0 when everything matches, 1 when an object differs or is missing on
-the server, and 2 on an error.`
+the server, and 2 on an error, an invalid or empty query included.`
 )

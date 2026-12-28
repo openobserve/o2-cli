@@ -479,12 +479,21 @@ func (t *replyGuard) checkedWrite(resp *http.Response, method, path, outcome str
 		// A 2xx reply cut short still says the server took the request, so the error keeps its status and guidance.
 		if !errors.Is(err, errRepeatedCredentials) && resp.StatusCode/100 == 2 {
 			err = cutReplyError{method: method, path: path, status: resp.StatusCode, outcome: outcome, err: err}
-			t.latch.set(err)
+			// A parse-only query check changes nothing, so its cut reply is only no answer and must not stop the writes after it.
+			if !isQueryCheck(method, path) {
+				t.latch.set(err)
+			}
 		}
 		return nil, err
 	}
 	resp.Body = io.NopCloser(bytes.NewReader(data))
 	return resp, nil
+}
+
+// isQueryCheck reports a POST to OpenObserve's parse-only query checks, result_schema and parse_tree, which write nothing
+func isQueryCheck(method, path string) bool {
+	return method == http.MethodPost && strings.Contains(path, "/api/") &&
+		(strings.HasSuffix(path, "/result_schema") || strings.HasSuffix(path, "/prometheus/api/v1/parse_tree"))
 }
 
 // writeOutcome is the guidance for a 2xx reply to a request other than GET or HEAD, which may have changed the server

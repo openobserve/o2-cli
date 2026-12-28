@@ -1,18 +1,19 @@
 ---
 page_title: "o2 stream get"
 description: |-
-  Show a stream's settings
+  Show a stream's settings and size
 ---
 
 ## o2 stream get
 
-Show a stream's settings
+Show a stream's settings and size
 
 ### Synopsis
 
-Show a stream's settings. With -o crd the stream is printed as the Stream CRD
-the OpenObserve operator applies, which 'o2 stream update-settings --crd' and
-'o2 apply --crd' also read.
+Show a stream's settings, its stored size and the time of its newest persisted
+record, as 'o2 stream list' shows them. With -o crd the stream is printed as the
+Stream CRD the OpenObserve operator applies, which 'o2 stream update-settings
+--crd' and 'o2 apply --crd' also read.
 
 ```
 o2 stream get <stream-name> [flags]

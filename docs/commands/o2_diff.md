@@ -22,8 +22,13 @@ that differs as a whole, show as REDACTED_BY_O2_EXPORT, and a field that
 differs only in one reads "differs (secret, not shown)". A credential under a
 name the classifiers do not recognise is shown as it is.
 
+Alert and SLO queries are checked with OpenObserve as 'o2 apply' checks
+them; a query the server says is invalid is reported as an error, and so is an
+empty or whitespace-only query, also with --skip-query-validation, which turns
+the server checks off.
+
 Exits 0 when everything matches, 1 when an object differs or is missing on
-the server, and 2 on an error.
+the server, and 2 on an error, an invalid or empty query included.
 
 ```
 o2 diff [flags]
@@ -40,9 +45,10 @@ o2 diff [flags]
 ### Options
 
 ```
-      --crd            read Kubernetes CRD YAML (multi-document) instead of raw API JSON
-  -f, --file strings   file or directory to compare, repeatable; - reads stdin (required)
-  -h, --help           help for diff
+      --crd                     read Kubernetes CRD YAML (multi-document) instead of raw API JSON
+  -f, --file strings            file or directory to compare, repeatable; - reads stdin (required)
+  -h, --help                    help for diff
+      --skip-query-validation   do not ask OpenObserve to check Alert and SLO queries before writing or comparing
 ```
 
 ### Options inherited from parent commands

@@ -70,7 +70,7 @@ Extra verbs exist only in the resource-first form:
 | `o2 synthetic list`, `o2 synthetic locations` | Synthetic checks and the locations they probe from |
 | `o2 status-page list`, `o2 status-page domain list PAGE` | Status pages, and the custom domains of one with the DNS record each needs (read-only: the operator writes them) |
 | `o2 apply -f ./crds --crd [--dry-run]` | Create or update from files in dependency order; unchanged objects are left alone |
-| `o2 diff -f ./crds --crd` | Field-level comparison with the server; exit 0 same, 1 different, 2 error |
+| `o2 diff -f ./crds --crd` | Field-level comparison with the server; exit 0 same, 1 different, 2 error (an invalid query included) |
 | `o2 pipeline pause NAME` / `resume NAME` | Disable or enable a pipeline |
 | `o2 function test NAME --test-file events.json` | Run a saved function on sample events |
 | `o2 organization get ORG --summary` | Stream, function, dashboard, alert and pipeline counts |
@@ -92,6 +92,15 @@ Task-by-task recipes: [commands-by-task](references/commands-by-task.md).
   `⚠️  Warning: No ... found` line on stderr, and exits 0. In scripts, treat
   empty stdout as `[]`: `out=$(o2 list alert -o json); echo "${out:-[]}" | jq ...`.
 - `-o wide` adds columns to tables.
+- Live state, read in one list call per command: `o2 alert list` and `get` add
+  `STATE` (`firing`, `ok`, `error`, `disabled`, `silenced`: the last
+  evaluation's outcome) and `LAST_TRIGGERED` (RFC 3339 UTC); `o2 stream list`
+  and `get` add `COMPRESSED_MB` and `LAST_DATA` (newest persisted record);
+  `o2 slo list` and `get` add `ATTAINMENT` and `BUDGET_LEFT` (percent). `-`
+  means not evaluated or measured yet, or a server that does not report it.
+  JSON keys: `state`, `last_triggered`, `last_data`, and on SLOs
+  `live_status.attainment` and `live_status.error_budget_remaining`, left out
+  when unknown (raw SLO files drop `live_status`, so get output still applies).
 
 ## Identifiers
 
@@ -139,6 +148,21 @@ Task-by-task recipes: [commands-by-task](references/commands-by-task.md).
   endpoint); then put the real credential in the file.
 - Run `o2 diff` or `o2 apply --dry-run` before `o2 apply`. `o2 diff` exits 0
   when everything matches, 1 when something differs or is missing, 2 on error.
+- `o2 apply` and `o2 diff` ask OpenObserve to check new or changed Alert and SLO
+  queries (SQL and PromQL, time-slice PromQL included) with parse-only endpoints
+  before any write; no search runs. An empty or whitespace-only query
+  (time-slice queries in any language included) is refused, even with
+  `--skip-query-validation`; a query a raw file leaves out is not. A query the
+  server calls invalid refuses that document with
+  `spec.queryCondition.sql: <server message>` (apply writes nothing for it and
+  exits 1; diff exits 2). An unreachable server, a 5xx, 401, 403 or 404, or SQL
+  over the document's own stream before it has a schema only warns. Fix the
+  query rather than passing `--skip-query-validation`, which turns the checks
+  off. SQL naming another stream the target organization lacks is refused, so
+  an `o2 export --kind alert | o2 apply -f - --crd --org other` copy needs those
+  streams in `other` first; `--skip-query-validation` is the way to copy without
+  them. When the first check of a document times out or cannot connect, the
+  rest of the run is not checked, with a warning per document.
 - Composite expressions use brace-wrapped alert IDs and `&&`, `||`, `!`:
   `{3Nd...} && !{3Ne...}`, with 2 to 10 distinct children.
 - `o2 stream delete` deletes the stream's data and needs `--yes`; never pass it

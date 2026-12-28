@@ -64,7 +64,8 @@ func newSLOGetCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "get <slo-name-or-id>",
 		Short: "Show an SLO with its indicator",
-		Long: `Show an SLO, given by ID or name. With -o crd it is printed as the SLO CRD the
+		Long: `Show an SLO, given by ID or name, with its measured attainment and error budget
+left as in 'o2 slo list'. With -o crd it is printed as the SLO CRD the
 OpenObserve operator applies; an alert indicator names its alert by ID.`,
 		Example: `  o2 slo get checkout-availability
   o2 slo get 7540302705651089408 -o crd`,
@@ -221,17 +222,38 @@ func runSLOList(folder string) error {
 		return nil
 	}
 	sort.SliceStable(list, func(i, j int) bool { return strings.ToLower(list[i].Name) < strings.ToLower(list[j].Name) })
-	if printed, err := printAPIObject(list); printed || err != nil {
+	live, err := liveSLOStates(ctx, s.client, s.org)
+	if err != nil {
+		return fail(err, fmt.Sprintf("Failed to read the SLOs' status: %v", err))
+	}
+	if outputFormat == "json" || outputFormat == "yaml" {
+		objs := make([]map[string]interface{}, len(list))
+		for i, slo := range list {
+			if objs[i], err = sloWithLive(slo, live[slo.ID]); err != nil {
+				return err
+			}
+		}
+		_, err := printAPIObject(objs)
 		return err
 	}
 	w := tabwriter.NewWriter(output.Stdout, 0, 0, 3, ' ', 0)
 	defer w.Flush()
-	fmt.Fprintln(w, "ID\tNAME\tFOLDER\tSLI\tTARGET\tWINDOW\tENABLED")
+	fmt.Fprintln(w, "ID\tNAME\tFOLDER\tSLI\tTARGET\tWINDOW\tENABLED\tATTAINMENT\tBUDGET_LEFT")
 	for _, slo := range list {
-		fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s%%\t%s\t%t\n", slo.ID, slo.Name, orDefaultFolder(slo.FolderID), slo.SliType,
-			strconv.FormatFloat(slo.Target, 'f', -1, 64), windowText(slo.WindowSecs), slo.Enabled)
+		m := live[slo.ID]
+		fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s%%\t%s\t%t\t%s\t%s\n", slo.ID, slo.Name, orDefaultFolder(slo.FolderID), slo.SliType,
+			strconv.FormatFloat(slo.Target, 'f', -1, 64), windowText(slo.WindowSecs), slo.Enabled, percentText(m.attainment), percentText(m.budgetLeft))
 	}
 	return nil
+}
+
+// sloWithLive is an SLO's JSON object with its measured attainment and error budget left under sloLiveKey, left out until measured
+func sloWithLive(slo openobserve.SLO, m sloLive) (map[string]interface{}, error) {
+	var live interface{}
+	if m.attainment != nil && m.budgetLeft != nil {
+		live = map[string]interface{}{"attainment": *m.attainment, "error_budget_remaining": *m.budgetLeft}
+	}
+	return withFields(slo, map[string]interface{}{sloLiveKey: live})
 }
 
 // windowText shows a window in days when it is whole days
@@ -279,7 +301,17 @@ func runSLOGet(ref, folder string) error {
 	case errors.Is(err, errRepeatedCredentials):
 		return fail(err, fmt.Sprintf("Failed to read SLO '%s': %v", ref, err))
 	}
-	if printed, err := printAPIObject(slo); printed || err != nil {
+	live, err := liveSLOStates(ctx, s.client, s.org)
+	if err != nil {
+		return fail(err, fmt.Sprintf("Failed to read the status of SLO '%s': %v", ref, err))
+	}
+	m := live[slo.ID]
+	if outputFormat == "json" || outputFormat == "yaml" {
+		obj, err := sloWithLive(*slo, m)
+		if err != nil {
+			return err
+		}
+		_, err = printAPIObject(obj)
 		return err
 	}
 	fmt.Fprintf(output.Stdout, "ID:          %s\nName:        %s\nFolder:      %s\nEnabled:     %t\nTarget:      %s%%\nWindow:      %s\nSlice:       %ds\nIndicator:   %s\n",
@@ -293,6 +325,7 @@ func runSLOGet(ref, folder string) error {
 		text, _ := json.MarshalIndent(config, "  ", "  ")
 		fmt.Fprintf(output.Stdout, "Config:\n  %s\n", text)
 	}
+	fmt.Fprintf(output.Stdout, "Attainment:  %s\nBudget left: %s\n", percentText(m.attainment), percentText(m.budgetLeft))
 	return nil
 }
 
@@ -304,6 +337,8 @@ func runSLOCreate(file, folder string, crd bool) error {
 		if err != nil {
 			return err
 		}
+		delete(body, sloLiveKey)
+		raw = withoutJSONField(raw, sloLiveKey)
 		name, _ := body["name"].(string)
 		if name == "" || body["sli_type"] == nil {
 			return fmt.Errorf("%s needs name and sli_type", file)
@@ -400,6 +435,7 @@ func runSLOUpdate(ref, folder, file string, crd bool) error {
 		if body, raw, err = readRawObject(file); err != nil {
 			return err
 		}
+		raw = withoutJSONField(raw, sloLiveKey)
 		if ref == "" {
 			ref, _ = body["name"].(string)
 		}

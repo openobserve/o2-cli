@@ -18,6 +18,14 @@ a refused organization-wide list, as a service account can get, leaves the
 folder lists. A folder that cannot be listed fails the command instead of
 printing a partial list.
 
+STATE is the outcome of each alert's last evaluation, as the OpenObserve
+operator reads it back: firing, ok, error, disabled, or silenced while a
+downtime mutes it (Enterprise). LAST_TRIGGERED is when it last fired, in RFC
+3339 UTC. Both come from one more list of the organization's alerts, however
+many alerts there are; - means the alert has not run yet, or the server does
+not report it (before v0.92.0, or an account that cannot list every alert).
+-o json and -o yaml carry them as state and last_triggered.
+
 ```
 o2 list alert [flags]
 ```

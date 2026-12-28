@@ -117,7 +117,7 @@ func newGetAlertCmd() *cobra.Command {
 		Use:     "alert <alert-name>",
 		Aliases: []string{"alerts"},
 		Short:   "Get an alert",
-		Long:    longAlertLookup,
+		Long:    longAlertGet,
 		Args:    cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			return runAlertGet(args[0], folder)

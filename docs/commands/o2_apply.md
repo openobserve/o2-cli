@@ -79,6 +79,26 @@ null, empty or non-string value, a key that is managementPolicy up to letter
 case, separators or one typo, or one outside spec stops the run before any
 request; leave the key out for Enforce. A failed
 object is reported and the others are still applied; the command then exits 1.
+
+Before any write for a document, apply asks OpenObserve to check the queries of
+Alerts (queryCondition.sql and promql) and SLOs (dual-query SQL, and the count
+and time-slice PromQL expressions), in CRD and raw files, DryRun documents and
+--dry-run included. The checks only parse and plan (result_schema and
+parse_tree): no search runs. A document 'o2 diff' reports as unchanged, and a
+query the server holds unchanged, is not checked again; one document's checks
+share 4 seconds. An empty or whitespace-only query, a time-slice query in any
+language included, is refused before any check or write, as the operator refuses
+it, also with --skip-query-validation; a query a raw file leaves out is not
+refused. When the first check of a document gets no answer (a timeout or a
+connection failure), the server is taken to be down: the remaining documents of
+the run are not checked, each with a warning. When the server says a query is
+invalid, the document is refused with the message under its field path, such as
+"spec.queryCondition.sql: Schema error: No field named nope", and nothing is
+written for it. A timeout, a connection error, a 5xx, 401, 403 or 404, and SQL
+over the document's own stream before it has a schema only print a warning. SQL
+naming any other stream the target organization lacks is refused, so copying
+alerts into another organization with --org needs their streams there first, or
+--skip-query-validation, which turns the checks off; read-only mode skips them.
 A kind that changes the whole organization is created or updated only with
 --yes; without it nothing is sent.
 
@@ -98,11 +118,12 @@ o2 apply [flags]
 ### Options
 
 ```
-      --crd            read Kubernetes CRD YAML (multi-document) instead of raw API JSON
-      --dry-run        only print what would be created and updated, and the fields that would change
-  -f, --file strings   file or directory to apply, repeatable; - reads stdin (required)
-  -h, --help           help for apply
-      --yes            confirm creating or updating kinds that change the whole organization
+      --crd                     read Kubernetes CRD YAML (multi-document) instead of raw API JSON
+      --dry-run                 only print what would be created and updated, and the fields that would change
+  -f, --file strings            file or directory to apply, repeatable; - reads stdin (required)
+  -h, --help                    help for apply
+      --skip-query-validation   do not ask OpenObserve to check Alert and SLO queries before writing or comparing
+      --yes                     confirm creating or updating kinds that change the whole organization
 ```
 
 ### Options inherited from parent commands
