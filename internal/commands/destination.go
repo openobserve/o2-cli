@@ -474,7 +474,7 @@ func parseDestinationData(file string, data []byte) (*o2types.OpenObserveDestina
 	var destination o2types.OpenObserveDestination
 	// The API types carry JSON tags only, so yaml.v3 would drop camelCase fields such as skipTlsVerify.
 	if err := k8syaml.Unmarshal(data, &destination); err != nil {
-		return nil, fmt.Errorf("failed to parse YAML (tried both simple and K8s formats): %w", yamlFileError(file, data, err))
+		return nil, fmt.Errorf("failed to parse YAML (tried both simple and K8s formats): %w", yamlKubernetesFileError(file, data, err))
 	}
 
 	return &destination, nil

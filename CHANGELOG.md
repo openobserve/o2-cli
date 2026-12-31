@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- YAML diagnostics locate invalid explicit tags using the original decoder, distinguish type errors from duplicate keys,
+  and identify out-of-range whole numbers without printing their values.
+
 ## [2.5.0] - 2026-12-27
 
 ### Added
