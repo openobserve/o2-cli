@@ -19,6 +19,24 @@ import (
 // headersFromText matches headersFrom in a file's text in any letter case and with _ or - between the words
 var headersFromText = regexp.MustCompile(`(?i)headers[-_]*from`)
 
+// YAML double-quoted keys may spell ASCII letters and separators with hex escapes.
+// Decode those escapes for the conservative text pre-check only; the YAML parser
+// still decides whether the match is an actual field, alias or user-map key.
+var yamlHexEscape = regexp.MustCompile(`\\(?:x[0-9a-fA-F]{2}|u[0-9a-fA-F]{4}|U[0-9a-fA-F]{8})`)
+
+func mentionsHeadersFrom(data []byte) bool {
+	if headersFromText.Match(data) {
+		return true
+	}
+	return headersFromText.Match(yamlHexEscape.ReplaceAllFunc(data, func(escape []byte) []byte {
+		n, err := strconv.ParseUint(string(escape[2:]), 16, 32)
+		if err == nil && n <= 127 {
+			return []byte{byte(n)}
+		}
+		return escape
+	}))
+}
+
 // resolveHeadersFrom moves each headersFrom value, read only from a Secret document of the files, into spec.Headers before any
 // request; it returns the values by header name, and a refusal names the Secret and key, never a value
 func resolveHeadersFrom(spec *o2types.OpenObserveDestinationSpec, refs *manifestRefs) (map[string]string, error) {
@@ -262,7 +280,7 @@ func (p *planner) checkDestinationTargets(docs []manifestDoc) error {
 // JSON, outside the user's own maps; a document that does not parse refuses the file, since what follows it was not seen
 func namesHeadersFrom(data []byte) (string, error) {
 	// A file whose text never spells headersFrom is read as on main, whatever its later documents hold.
-	if !headersFromText.Match(data) {
+	if !mentionsHeadersFrom(data) {
 		return "", nil
 	}
 	dec := yaml.NewDecoder(bytes.NewReader(data))

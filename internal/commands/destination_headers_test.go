@@ -532,6 +532,9 @@ func TestDestinationCreateAndUpdateRefuseHeadersFrom(t *testing.T) {
 		"in a later document":     strings.Replace(hfDestination("token"), "  headersFrom:\n    - name: X-Api-Key\n      valueFrom: {name: hook-auth, key: token}\n", "", 1) + "---\n" + hfDestination("token"),
 		"short form, aliased key": "field: &field headersFrom\n" + short + "*field :\n  - name: X-Api-Key\n    valueFrom: {name: hook-auth, key: token}\n",
 		"CRD, aliased key":        "x-field: &field headersFrom\n" + strings.Replace(hfDestination("token"), "  headersFrom:\n", "  *field :\n", 1),
+		"escaped YAML key":        strings.Replace(hfDestination("token"), "headersFrom:", `"headers\u0046rom":`, 1),
+		"escaped short-form key":  short + `"headers\x46rom": []` + "\n",
+		"escaped later key":       short + "---\n" + strings.Replace(hfDestination("token"), "headersFrom:", `"headers\U00000046rom":`, 1),
 		"short form, merged key":  "base: &base {headersFrom: [{name: X-Api-Key}]}\n<<: *base\n" + short,
 	}
 	fs, srv := newFakeServer(t)
@@ -808,5 +811,18 @@ func TestRawHeadersFromIsRefusedWhateverKindItLooksLike(t *testing.T) {
 		if err == nil || !strings.Contains(stderr+err.Error(), "a raw API body cannot use headersFrom") || requestCount(fs) != 0 {
 			t.Fatalf("%s: a raw body that reads as a template but carries headersFrom must be refused: %v %s (%d requests)", command, err, stderr, requestCount(fs))
 		}
+	}
+}
+
+// Delete still uses the first short-form document, not a later CRD.
+func TestDeleteByFileKeepsFirstShortFormDestination(t *testing.T) {
+	fs, srv := newFakeServer(t)
+	hfRoutes(fs)
+	fs.json("DELETE /api/default/alerts/destinations/first", map[string]string{})
+	file := writeFile(t, "mixed.yaml", "name: first\ntype: http\nurl: https://example.com/in\n---\n"+hfDestination("token"))
+	if _, stderr, err := runCLI(t, srv.URL, "delete", "destination", "-f", file); err != nil ||
+		len(fs.find("DELETE", "/api/default/alerts/destinations/first")) != 1 ||
+		len(fs.find("DELETE", "/api/default/alerts/destinations/hook")) != 0 {
+		t.Fatalf("delete must use only the first destination: %v %s", err, stderr)
 	}
 }

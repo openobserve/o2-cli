@@ -32,7 +32,7 @@ func echoedAlert(form func(r *http.Request) string) func(http.ResponseWriter, *h
 	}
 }
 
-// echoedAlertList answers every alert listing with alert cpu, form written unescaped into a field the listing does not decode
+// echoedAlertList answers every alert listing with alert cpu, form written unescaped into a description field of the listing entry
 func echoedAlertList(form func(r *http.Request) string) func(http.ResponseWriter, *http.Request, string) {
 	return func(w http.ResponseWriter, r *http.Request, _ string) {
 		w.Header().Set("Content-Type", "application/json")
@@ -60,24 +60,45 @@ func TestSecurityRepeatedCredentialsFailEveryRead(t *testing.T) {
 	}
 	file := writeFile(t, "a.yaml", clean)
 	cleanList := fs.routes["GET /api/v2/default/alerts"]
+	for _, format := range []string{"json", "yaml"} {
+		before := len(fs.find("GET", "/api/v2/default/alerts/a1"))
+		if _, stderr, err := runCLI(t, srv.URL, "alert", "get", "cpu", "-o", format); err != nil ||
+			len(fs.find("GET", "/api/v2/default/alerts/a1")) != before {
+			t.Fatalf("clean alert get -o %s must not read by ID: %v %s", format, err, stderr)
+		}
+	}
 	byID := [][]string{{"alert", "get", "cpu", "-o", "crd"}, {"export", "--kind", "alert"}, {"diff", "-f", file, "--crd"}}
 	for name, form := range forms {
 		// alert get -o json and -o yaml print the listing's entry and never read the alert by ID, so the listing echoes for them.
 		for _, setup := range []struct {
-			list     func(http.ResponseWriter, *http.Request, string)
-			commands [][]string
+			list        func(http.ResponseWriter, *http.Request, string)
+			commands    [][]string
+			refusedPath string
 		}{
-			{echoedAlertList(form), append([][]string{{"alert", "get", "cpu", "-o", "json"}, {"alert", "get", "cpu", "-o", "yaml"}}, byID...)},
-			{cleanList, byID},
+			{echoedAlertList(form), append([][]string{{"alert", "get", "cpu", "-o", "json"}, {"alert", "get", "cpu", "-o", "yaml"}}, byID...), "/api/v2/default/alerts"},
+			{cleanList, byID, "/api/v2/default/alerts/a1"},
 		} {
 			fs.routes["GET /api/v2/default/alerts"] = setup.list
 			fs.routes["GET /api/v2/default/alerts/a1"] = echoedAlert(form)
 			for _, args := range setup.commands {
+				before := len(fs.find("GET", "/api/v2/default/alerts/a1"))
 				stdout, stderr, err := runCLI(t, srv.URL, args...)
 				if err == nil || !strings.Contains(stderr, "the server reply repeated the request's credentials") {
 					t.Fatalf("%s: %v did not fail closed: %v\n%s%s", name, args, err, stdout, stderr)
 				}
-				if found := leaked(stdout+stderr, testPassword, basicToken, decoded, encodedPassword); len(found) > 0 {
+				if !strings.Contains(stderr, "(GET "+setup.refusedPath+")") {
+					t.Fatalf("%s: %v refused the wrong read: %s", name, args, stderr)
+				}
+				after := len(fs.find("GET", "/api/v2/default/alerts/a1"))
+				want := before
+				if setup.refusedPath == "/api/v2/default/alerts/a1" {
+					want++
+				}
+				if after != want {
+					t.Fatalf("%s: %v read by ID %d times, want %d", name, args, after-before, want-before)
+				}
+				if found := leaked(stdout+stderr, testPassword, basicToken, decoded, encodedPassword,
+					unicodeEscaped(testPassword, "%04x"), unicodeEscaped(testPassword, "%04X")); len(found) > 0 {
 					t.Fatalf("%s: %v printed %v:\n%s%s", name, args, found, stdout, stderr)
 				}
 			}

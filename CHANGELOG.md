@@ -11,6 +11,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - YAML diagnostics locate invalid explicit tags using the original decoder, distinguish type errors from duplicate keys,
   and identify out-of-range whole numbers without printing their values.
+- Destination create/update recognise YAML-escaped headersFrom keys; delete retains first-document behaviour.
+- Unsigned error replies are checked for completeness, and the alert credential-guard and Enterprise DNS record tests cover the deferred cases.
 
 ## [2.5.0] - 2026-12-27
 

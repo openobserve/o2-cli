@@ -125,9 +125,13 @@ case "$*" in
       echo '[]'
       exit 0
     fi
+    name='"record_name":"_verify.example.invalid",'
+    [[ -n "${STUB_NO_RECORD_NAME:-}" ]] && name=""
+    [[ -n "${STUB_BLANK_RECORD_NAME:-}" ]] && name='"record_name":"   ",'
     value='"record_value":"v",'
+    [[ -n "${STUB_BLANK_RECORD_VALUE:-}" ]] && value='"record_value":"   ",'
     [[ -n "${STUB_NO_RECORD_VALUE:-}" ]] && value=""
-    printf '[{"id":"D1","domain":"%s","verification_state":"pending","record_type":"TXT",%s"serving_state":"pending"}]\n' "$(cat "${state}/host")" "$value" ;;
+    printf '[{"id":"D1","domain":"%s","verification_state":"pending","record_type":"TXT",%s%s"serving_state":"pending"}]\n' "$(cat "${state}/host")" "$name" "$value" ;;
   "status-page domain verify"*)
     if [[ -n "${STUB_EMPTY_VERIFY:-}" ]]; then echo '{}'; else echo '{"id":"D1","verification_state":"pending"}'; fi ;;
   *) echo "Error: the stub does not answer o2 $*" >&2; exit 3 ;;
@@ -283,8 +287,11 @@ func TestStatusPageHooksNeedASuccessfulReadForAnAbsence(t *testing.T) {
 func TestStatusPageHooksNeedTheClaimFields(t *testing.T) {
 	const hook = "enterprise.d/80-status-pages.sh"
 	for env, passed := range map[string]string{
-		"STUB_NO_RECORD_VALUE=1": "ok      custom domain list: pending, with its record",
-		"STUB_EMPTY_VERIFY=1":    "ok      custom domain verify",
+		"STUB_NO_RECORD_VALUE=1":    "ok      custom domain list: pending, with its record",
+		"STUB_NO_RECORD_NAME=1":     "ok      custom domain list: pending, with its record",
+		"STUB_BLANK_RECORD_NAME=1":  "ok      custom domain list: pending, with its record",
+		"STUB_BLANK_RECORD_VALUE=1": "ok      custom domain list: pending, with its record",
+		"STUB_EMPTY_VERIFY=1":       "ok      custom domain verify",
 	} {
 		if out := runHook(t, hook, env).output; strings.Contains(out, passed) || strings.Contains(out, "failed=0") {
 			t.Errorf("%s passed with %s:\n%s", hook, env, out)
