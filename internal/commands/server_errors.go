@@ -594,7 +594,7 @@ func (e repeatedCredentialsError) Is(target error) bool {
 	return target == errRepeatedCredentials
 }
 
-// cutReplyError is a 2xx reply to a request other than GET or HEAD that ended before its body did
+// cutReplyError is a reply that ended before its body did or exceeded the response limit
 type cutReplyError struct {
 	method  string
 	path    string
@@ -859,7 +859,20 @@ func (g *credentialGuard) boundaryBefore(at int) bool {
 
 // withoutAuthSecrets replaces the request's header credentials in an error reply, and has every later printed line scrubbed of them
 func withoutAuthSecrets(resp *http.Response, auth []string, limit int64) (*http.Response, bool, error) {
-	if len(auth) == 0 || resp.Body == nil {
+	if resp.Body == nil {
+		return resp, false, nil
+	}
+	if len(auth) == 0 {
+		// No credentials to scrub, but errors must still be complete before the
+		// caller sees their status (which might cause a retry). Keep the whole
+		// original body rather than shortening an unsigned reply.
+		limit = replyLimit(limit)
+		data, err := io.ReadAll(io.LimitReader(resp.Body, limit+1))
+		_ = resp.Body.Close()
+		if err := errorReplyFailure(resp, int64(len(data)), limit, err); err != nil {
+			return nil, false, err
+		}
+		resp.Body = io.NopCloser(bytes.NewReader(data))
 		return resp, false, nil
 	}
 	raw, cut, err := readErrorReply(resp, limit)
@@ -891,6 +904,15 @@ func readErrorReply(resp *http.Response, limit int64) ([]byte, bool, error) {
 		n += rest
 	}
 	_ = resp.Body.Close()
+	if err := errorReplyFailure(resp, n, limit, err); err != nil {
+		return nil, false, err
+	}
+	raw := head.Bytes()
+	return raw[:min(len(raw), maxKeptReply)], len(raw) > maxKeptReply, nil
+}
+
+// errorReplyFailure checks the complete wire length for signed and unsigned error replies.
+func errorReplyFailure(resp *http.Response, n, limit int64, err error) error {
 	switch {
 	case err == nil && n > limit:
 		err = openobserve.ErrResponseTooLarge
@@ -903,10 +925,9 @@ func readErrorReply(resp *http.Response, limit int64) ([]byte, bool, error) {
 		if resp.Request != nil {
 			method, path = resp.Request.Method, scrubSecrets(resp.Request.URL.Path, authSecrets(resp.Request.Header))
 		}
-		return nil, false, cutReplyError{method: method, path: path, status: resp.StatusCode, err: err}
+		return cutReplyError{method: method, path: path, status: resp.StatusCode, err: err}
 	}
-	raw := head.Bytes()
-	return raw[:min(len(raw), maxKeptReply)], len(raw) > maxKeptReply, nil
+	return nil
 }
 
 // authSecrets are the credentials of a request's authentication headers in every form a server may repeat: the header value,

@@ -98,7 +98,7 @@ else
     else
       # A missing field reads as null in jq, so each one the check relies on must be there with a value.
       expect "custom domain list: pending, with its record" \
-        "[.[] | select(.domain == \"${sp_host}\")] | length == 1 and (.[0] | .id == \"${sp_dom}\" and .verification_state == \"pending\" and .record_type == \"TXT\" and (.record_value | type == \"string\" and length > 0))" \
+        "[.[] | select(.domain == \"${sp_host}\")] | length == 1 and (.[0] | .id == \"${sp_dom}\" and .verification_state == \"pending\" and .record_type == \"TXT\" and (.record_name | type == \"string\" and test(\"\\\\S\")) and (.record_value | type == \"string\" and test(\"\\\\S\")))" \
         "$o2" status-page domain list "$sp_name"
       expect "custom domain verify: still pending, an .invalid name cannot be proven" \
         ".id == \"${sp_dom}\" and (.verification_state == \"pending\" or .verification_state == \"failed\")" "$o2" status-page domain verify "$sp_dom"

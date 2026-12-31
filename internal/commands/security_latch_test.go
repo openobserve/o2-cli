@@ -404,3 +404,47 @@ func TestSecurityHeadErrorReplyIsWhole(t *testing.T) {
 		t.Fatalf("a bodyless HEAD 404 must pass: %v", err)
 	}
 }
+
+// Unsigned error replies must still be complete; a synthetic transport may return plain EOF.
+func TestSecurityUnsignedCutErrorReplyFailsTheRequest(t *testing.T) {
+	for _, method := range []string{http.MethodGet, http.MethodPost} {
+		for _, status := range []int{http.StatusBadRequest, http.StatusTooManyRequests} {
+			req, _ := http.NewRequest(method, "http://o2.test/api/default/x", nil)
+			g := &replyGuard{base: fixedReply{status: status, body: `{"code":400`, length: 120}}
+			resp, err := g.RoundTrip(req)
+			if resp != nil {
+				_ = resp.Body.Close()
+			}
+			var cut cutReplyError
+			if !errors.As(err, &cut) || !errors.Is(err, io.ErrUnexpectedEOF) {
+				t.Errorf("%s HTTP %d: expected cut reply error, got %v", method, status, err)
+			}
+		}
+	}
+}
+
+// A complete unsigned error is returned intact (even beyond the sanitiser's retained prefix),
+// and HEAD legitimately declares a length without returning that body.
+func TestSecurityUnsignedCompleteErrorReplyIsUnchanged(t *testing.T) {
+	body := strings.Repeat("x", maxKeptReply+10)
+	for _, tc := range []struct {
+		method, body string
+		length       int64
+	}{
+		{http.MethodGet, body, int64(len(body))},
+		{http.MethodPost, body, int64(len(body))},
+		{http.MethodHead, "", 120},
+	} {
+		g := &replyGuard{base: fixedReply{status: http.StatusBadRequest, body: tc.body, length: tc.length}}
+		req, _ := http.NewRequest(tc.method, "http://o2.test/api/default/x", nil)
+		resp, err := g.RoundTrip(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got, err := io.ReadAll(resp.Body)
+		_ = resp.Body.Close()
+		if err != nil || string(got) != tc.body || resp.ContentLength != tc.length || resp.StatusCode != http.StatusBadRequest {
+			t.Fatalf("%s: complete reply changed: status %d, length %d, read %d, error %v", tc.method, resp.StatusCode, resp.ContentLength, len(got), err)
+		}
+	}
+}

@@ -13,6 +13,7 @@ import (
 	"strings"
 
 	"gopkg.in/yaml.v3"
+	k8syaml "sigs.k8s.io/yaml"
 )
 
 // maxSkipWarnings is how many skipped documents of other API groups one command names before it prints only their total
@@ -90,14 +91,14 @@ func (f yamlFault) Error() string {
 
 // locate fills in the line, and an unknown field's path, from the document the decoder read
 func (f yamlFault) locate(root *yaml.Node) yamlFault {
-	return f.locateFor(root, nil)
+	return f.locateFor(root, nil, false)
 }
 
 // locateFor is locate checked against target, the type strict decoding filled, so a valid key of the same name is not named
-func (f yamlFault) locateFor(root *yaml.Node, target reflect.Type) yamlFault {
+func (f yamlFault) locateFor(root *yaml.Node, target reflect.Type, kubernetes bool) yamlFault {
 	switch {
 	case f.tagged:
-		f.line = yamlTaggedLine(root)
+		f.line = yamlTaggedLine(root, kubernetes)
 	case f.unknown != "":
 		var hits []yamlKeyHit
 		for _, h := range yamlKeyHits(root, f.unknown, nil) {
@@ -275,6 +276,9 @@ func yamlValueFreeError(err error) error {
 	case errors.As(err, &path):
 		return path
 	case errors.As(err, &jsonType) && jsonType.Field != "" && jsonType.Type != nil:
+		if integerOutOfRange(jsonType) {
+			return yamlFault{text: fmt.Sprintf("a whole number at or under field %s is outside the range its field accepts", jsonType.Field)}
+		}
 		return yamlFault{text: fmt.Sprintf("a value at or under field %s is not the %s it needs to be", jsonType.Field, kindWord(jsonType.Type))}
 	case errors.As(err, &jsonType):
 		return yamlFault{text: "a value does not have the type its field needs"}
@@ -314,7 +318,9 @@ func yamlTypeErrors(entries string) yamlFault {
 			continue
 		}
 		// Strict decoding reports a repeated key in these words: yaml v2 "already set in map", yaml v3 "already defined".
-		if strings.Contains(entry, " already set in map") || strings.Contains(entry, " already defined at line ") {
+		detail := entry[len(m[0]):]
+		if (strings.HasPrefix(detail, "key ") && strings.HasSuffix(detail, " already set in map")) ||
+			(strings.HasPrefix(detail, "mapping key ") && strings.Contains(detail, " already defined at line ")) {
 			return yamlFault{line: atoi(m[1]), text: "a key appears twice in one map"}
 		}
 		return yamlFault{line: atoi(m[1]), text: "a value does not have the type its field needs"}
@@ -323,7 +329,7 @@ func yamlTypeErrors(entries string) yamlFault {
 }
 
 // yamlErrorFor is yamlValueFreeError located in data's first document for a decoder that gives no line, checked against target when set
-func yamlErrorFor(data []byte, err error, target reflect.Type) error {
+func yamlErrorFor(data []byte, err error, target reflect.Type, kubernetes bool) error {
 	free := yamlValueFreeError(err)
 	fault, ok := free.(yamlFault)
 	if !ok || fault.line > 0 || (!fault.tagged && fault.unknown == "") {
@@ -333,17 +339,26 @@ func yamlErrorFor(data []byte, err error, target reflect.Type) error {
 	if yaml.Unmarshal(data, &root) != nil {
 		return free
 	}
-	return fault.locateFor(&root, target)
+	return fault.locateFor(&root, target, kubernetes)
 }
 
 // yamlFileError is a YAML error of the file at path, whose parsers read only its first document, with file, document and line
 func yamlFileError(path string, data []byte, err error) error {
-	return yamlStrictFileError(path, data, err, nil)
+	return yamlLocatedFileError(path, data, err, nil, false)
 }
 
-// yamlStrictFileError is yamlFileError for a strict decoder that filled target, which locates an unknown field by its type
+// yamlKubernetesFileError locates errors from the Kubernetes YAML 1.1 decoder.
+func yamlKubernetesFileError(path string, data []byte, err error) error {
+	return yamlLocatedFileError(path, data, err, nil, true)
+}
+
+// yamlStrictFileError locates errors from strict Kubernetes decoding, including unknown fields checked against target.
 func yamlStrictFileError(path string, data []byte, err error, target reflect.Type) error {
-	located := yamlErrorFor(data, err, target)
+	return yamlLocatedFileError(path, data, err, target, true)
+}
+
+func yamlLocatedFileError(path string, data []byte, err error, target reflect.Type, kubernetes bool) error {
+	located := yamlErrorFor(data, err, target, kubernetes)
 	if fault, ok := located.(yamlFault); ok {
 		return fault.at(path, 1)
 	}
@@ -365,15 +380,25 @@ func shownKey(key string) string {
 }
 
 // yamlTaggedLine is the line of the first scalar whose explicit tag its value does not fit, or 0
-func yamlTaggedLine(n *yaml.Node) int {
+func yamlTaggedLine(n *yaml.Node, kubernetes bool) int {
 	if n.Kind == yaml.ScalarNode && n.Style&yaml.TaggedStyle != 0 {
-		var v interface{}
-		if n.Decode(&v) != nil {
-			return n.Line
+		if kubernetes {
+			// The original Kubernetes decoder accepts YAML 1.1 scalars (e.g. !!bool yes).
+			// Check the tagged scalar with the same rules, not yaml.v3's YAML 1.2 rules.
+			if data, err := yaml.Marshal(n); err == nil {
+				if _, err := k8syaml.YAMLToJSON(data); err != nil && strings.HasPrefix(err.Error(), "yaml: cannot decode ") {
+					return n.Line
+				}
+			}
+		} else {
+			var v interface{}
+			if n.Decode(&v) != nil {
+				return n.Line
+			}
 		}
 	}
 	for _, c := range n.Content {
-		if line := yamlTaggedLine(c); line > 0 {
+		if line := yamlTaggedLine(c, kubernetes); line > 0 {
 			return line
 		}
 	}
@@ -463,6 +488,28 @@ func derefType(t reflect.Type) reflect.Type {
 		t = t.Elem()
 	}
 	return t
+}
+
+// integerOutOfRange identifies a whole-number overflow without exposing the number itself.
+func integerOutOfRange(err *json.UnmarshalTypeError) bool {
+	number, ok := strings.CutPrefix(err.Value, "number ")
+	digits := strings.TrimPrefix(number, "-")
+	if !ok || digits == "" || strings.Trim(digits, "0123456789") != "" {
+		return false
+	}
+	switch err.Type.Kind() {
+	case reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64:
+		_, parseErr := strconv.ParseInt(number, 10, err.Type.Bits())
+		return errors.Is(parseErr, strconv.ErrRange)
+	case reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64:
+		if magnitude, negative := strings.CutPrefix(number, "-"); negative {
+			value, parseErr := strconv.ParseUint(magnitude, 10, err.Type.Bits())
+			return errors.Is(parseErr, strconv.ErrRange) || (parseErr == nil && value > 0)
+		}
+		_, parseErr := strconv.ParseUint(number, 10, err.Type.Bits())
+		return errors.Is(parseErr, strconv.ErrRange)
+	}
+	return false
 }
 
 // kindWord names the kind of value a Go type holds in the words of a YAML file
